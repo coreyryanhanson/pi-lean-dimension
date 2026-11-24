@@ -56,6 +56,13 @@
   directory now stays behind as the profile's existence marker; remove a profile
   deliberately with `/web profile delete <name>`.
 
+- **`pi-lean-host` — the OAuth authorize URL is now printed in full** — the
+  paste prompt previously showed only `origin + path` with the full URL in
+  the OSC 8 hyperlink target, which terminals like kitty (ctrl-click opens
+  the target) can't surface. Both the notify banner and paste-dialog title
+  now show the complete URL as text; the OSC 8 hyperlink remains as a
+  self-targeting bonus, and the wrap warning now applies everywhere.
+
 ### Fixed
 
 - **`pi-lean-portal` — cross-backend profile switches no longer lose the old

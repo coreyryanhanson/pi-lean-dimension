@@ -251,26 +251,19 @@ export async function mintAuthCodeToken(
 }
 
 /**
- * The authorize URL as the user should see it. With OSC 8 support the visible
- * text is just origin + path (always fits one line — no wrapping, so no
- * space-inserted copies and no link split across lines); the hyperlink
- * target carries the FULL URL, so click / copy-link always gets the intact
- * authorize URL including the query string. Without OSC 8 the visible text
- * is all the user gets, so print the full URL — plus a wrap warning, since
- * the long query string will wrap and terminal copy inserts spaces at the
- * breaks.
+ * The authorize URL as the user should see it. The visible text is always
+ * the FULL URL — some terminals (e.g. kitty with mouse click-to-open) can
+ * corrupt or hijack the hyperlink target, and not every terminal exposes a
+ * copy-link action, so the plain text must carry everything. When OSC 8 is
+ * supported the same text is wrapped in a hyperlink targeting itself, as a
+ * bonus click-to-open for terminals that behave. The URL is long enough to
+ * wrap in narrow terminals, so keep the wrap warning.
  */
 function printableAuthorizeUrl(url: string): string {
-	if (getCapabilities().hyperlinks) {
-		try {
-			const u = new URL(url);
-			return hyperlink(`\x1b[1m${u.origin}${u.pathname}\x1b[22m`, url);
-		} catch {
-			// unreachable — buildAuthorizeUrl already validated the URL
-		}
-	}
+	const text = `\x1b[1m${url}\x1b[22m`;
+	const link = getCapabilities().hyperlinks ? hyperlink(text, url) : text;
 	return (
-		`\x1b[1m${url}\x1b[22m` +
+		link +
 		`\n(if the URL wraps across lines, remove the extra spaces at each line break after copying)`
 	);
 }
