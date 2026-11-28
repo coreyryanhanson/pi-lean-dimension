@@ -81,14 +81,14 @@ a browser launched by hand cannot reproduce Playwright's curated argument
 set, and that set is load-bearing here (delta 4 has the full rationale).
 
 ```text
-┌─ container ──────────────────────────────────────────┐
-│  Xvfb → sidecar: playwright launchPersistentContext   │
-│         → headed Chromium, CDP on 127.0.0.1:9300     │
-│              ↑ socat bridge  ↓ VNC                   │
-│        x11vnc ← noVNC (websockify)                   │
-└──────────────┬───────────────────┬───────────────────┘
-        127.0.0.1:9222         127.0.0.1:7900
-         CDP (plugin)           noVNC (human)
+┌─ container ──────────────────────────────────────────────┐
+│  Xvfb → sidecar: playwright launchPersistentContext      │
+│         → headed Chromium, CDP on 127.0.0.1:9300         │
+│              ↑ socat bridge  ↓ VNC    ↓ /version :9223   │
+│        x11vnc ← noVNC (websockify)                       │
+└──────────────┬──────────────┬────────────────────────────┘
+        127.0.0.1:9222   127.0.0.1:9223   127.0.0.1:7900
+         CDP (plugin)  /version (plugin)   noVNC (human)
 ```
 
 - **9222** — CDP, consumed by `chromium-remote`. Chromium itself binds
@@ -100,6 +100,13 @@ set, and that set is load-bearing here (delta 4 has the full rationale).
 - **7900** — noVNC web UI, consumed by the human: live pixel view, grab the
   mouse/keyboard at any moment (mid-action takeover, MFA entry), release, and
   the agent continues in the same session.
+
+- **9223** — self-description endpoint (`GET /version`), served by the
+  sidecar one port above the CDP endpoint (the plugin derives it from the
+  configured endpoint's host and port +1). Returns `{ playwright, browser }`
+  for the delta-7 version tiers; consumed by the plugin only. Published
+  under the same loopback-only rules as the other two ports; absence (a
+  non-recipe browser) is legitimate and silent.
 
 - **Display geometry** — Xvfb's `SCREEN_W/H` and the sidecar's
   `--window-size` derive from the same variables (recipe default 1600×1000),
@@ -114,8 +121,8 @@ set, and that set is load-bearing here (delta 4 has the full rationale).
   every Chromium update. Any future resize must still move
   `SCREEN_W`/`SCREEN_H` and the sidecar's `--window-size` together.
 
-Both ports bind to loopback only. Nothing is exposed to the LAN; remote use
-goes through an SSH tunnel, never an open port. Container flags:
+All three ports bind to loopback only. Nothing is exposed to the LAN; remote
+use goes through an SSH tunnel, never an open port. Container flags:
 `--shm-size` for `/dev/shm`, `--security-opt no-new-privileges:true`, default
 seccomp, no `--privileged`. On the sandbox: the default container seccomp
 profile blocks the user-namespace clone Chromium's sandbox needs, so the
@@ -128,20 +135,29 @@ not in a launch-arg list: user `args` are appended after Playwright's
 curated set and can only add flags, never remove one Playwright injects
 itself.
 
-Base image options, in preference order:
+The base image is `mcr.microsoft.com/playwright`, tagged at the plugin's
+exact playwright version (e.g. `v1.65.1-noble`): the image already ships
+Node, the `playwright` package, and the Playwright-matched browser builds,
+so the sidecar launches the managed Chromium directly — no
+`executablePath`, no apt Chromium — and browser build and Playwright
+version agree by construction. The tag *is* the pin, and lockstep is
+enforced the same way the plugin's own pin is: the Dockerfile carries the
+version in the `PLAYWRIGHT_VERSION=` form the existing
+`playwright-pin.test.ts` recipe check greps for, so a plugin playwright
+bump that leaves the image tag behind fails CI instead of drifting
+silently. The Dockerfile's remaining work is exactly the display stack
+(Xvfb, x11vnc + noVNC, websockify, socat, tini) plus the non-root user —
+Node and the browser come with the base.
 
-1. `mcr.microsoft.com/playwright` — already ships Node, the `playwright`
-   package, and Playwright-matched browser builds; add Xvfb, x11vnc + noVNC
-   and the sidecar script. With the launch sidecar this collapses most of
-   the image work, and the version pin is the image tag itself. More
-   external trust.
-2. **Debian-based image built from this repo** (`chromium`, `xvfb`, `x11vnc`,
-   `novnc` from apt, plus Node and `playwright` at the pinned version) —
-   auditable, matches the Debian target; the sidecar points `executablePath`
-   at the apt Chromium, which is legitimate over CDP since the curated args
-   come from the launching Playwright regardless of which Chromium build
-   runs. One more moving part than option 1.
-
+This replaces the landed Debian/apt-Chromium base, and the tradeoff is
+accepted deliberately: launching apt Chromium would require
+`executablePath`, a pairing Playwright does not support and the spike never
+exercised (it ran a Playwright-managed build); apt Chromium also updates
+independently of the plugin's pinned playwright, so drift would surface
+only as unexplained runtime breakage with no test surface. The apt route's
+advantages — per-layer auditability and the Debian-target match — are real
+but bought with that silent risk; the Playwright image's external trust
+(Microsoft prebuilt layers) is the accepted price of the matched pairing.
 Selenium images are rejected (see Alternatives).
 
 ### Config
@@ -215,14 +231,26 @@ the two-layer handling (an init-time log plus the load-bearing
    currently states the old "cleared on disconnect" wording.
 2. **Error path.** The base's `_launchWithHint()` is private and wraps errors
    matching `/Executable doesn't exist|browserType\.launch/i` as
-   `InstallError`. A CDP `ECONNREFUSED` will not match that regex and passes
-   through untouched, which is correct — but it means "container not running"
-   and needs its own message ("start the browser container; see
-   https://github.com/coreyryanhanson/pi-lean-dimension/tree/main/docker/remote-browser").
-   The URL form is deliberate: the backend ships in the npm tarball while the
-   recipe stays repo-only, so a repo-relative path would be a broken pointer
-   for npm users. The
-   branch belongs in the subclass's `launchBrowser()`, not the base. A missing
+   `InstallError`. A CDP connect failure will not match that regex and
+   passes through untouched, which is correct — but it means "cannot reach
+   the browser" and needs its own message. The connect errors classify
+   themselves, because `connectOverCDP` first fetches the DevTools HTTP
+   discovery endpoint (`/json/version`) on the CDP port before opening the
+   socket: `ECONNREFUSED` (nothing listening — container down or the port
+   not published), `ETIMEDOUT` (host unroutable — the VM-facing
+   publish/firewall case), `ECONNRESET` or an unparseable discovery response
+   (something answers but it is not a DevTools endpoint). All of them map
+   onto one message family — "start the browser container; see
+   https://github.com/coreyryanhanson/pi-lean-dimension/tree/main/docker/remote-browser
+   (or wait a few seconds for it to finish starting)" — keyed off a single
+   classification regex (`/ECONNREFUSED|ETIMEDOUT|ECONNRESET|DevTools/i`) in
+   the subclass's catch; do not split into per-cause messages. The URL form
+   is deliberate: the backend ships in the npm tarball while the recipe
+   stays repo-only, so a repo-relative path would be a broken pointer for
+   npm users. The branch belongs in the subclass's `launchBrowser()`, not
+   the base, and it serves both first attach and reconnect — a mid-session
+   container death re-enters `launchBrowser()` (delta 6) and surfaces the
+   same classified message. A missing
    `config.endpoint` fails even earlier and more opaquely:
    `connectOverCDP(undefined)` raises `TypeError: Cannot use 'in' operator to
    search for 'endpointURL' in undefined`, which matches neither regex. So
@@ -318,9 +346,16 @@ the two-layer handling (an init-time log plus the load-bearing
    and no workaround is needed — that preexisting page lives in the
    persistent default context the plugin merely observes over CDP, and
    `cleanupAll()` only closes session-tracked task pages, so it survives
-   cleanup exactly like the delta-1 residue case. The sidecar installs the
-   plugin's exact pinned `playwright` version (see the Firefox section's
-   lockstep pin). `localNetworkAccess` granting stays in the base — it is a
+   cleanup exactly like the delta-1 residue case. The `mcr.microsoft.com/playwright`
+   base ships the sidecar's `playwright` package and the matching browser
+   build together, so the pinned version is the image tag itself (see the
+   base-image decision in Design and the Firefox section's lockstep pin). The sidecar also serves the one small HTTP endpoint the
+   delta-7 version tiers consume: `GET /version` on the port one above the
+   CDP endpoint (9222 → 9223), returning `{ playwright, browser }` sourced
+   from the Dockerfile's `PLAYWRIGHT_VERSION` pin — the same value
+   `playwright-pin.test.ts` greps for, so the payload has no second version
+   string to keep current — plus the browser build captured via
+   `browser.version()` at startup. `localNetworkAccess` granting stays in the base — it is a
    context-level grant and works over CDP; the subclass only flips the
    opt-in flag (delta 3).
 5. **Human takeover vs per-navigate context churn.** `getOrCreateContext`
@@ -340,12 +375,38 @@ the two-layer handling (an init-time log plus the load-bearing
    next navigate, which calls the overridable `launchBrowser()` — so the
    subclass's `launchBrowser()` must simply call `connectOverCDP` again. It
    never launches, so a stale-attach bug can only appear as a real-launch
-   attempt; the ECONNREFUSED branch makes that a clear error if the
+   attempt; the delta-2 classified error family makes that a clear error if the
    container is still down.
 
    Unlike the UA machinery, there is nothing to reset on reconnect here:
    this backend overrides no UA (delta 3), so no cached value can outlive
    a container rebuild onto a newer Chromium.
+7. **Version observability: self-description when present, coarse logging
+   when not.** The backend's contract is a CDP endpoint URL, so every piece
+   of version awareness is absence-tolerant and warn-only — it never blocks
+   attach or reconnect, and the `/version` endpoint never becomes a required
+   handshake. Universal tier: after a successful `connectOverCDP`, log
+   `browser.version()` — an ops-visible record of what was attached to. The
+   pairing that is actually load-bearing, launcher-playwright ↔
+   browser-build, is matched by construction in every supported scenario
+   (the image tag in the recipe container; the launcher's own install for a
+   user-launched browser), so the plugin never verifies it — it only records
+   what it sees. Recipe tier: when the sidecar's `/version` endpoint answers
+   (delta 4), the plugin compares its own playwright version (readable via
+   `createRequire` on `playwright-core/package.json`) against the payload
+   and warns once per session on mismatch, softly worded — CDP forgives
+   drift, so the message suggests rebuilding the image at the pinned tag
+   rather than alarming. Absence tier: when `/version` is missing or
+   unreachable while CDP works, the plugin stays silent — absence means
+   "not the reference container," and a hand-launched Playwright browser is
+   an explicitly supported configuration, so a warning there would scold
+   users the design supports; a debug-level log is the ceiling. Reconnect
+   drift: the first-seen browser major is cached, and a reconnect observing
+   a different one means the browser under the session was replaced — the
+   one moment a warn carries real information. The scenarios this spans are
+   the same risk model with different observability, not special cases:
+   what can drift is always plugin-playwright vs launcher-playwright, and
+   the endpoint only decides whether the exact comparison is possible.
 
 ### Deferred: shared-context mode
 
@@ -457,11 +518,16 @@ Firefox↔CDP shims.
 2. **Unit (structural CI):** narrow tests at the `connectOverCDP` boundary —
    mock the `playwright` import so `chromium.connectOverCDP` records its
    argument or rejects with `ECONNREFUSED`; assert the endpoint is stored in
-   `init` and passed through, the ECONNREFUSED branch produces the "start the
-   browser container" message, the missing-endpoint guard throws the "no
+   `init` and passed through, the delta-2 classification maps
+   `ECONNREFUSED`/`ETIMEDOUT`/`ECONNRESET` onto the one "start the browser
+   container" message family, the missing-endpoint guard throws the "no
    endpoint configured" error, and the statics hold (`overrideUserAgent = false`,
    container-specific `installHint`,
-   `localNetworkAccess = true`). No fake `Browser` — the base-class flow
+   `localNetworkAccess = true`). Delta 7's tiers are assertable here with a
+   minimal connect stub returning `version()` — still not a full fake
+   `Browser`: a mismatched `/version` payload warns once and only once, an
+   unreachable `/version` stays silent, and a reconnect whose `version()`
+   differs from the first-seen major warns. No fake `Browser` — the base-class flow
    beyond the connect call is covered by item 3. The file name must not match
    the `**/chromium*.test.ts` glob that `npm run test:ci` excludes, or the
    test silently never runs in CI.
@@ -490,14 +556,18 @@ Firefox↔CDP shims.
 ## Cost estimate
 
 One new backend file (~80 lines: `init` override with endpoint validation,
-`launchBrowser` with endpoint guard + attach + ECONNREFUSED branch,
+`launchBrowser` with endpoint guard + attach + the delta-2 classified error
+family, the delta-7 version tiers (universal `browser.version()` log,
+`/version` compare with warn-once, silent absence, reconnect drift),
 `overrideUserAgent = false` and `localNetworkAccess = true`
 flips, plus the two compiler-required abstract members — the placeholder
 `userAgent` string and the container-specific `installHint` described in
 delta 3), plus the test list above. The container recipe under `docker/remote-browser/` is already landed
-on this branch; the remaining recipe work is the three obligations listed
-under Placement below (sidecar conversion, delta-1 README wording,
-stale-claim reconciliation). Shipped-doc updates ride along: under user-added-only registration the
+on this branch; the remaining recipe work is the base-image swap to the
+pinned `mcr.microsoft.com/playwright` base (the Dockerfile's
+Node/playwright layers collapse into the base image) plus the three
+obligations listed under Placement below (sidecar conversion, delta-1
+README wording, stale-claim reconciliation). Shipped-doc updates ride along: under user-added-only registration the
 "four shipped backends" statements (the backends tables in
 `packages/pi-lean-portal/README.md`, `packages/pi-lean-portal/AGENTS.md`,
 and the root `AGENTS.md`, plus two more spots in the portal README — the
@@ -536,7 +606,12 @@ contract is a CDP endpoint URL and the recipe is a known-good reference, not
 a requirement.
 
 Unlike the backend, the recipe half is **already landed** on this branch
-(`compose.yaml`, `Dockerfile.chromium`, `start.sh`, `README.md`). It is the
+(`compose.yaml`, `Dockerfile.chromium`, `start.sh`, `README.md`) — with one
+deliberate change pending: `Dockerfile.chromium` moves from the
+Debian/apt-Chromium base to the pinned `mcr.microsoft.com/playwright` base
+(base-image decision in Design), so the landed Dockerfile is the template
+for the display stack and container hardening, not the final image. The
+recipe is the
 source of truth for the environment, and this doc defers to it where an
 earlier draft diverged: DevTools is reachable as 9222 only through the socat
 bridge from Chromium's loopback bind on 9300 (headed Chromium ignores
@@ -546,13 +621,20 @@ also carries recipe-only guidance this doc does not repeat (non-root browser
 user, generated VNC password, VM-host publish/firewall rules). Three recipe
 obligations remain open and belong to implementation:
 
-1. Convert `start.sh`'s direct apt-Chromium launch to the delta-4 sidecar
-   pattern — a persistent Playwright launch of the same `${DATA_DIR}`
-   profile, which replaces the direct `--user-data-dir` flag and needs no
-   separate home-page step (the sidecar's `CHROMIUM_SANDBOX` knob replaces
-   the `SANDBOX_FLAGS` array, which cannot be set through
-   `compose environment:` anyway and cannot un-inject Playwright's own
-   `--no-sandbox`).
+1. Rebuild the recipe on the pinned `mcr.microsoft.com/playwright` base
+   image (per the base-image decision in Design) and convert `start.sh`'s
+   direct apt-Chromium launch to the delta-4 sidecar pattern — a persistent
+   Playwright launch of the same `${DATA_DIR}` profile, which replaces the
+   direct `--user-data-dir` flag and needs no separate home-page step (the
+   sidecar's `CHROMIUM_SANDBOX` knob replaces the `SANDBOX_FLAGS` array,
+   which cannot be set through `compose environment:` anyway and cannot
+   un-inject Playwright's own `--no-sandbox`). The same conversion moves the
+   socat spawn to after the existing CDP-ready wait — today socat listens
+   before Chromium is up, so a booting container masquerades as a broken
+   endpoint; after the reorder every not-yet-ready state is a clean
+   `ECONNREFUSED` and the delta-2 classification stays truthful. The sidecar
+   gains the delta-4 `/version` endpoint, and compose gains its publish rule
+   (same loopback-only posture as the other two ports).
 2. Fix the README's `browser.close()` wording per delta 1.
 3. Reconcile the recipe's stale claims: the README documents a
    `Dockerfile.firefox` and a `BROWSER`-variable `start.sh` dispatch that
@@ -562,4 +644,9 @@ obligations remain open and belong to implementation:
    `docs/cdp-attach-remote-browser.md`. In the same pass, caveat the
    README's "any browser speaking CDP works": per delta 4, a hand-launched
    browser skips Playwright's curated argument set, so the honest wording
-   is "any Playwright-launched browser" (or document the degradation).
+   is "any Playwright-launched browser" (or document the degradation) — and
+   name the still-supported swap path in one sentence: a user's own
+   `chromium.launch({ args: ["--remote-debugging-port=…"] })` pointed at the
+   configured endpoint needs no container at all, forgoing isolation, noVNC,
+   and the sidecar's by-construction guarantees — exactly the configuration
+   the delta-7 absence tier stays silent about.
