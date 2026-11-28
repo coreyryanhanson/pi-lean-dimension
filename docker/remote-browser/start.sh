@@ -7,6 +7,10 @@ set -euo pipefail
 SCREEN_W="${SCREEN_W:-1600}"
 SCREEN_H="${SCREEN_H:-1000}"
 CDP_PORT="${CDP_PORT:-9222}"
+# Headed Chromium ignores --remote-debugging-address and binds DevTools to
+# 127.0.0.1 only (verified: ss shows loopback bind with the flag set). So it
+# gets an internal loopback port and socat exposes it on CDP_PORT.
+CDP_INTERNAL_PORT="${CDP_INTERNAL_PORT:-9300}"
 NOVNC_PORT="${NOVNC_PORT:-7900}"
 TZ="${TZ:-UTC}"
 LANG="${LANG:-en_US.UTF-8}"
@@ -40,8 +44,7 @@ XVFB_PID=$!
 SANDBOX_FLAGS=(--no-sandbox --disable-setuid-sandbox)
 chromium \
 	--user-data-dir="${DATA_DIR}" \
-	--remote-debugging-address=0.0.0.0 \
-	--remote-debugging-port="${CDP_PORT}" \
+	--remote-debugging-port="${CDP_INTERNAL_PORT}" \
 	--window-size="${SCREEN_W},${SCREEN_H}" \
 	--lang="${LANG_TAG}" \
 	--disable-dev-shm-usage \
@@ -55,22 +58,26 @@ x11vnc -display ":${DISPLAY_NUM}" -rfbport 5900 -localhost \
 	-passwd "${VNC_PASSWORD}" -forever -shared &
 VNC_PID=$!
 
+socat TCP-LISTEN:"${CDP_PORT}",fork,reuseaddr,bind=0.0.0.0 \
+	TCP4:127.0.0.1:"${CDP_INTERNAL_PORT}" &
+SOCAT_PID=$!
+
 websockify --web /usr/share/novnc "${NOVNC_PORT}" localhost:5900 &
 NOVNC_PID=$!
 
 # Invoked only via the trap below — shellcheck cannot trace that call path.
 # shellcheck disable=SC2317
 cleanup() {
-	kill "${NOVNC_PID}" "${VNC_PID}" "${CHROME_PID}" "${XVFB_PID}" 2>/dev/null || true
+	kill "${NOVNC_PID}" "${SOCAT_PID}" "${VNC_PID}" "${CHROME_PID}" "${XVFB_PID}" 2>/dev/null || true
 	wait 2>/dev/null || true
 }
 trap cleanup TERM INT
 
-# Wait for CDP to answer before declaring ready; fail loudly if it never
-# comes up (e.g. chromium crashed at startup) rather than printing ready.
+# Ready means chromium's CDP answers on its internal port (socat adds the
+# externally reachable one as soon as it starts).
 CDP_READY=0
 for _ in $(seq 1 30); do
-	if exec 3<>/dev/tcp/127.0.0.1/"${CDP_PORT}" 2>/dev/null; then
+	if exec 3<>/dev/tcp/127.0.0.1/"${CDP_INTERNAL_PORT}" 2>/dev/null; then
 		exec 3>&- 3<&- || true
 		CDP_READY=1
 		break
@@ -78,7 +85,7 @@ for _ in $(seq 1 30); do
 	sleep 1
 done
 if [ "${CDP_READY}" -ne 1 ]; then
-	echo "[start] CDP did not come up on ${CDP_PORT} — chromium likely failed; check its output above" >&2
+	echo "[start] CDP did not come up on ${CDP_INTERNAL_PORT} — chromium likely failed; check its output above" >&2
 	exit 1
 fi
 echo "[start] ready — CDP on ${CDP_PORT}, noVNC on ${NOVNC_PORT}"

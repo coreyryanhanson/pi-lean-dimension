@@ -98,7 +98,8 @@ thumb:
 | --- | --- | --- |
 | `VNC_PASSWORD` | generated + printed | x11vnc/noVNC password |
 | `SCREEN_W` / `SCREEN_H` | 1600×1000 | virtual display + window size |
-| `CDP_PORT` | 9222 | Chromium DevTools port (container-internal) |
+| `CDP_PORT` | 9222 | Externally reachable CDP port (socat listener) |
+| `CDP_INTERNAL_PORT` | 9300 | Chromium's DevTools port — loopback inside the container (headed Chromium ignores `--remote-debugging-address`; socat bridges to `CDP_PORT`) |
 | `NOVNC_PORT` | 7900 | noVNC web port (container-internal) |
 | `TZ` | UTC | set to your locale for honest timezone fingerprinting |
 | `LANG` | en_US.UTF-8 | browser locale (`--lang` derives from it) |

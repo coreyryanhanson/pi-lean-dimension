@@ -11,6 +11,7 @@ RUN apt-get update \
 		x11vnc \
 		novnc \
 		websockify \
+		socat \
 		tini \
 	&& rm -rf /var/lib/apt/lists/*
 
