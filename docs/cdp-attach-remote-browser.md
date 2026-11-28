@@ -316,17 +316,30 @@ semantics. Never bridge the gap with third-party Firefox↔CDP shims.
    browser process stays alive); confirm a human-entered input in the task
    window survives a subsequent agent navigate (delta 5). 20 minutes, no
    repo changes.
-2. **Unit:** `chromium-remote` contract via the existing
-   `helpers/plugin-contract.ts` with a mocked CDP connection (same shape as the
-   chromium backend's tests).
-3. **Persistence:** run `helpers/persistence-suite.ts` against
-   `chromium-remote` + a live container — this is the test most likely to
-   expose launch-only-pref quirks over CDP.
-4. **Integration (optional, env-gated):** a compose-based test that spins the
-   container, attaches, navigates, and tears down — asserting no
-   agent-created window survives teardown (the delta-1 residue case);
-   skipped when Docker is absent. MiniWoB parity is not required for this
-   backend.
+2. **Unit (structural CI):** narrow tests at the `connectOverCDP` boundary —
+   mock the `playwright` import so `chromium.connectOverCDP` records its
+   argument or rejects with `ECONNREFUSED`; assert the endpoint is stored in
+   `init` and passed through, the ECONNREFUSED branch produces the "start the
+   browser container" message, and the statics hold (`captureUserAgent = true`,
+   fallback `userAgent`, container-specific `installHint`,
+   `localNetworkAccess = true`). No fake `Browser` — the base-class flow
+   beyond the connect call is covered by item 3. The file name must not match
+   the `**/chromium*.test.ts` glob that `npm run test:ci` excludes, or the
+   test silently never runs in CI.
+3. **Integration (real CDP, env-gated):** `runContractTests` with
+   `realBrowser: true` plus `__tests__/helpers/persistence-suite.ts` against
+   `chromium-remote` attached to a locally launched headless Playwright
+   Chromium (`chromium.launch({ args: ["--remote-debugging-port=…"] })` in
+   `beforeAll`) — no Docker, no display, no new dependencies; auto-skip when
+   Playwright binaries are absent, matching the `chromium.test.ts` gate. This
+   is the test most likely to expose launch-only-pref quirks over CDP. The
+   headless test browser reports a `HeadlessChrome` UA, so UA capture here
+   exercises the mechanism (probe → cache), not headed realism. Skipped in
+   structural CI (no browser binaries) — same tradeoff as the firefox tests.
+4. **Container teardown (optional, env-gated):** the same integration suite
+   pointed at the compose container, asserting no agent-created window
+   survives teardown (the delta-1 residue case); skipped when Docker is
+   absent. MiniWoB parity is not required for this backend.
 
 ## Open questions
 
