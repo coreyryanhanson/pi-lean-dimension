@@ -200,7 +200,13 @@ already guarantees `init` runs before the first `launchBrowser()`.
    container; see `docker/remote-browser/README.md`") instead of
    `INSTALL_HINT` — over CDP the `InstallError` path is unreachable (see
    delta 2), so the hint is dead weight, but the compiler requires it and a
-   container-specific string keeps it honest if it ever surfaces.
+   container-specific string keeps it honest if it ever surfaces. The
+   subclass also sets `localNetworkAccess = true`, mirroring
+   `chromium/index.ts`: Chromium 138+ gates public → localhost fetches
+   behind a per-context permission and the base default is `false`. Headed
+   gating is unconfirmed — the shipped chromium comment ties the gate to
+   headless — but the grant is a harmless no-op where nothing gates (the
+   base wraps it in try/catch), so opt in unconditionally.
 4. **Launch flags: the container launches the browser through Playwright.**
    Attaching to a browser launched without Playwright's curated argument set
    risks broken Playwright functionality on connect (Playwright documents
@@ -228,7 +234,8 @@ already guarantees `init` runs before the first `launchBrowser()`.
    flags — no launch arg can un-inject Playwright's own `--no-sandbox`. The
    sidecar installs the plugin's exact pinned `playwright` version (see the
    Firefox section's lockstep pin). `localNetworkAccess` granting stays in
-   the base — it is a context-level grant and works over CDP.
+   the base — it is a context-level grant and works over CDP; the subclass
+   only flips the opt-in flag (delta 3).
 5. **Human takeover vs per-navigate context churn.** `getOrCreateContext`
    closes the task's page and context and creates fresh ones on every
    navigate. Under per-task contexts — the mode kept after the cut above —
@@ -373,10 +380,10 @@ semantics. Never bridge the gap with third-party Firefox↔CDP shims.
 ## Cost estimate
 
 One new backend file (~80 lines: `init` override, `launchBrowser` with
-attach + ECONNREFUSED branch, `captureUserAgent` flip, plus the two
-compiler-required abstract members — the fallback `userAgent` string and the
-container-specific `installHint` described in delta 3), plus the test list
-above. The container recipe under `docker/remote-browser/` is already landed
+attach + ECONNREFUSED branch, `captureUserAgent` and `localNetworkAccess`
+flips, plus the two compiler-required abstract members — the fallback
+`userAgent` string and the container-specific `installHint` described in
+delta 3), plus the test list above. The container recipe under `docker/remote-browser/` is already landed
 on this branch; the remaining recipe work is converting `start.sh`'s direct
 Chromium launch to the delta-4 sidecar (Node + the pinned `playwright`
 package alongside Xvfb/x11vnc/noVNC) and fixing the delta-1 README wording
