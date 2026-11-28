@@ -73,14 +73,15 @@ cleanup, snapshot/cookies/evaluate) works unchanged over a CDP connection.
 A Chromium running **headed** under Xvfb, with VNC exposed as a web page, and
 its DevTools port pointed at the plugin. The browser is launched **by
 Playwright, inside the container** — a small Node sidecar runs
-`chromium.launch({ headless: false })` with the DevTools port open, and the
-plugin attaches over CDP. That is not an implementation detail: attaching to
+`chromium.launchPersistentContext(DATA_DIR, { headless: false })` with the
+DevTools port open, and the plugin attaches over CDP. That is not an
+implementation detail: attaching to
 a browser launched by hand cannot reproduce Playwright's curated argument
 set, and that set is load-bearing here (delta 4 has the full rationale).
 
 ```text
 ┌─ container ──────────────────────────────────────────┐
-│  Xvfb → sidecar: playwright chromium.launch()        │
+│  Xvfb → sidecar: playwright launchPersistentContext   │
 │         → headed Chromium, CDP on 127.0.0.1:9300     │
 │              ↑ socat bridge  ↓ VNC                   │
 │        x11vnc ← noVNC (websockify)                   │
@@ -267,11 +268,25 @@ the two-layer handling (an init-time log plus the load-bearing
    this explicitly). The set is ~40 arguments, so relocating a few flags by
    hand does not satisfy the contract. The container therefore runs a small
    Node sidecar that launches the browser with Playwright itself
-   (`chromium.launch({ headless: false })`, DevTools port open) and the
-   plugin attaches over CDP: the curated set — including the throttling
-   disables and `--enable-unsafe-swiftshader` — arrives by construction,
-   reproducing the spike's launch conditions exactly, with no hand-maintained
-   mirror of the argument list anywhere. The set is load-bearing twice over:
+   (`chromium.launchPersistentContext(DATA_DIR, { headless: false })`,
+   DevTools port open) and the plugin attaches over CDP: the curated set —
+   including the throttling disables and `--enable-unsafe-swiftshader` —
+   arrives by construction, reproducing the spike's launch conditions
+   exactly, with no hand-maintained mirror of the argument list anywhere.
+   The launch is persistent, not `launch()`, because the recipe's profile
+   semantics must survive the sidecar conversion: Playwright's
+   non-persistent `launch()` hard-rejects `--user-data-dir` in args ("Pass
+   userDataDir parameter to 'browserType.launchPersistentContext(userDataDir,
+   options)' instead of specifying '--user-data-dir' argument") and always
+   creates a throwaway temp profile it wipes on close — the persistent form
+   is the only Playwright launch that honors the container's `DATA_DIR`
+   (`/data/profile`, the current direct launch's `--user-data-dir`). That
+   keeps the documented capability intact: with the optional
+   `browser-profile` volume mounted, Chromium-native state (IndexedDB,
+   service workers, HTTP-auth caches — nothing `storageState` can express)
+   survives container restarts; without it, the profile lives in the
+   container's writable layer exactly as the recipe behaves today. The set
+   is load-bearing twice over:
    it disables background-timer, occlusion, and renderer throttling — this
    container has no window manager, so once the human's window overlaps the
    agent's, only the unthrottled renderer keeps nav-settle's
@@ -287,20 +302,16 @@ the two-layer handling (an init-time log plus the load-bearing
    already in the curated set, and user args are additive-only, so
    sandboxing is controlled through the `chromiumSandbox` option rather than
    flags — no launch arg can un-inject Playwright's own `--no-sandbox`.
-   After launching, the sidecar opens one `about:blank` page
-   (`await browser.newPage()`): Playwright's non-persistent launch appends
-   `--no-startup-window` and no startup page, so without this the browser
-   process runs with **zero windows** and noVNC shows a black screen until
-   the agent's first navigate creates the first context — the "human watches
-   the agent's screen" promise fails at `docker compose up`. The blank page
-   just fills that gap and stays open: it lives in its own context the
-   plugin merely observes over CDP, and `cleanupAll()` only closes
-   session-tracked task pages, so it survives cleanup exactly like the
-   delta-1 residue case. The sidecar installs the plugin's exact pinned
-   `playwright` version (see the Firefox section's lockstep pin).
-   `localNetworkAccess` granting stays in
-   the base — it is a context-level grant and works over CDP; the subclass
-   only flips the opt-in flag (delta 3).
+   The persistent launch opens one `about:blank` page by itself (verified
+   live: one page, one CDP page target), so the noVNC screen is never black
+   and no workaround is needed — that preexisting page lives in the
+   persistent default context the plugin merely observes over CDP, and
+   `cleanupAll()` only closes session-tracked task pages, so it survives
+   cleanup exactly like the delta-1 residue case. The sidecar installs the
+   plugin's exact pinned `playwright` version (see the Firefox section's
+   lockstep pin). `localNetworkAccess` granting stays in the base — it is a
+   context-level grant and works over CDP; the subclass only flips the
+   opt-in flag (delta 3).
 5. **Human takeover vs per-navigate context churn.** `getOrCreateContext`
    closes the task's page and context and creates fresh ones on every
    navigate. Under per-task contexts — the mode kept after the cut above —
@@ -533,10 +544,12 @@ user, generated VNC password, VM-host publish/firewall rules). Three recipe
 obligations remain open and belong to implementation:
 
 1. Convert `start.sh`'s direct apt-Chromium launch to the delta-4 sidecar
-   pattern, including the delta-4 home page (the sidecar's
-   `CHROMIUM_SANDBOX` knob replaces the `SANDBOX_FLAGS` array, which cannot
-   be set through `compose environment:` anyway and cannot un-inject
-   Playwright's own `--no-sandbox`).
+   pattern — a persistent Playwright launch of the same `${DATA_DIR}`
+   profile, which replaces the direct `--user-data-dir` flag and needs no
+   separate home-page step (the sidecar's `CHROMIUM_SANDBOX` knob replaces
+   the `SANDBOX_FLAGS` array, which cannot be set through
+   `compose environment:` anyway and cannot un-inject Playwright's own
+   `--no-sandbox`).
 2. Fix the README's `browser.close()` wording per delta 1.
 3. Reconcile the recipe's stale claims: the README documents a
    `Dockerfile.firefox` and a `BROWSER`-variable `start.sh` dispatch that
