@@ -215,9 +215,12 @@ outside the agent.
 
 ### Bot-detection posture
 
-Strictly better than the shipped chromium backend (headless + spoofed UA):
-headed real Chromium, honest fingerprint, home IP, real timezone (set `TZ` in
-the container). Residual tells: WebGL renders via SwiftShader in a GPU-less
+Better than the shipped chromium backend (headless + spoofed UA) on the
+classic tells — headed real Chromium, honest fingerprint, home IP, real
+timezone (set `TZ` in the container) — but not strictly better: the CDP
+attach itself is a detectable signal (automation heuristics key on
+`Runtime.enable`/debugger-domain activity), so a site actively probing for
+automation can see what the shipped backend hides. Residual tells: WebGL renders via SwiftShader in a GPU-less
 container (some sites fingerprint software rendering; the required
 `--enable-unsafe-swiftshader` comes from the sidecar's Playwright launch —
 see delta 4); container Chromium may
@@ -296,9 +299,6 @@ semantics. Never bridge the gap with third-party Firefox↔CDP shims.
 
 ## Open questions
 
-- Does per-context `viewport` behave on a real headed window over CDP
-  (Emulation overrides), or does the human's noVNC window show letterboxing?
-  Settle in the spike.
 - Should profile persistence (`storageState`) be allowed for this backend at
   all, or only `none`/`session` modes? Leaning: allowed — per-task contexts
   behave like any other backend.
@@ -309,9 +309,6 @@ semantics. Never bridge the gap with third-party Firefox↔CDP shims.
   `connectOverCDP` again (it never launches, so a stale-attach bug can only
   appear as a real-launch attempt; the ECONNREFUSED branch makes it a clear
   error if the container is still down).
-- Does `chromium-remote` ship in the npm tarball (it has no native deps —
-  it can ship) or land as `user-backends/` material first?
-
 ## Cost estimate
 
 One new backend file (~80 lines: `init` override, `launchBrowser`
@@ -338,7 +335,15 @@ same tier and rationale as `bench/miniwob/`: tightly coupled to a portal
 backend, but an environment artifact, not extension code. It must stay out of
 the npm tarball (no packaging exclusions needed if it never enters the
 workspace), and it is owned by the root `AGENTS.md`, not the portal one. The
-shipped half is only `backends/chromium-remote/`. The extension never
+shipped half is only `backends/chromium-remote/`, which ships in the npm
+tarball by default — `packages/pi-lean-portal/package.json` includes
+`backends/` wholesale, so shipping is the zero-work path and
+`ship-manifest.test.ts` stays green with no `files` edit. Keeping it out
+would be the option requiring work (a `!backends/chromium-remote/`
+negation), and there is no reason for one: the backend has no native deps
+and no stealth story, while `user-backends/` stays what it is — a
+user-writable directory for hand-audited code, not a staging ground for
+shipped backends. The extension never
 auto-builds, auto-starts, or auto-downloads the container; the backend's
 contract is a CDP endpoint URL and the recipe is a known-good reference, not
 a requirement.
