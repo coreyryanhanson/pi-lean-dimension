@@ -127,12 +127,24 @@ Rides the existing plugin config path — `browser.plugins[]` in settings.json:
 {
   "name": "chromium-remote",
   "dir": "chromium-remote",
-  "enabled": true,
+  "enabled": false,
   "config": {
     "endpoint": "http://127.0.0.1:9222"
   }
 }
 ```
+
+The backend is opt-in by design — it needs a running container, so it must
+never win `auto` for a user who has not set it up. It ships `enabled: false`
+and stays behind the shipped backends in config order. A user activates it
+either by enabling it (and disabling or reordering past the shipped
+chromium, since `auto` = first enabled plugin in config order,
+`plugin-registry.ts` `getDefault()`), or by passing
+`strategy: "chromium-remote"` per navigate (the parameter exists on
+browser-navigate and web-fetch; interaction tools follow the session created
+at navigate time). There is no failover in `resolveStrategy`, so an enabled
+but unreachable backend fails loudly with the delta-2 message rather than
+silently falling through.
 
 `init(config)` already receives the plugin's config object
 (`index.ts` calls `plugin.init(config.config)`), so **no base-class change is
