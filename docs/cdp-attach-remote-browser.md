@@ -210,8 +210,13 @@ subclass must also validate `endpoint`: `parsePluginConfig` only checks that
 `config` is an object (`core/plugin-config.ts`), so a plugin entry without
 `endpoint` registers cleanly and would otherwise first surface as an opaque
 `connectOverCDP(undefined)` TypeError at the first navigate. Delta 2 owns
-the two-layer handling (an init-time log plus the load-bearing
-`launchBrowser()` guard).
+the handling: the load-bearing `launchBrowser()` guard is the sole error
+surface for a missing or unreachable endpoint — there is deliberately no
+init-time log, because `init` runs for every registered entry whether or
+not the user intends to use the backend yet, so a startup warning would
+fire for users who have done nothing wrong, while the guard surfaces the
+same condition readably at the first navigate that actually needs the
+container.
 
 ### Behavioral deltas over CDP attach (each needs a deliberate choice)
 
@@ -257,10 +262,12 @@ the two-layer handling (an init-time log plus the load-bearing
    `launchBrowser()` guards the configured endpoint first and throws a plain
    "chromium-remote: no endpoint configured — set browser.plugins[].config.endpoint"
    error, which passes through `_launchWithHint()` unchanged and surfaces as a
-   readable tool error; `init` additionally logs the same condition at session
-   start, but an init throw is log-only — `index.ts` fire-and-forget catches
-   it and the plugin still registers — so the guard, not the init log, is what
-   the user actually hits.
+   readable tool error. The guard is the sole error surface: there is no
+   init-time log for the same condition, because `init` runs for every
+   registered entry — enabled or not — so a startup warning would fire for
+   users who merely listed the backend without intending to use it yet,
+   while the guard reports the condition readably at the first navigate
+   that actually needs the container.
 3. **User agent: no override at all (and the other required members).**
    `chromium/index.ts` hardcodes a spoofed `Chrome/120` UA because headless
    has no honest fingerprint, and the base then forces that string onto
@@ -555,7 +562,7 @@ Firefox↔CDP shims.
 
 ## Cost estimate
 
-One new backend file (~80 lines: `init` override with endpoint validation,
+One new backend file (~80 lines: `init` override to store the endpoint,
 `launchBrowser` with endpoint guard + attach + the delta-2 classified error
 family, the delta-7 version tiers (universal `browser.version()` log,
 `/version` compare with warn-once, silent absence, reconnect drift),
