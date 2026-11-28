@@ -29,8 +29,14 @@ Two needs fall outside that model:
    the agent's screen live and grab the mouse/keyboard mid-run. A headless
    browser the plugin solely owns has no screen to watch.
 2. **Host isolation.** Login state, cookies, and anything a page does lives in
-   the host's browser profile today. A disposable container keeps that off the
-   host entirely.
+   the host's browser profile today, and a headless browser runs as a host
+   process. A disposable container isolates both: the browser process and its
+   live state live outside the host. One boundary does not move with the
+   container: the plugin's own profile machinery defaults to
+   `browser.defaultProfile: "session"`, which writes each task context's
+   storageState (cookies + localStorage) to host disk after the task — so
+   at-rest isolation is a *mode*, not an unconditional property (see Config:
+   it holds exactly when the backend runs with `profile: "none"`).
 
 The prior decision in
 [`miniwob-and-host-setup.md`](decisions/miniwob-and-host-setup.md) sacrificed the
@@ -211,8 +217,19 @@ a standby flag). Two consequences to document for users:
   browser-navigate only — web-fetch takes just `url`/`timeout` and never
   touches the plugin registry; interaction tools follow the session created
   at navigate time). There is no failover in `resolveStrategy`, so
-  an enabled but unreachable backend fails loudly with the delta-2 message
-  rather than silently falling through.
+an enabled but unreachable backend fails loudly with the delta-2 message
+rather than silently falling through.
+
+**Isolation mode.** The container isolates runtime state — the browser
+  process and its live session data stay off the host — but the plugin's
+  profile machinery writes task-context storageState to host disk
+  (`~/.pi/agent/pi-lean-portal/browser-state/<profile>/storage-state.json`)
+  whenever a profile is active, and `defaultProfile` defaults to `"session"`
+  (`plugin-config.ts`). So under the default config, cookies collected in
+  the container — including human-entered MFA logins — do land on host disk
+  after each task. At-rest isolation holds exactly when the backend runs
+  with `profile: "none"` (per navigate, or `browser.defaultProfile: "none"`);
+  document `"none"` as this backend's isolation mode in the recipe README.
 
 `init(config)` already receives the plugin's config object
 (`index.ts` calls `plugin.init(config.config)`), so **no base-class change is
@@ -296,8 +313,15 @@ container.
    `localNetworkAccess`): when `false`, the base omits `userAgent` from
    `contextOptions` entirely, and the browser's own honest UA — every
    client hint consistent by construction, since one browser reports both —
-   passes through untouched (Playwright only sends `userAgent` when the
-   option is present). The subclass sets `overrideUserAgent = false`; the
+   passes through untouched. Why omitting the option is a true no-op (do not
+   state this as "Playwright skips the UA when the option is absent" — it
+   does not): Playwright's `_updateUserAgent` always includes
+   `userAgent` in the CDP emulation update (`options.userAgent || ""`), but
+   the client-hint metadata is computed only when a UA option exists
+   (`calculateUserAgentMetadata` returns `undefined` otherwise) — so an
+   empty UA string with absent metadata overrides nothing, and the browser's
+   own UA and hints reach the page unchanged. The subclass sets
+   `overrideUserAgent = false`; the
    capture/probe/cache machinery (`captureUserAgent`, `_cachedUA`) stays
    exactly as shipped for the firefox backend and is never engaged here —
    no fallback UA to go stale, no cached value to outlive a container
