@@ -338,12 +338,23 @@ container.
    creates a throwaway temp profile it wipes on close — the persistent form
    is the only Playwright launch that honors the container's `DATA_DIR`
    (`/data/profile`, the current direct launch's `--user-data-dir`). That
-   keeps the documented capability intact: with the optional
-   `browser-profile` volume mounted, Chromium-native state (IndexedDB,
-   service workers, HTTP-auth caches — nothing `storageState` can express)
-   survives container restarts; without it, the profile lives in the
-   container's writable layer exactly as the recipe behaves today. The set
-   is load-bearing twice over:
+   keeps the persistent form necessary, but the profile semantics get an
+   honest restatement rather than a carry-over. The persistent context the
+   sidecar launches is the browser's *default* context, and `/data/profile`
+   accumulates only its state — the sidecar's `about:blank` page and
+   whatever the human does in the noVNC window. Agent contexts are never
+   backed by the user-data-dir: over CDP, `browser.newContext()` creates an
+   incognito context (`Target.createBrowserContext`), so nothing the agent
+   creates — IndexedDB, service workers, HTTP-auth caches — ever reaches
+   `/data/profile`, and it dies with the per-navigate context churn (delta
+   5) regardless. The agent's persistence path is unchanged: storageState
+   (cookies + localStorage) via the host-side profile machinery. The
+   recipe's `browser-profile` volume therefore stays off (commented in
+   `compose.yaml`, as landed): enabling it would persist only the human's
+   default-context browsing while putting session material at rest in a
+   host volume — the container is stateless by design, and agent-side
+   IndexedDB persistence is a deferred follow-up (see Deferred), not a
+   volume. The set is load-bearing twice over:
    it disables background-timer, occlusion, and renderer throttling — the
    human's noVNC window can overlap or cover the agent's (openbox lets the
    human move it aside, but nothing guarantees it did), so only the
@@ -437,6 +448,21 @@ default-context cleanup special-casing, and both cookie-store merge refusal
 rules. Revisit not only if a consumer needs agent-visibility into sessions
 made outside the agent, but also if per-navigate window churn (delta 5)
 proves unacceptable for the takeover flow.
+
+### Deferred: agent-side IndexedDB persistence (`storageState({ indexedDB: true })`)
+
+The pinned Playwright can capture IndexedDB per-origin into the
+storage-state snapshot and re-seed it via `newContext({ storageState })` —
+the one Chromium-native store an agent task can keep across context churn
+and container restarts without the volume. Deferred because it is a
+shared-base change touching every shipped backend's saved profile shape
+(this plan's only authorized base change is `overrideUserAgent`, delta 3),
+it interacts with the storage-state size cap (fat IndexedDB → large host
+files and save warnings), and restore-over-CDP is unspiked. Revisit when a
+consumer needs IndexedDB-borne login state (e.g. Firebase-token auth) to
+survive per-navigate churn. Fixing `core/shared/storage-state.ts`'s
+docstring — which already claims IndexedDB coverage the code does not
+implement — rides along whenever this lands.
 
 ### Bot-detection posture
 
@@ -666,7 +692,12 @@ obligations remain open and belong to implementation:
    not reach the occluded window at all. openbox (a few MB, idle-cost
    near zero) restores real stacking, click/alt-tab focus, and title
    bars, making the takeover window reachable instead of lucky.
-2. Fix the README's `browser.close()` wording per delta 1.
+2. Fix the README's wording: the `browser.close()` claim per delta 1, and
+   the `browser-profile` volume paragraph per delta 4 — the volume (which
+   stays off) captures only the default context's state, the human's noVNC
+   browsing; nothing agent-created ever reaches it, so its "state
+   storageState cannot express" rationale holds for the default context
+   alone.
 3. Reconcile the recipe's stale claims: the README documents a
    `Dockerfile.firefox` and a `BROWSER`-variable `start.sh` dispatch that
    do not exist (the firefox service is commented out in `compose.yaml`),
