@@ -61,7 +61,12 @@ cleanup, snapshot/cookies/evaluate) works unchanged over a CDP connection.
 ### The piece the user runs: one container with a screen
 
 A Chromium running **headed** under Xvfb, with VNC exposed as a web page, and
-its DevTools port pointed at the plugin:
+its DevTools port pointed at the plugin. The browser is launched **by
+Playwright, inside the container** — a small Node sidecar runs
+`chromium.launch({ headless: false })` with the DevTools port open, and the
+plugin attaches over CDP. That is not an implementation detail: attaching to
+a browser launched by hand cannot reproduce Playwright's curated argument
+set, and that set is load-bearing here (delta 4 has the full rationale).
 
 ```text
 ┌─ container ──────────────────────────────────────────┐
@@ -80,24 +85,6 @@ its DevTools port pointed at the plugin:
   is the shipped recipe's arrangement; the loopback bind is what makes the
   host-side publish rules meaningful.
 
-**The browser is launched by Playwright, inside the container.** A small Node
-sidecar runs `chromium.launch({ headless: false })` with the DevTools port
-open; the plugin then attaches over CDP as designed. This is not an
-implementation detail: Playwright documents that attaching to a browser
-launched without its curated argument set "may break some Playwright
-functionality upon connecting". That set is load-bearing here twice over —
-it disables background-timer, occlusion, and renderer throttling (this
-container has no window manager, so once the human's window overlaps the
-agent's, only the unthrottled renderer keeps nav-settle's
-`waitForTimeout`/`waitForFunction` settle windows honest), and it adds
-`--enable-unsafe-swiftshader`, which current Chromium requires for software
-WebGL (the bot-detection posture below counts on SwiftShader rendering).
-Launching through Playwright guarantees the full set by construction and
-reproduces the spike's launch conditions exactly; the sidecar passes only
-container-required extras as launch args (sandbox flags,
-`--disable-dev-shm-usage`) and installs the plugin's exact pinned `playwright`
-version (see the Firefox section's lockstep pin).
-No hand-maintained mirror of the argument list exists anywhere.
 - **7900** — noVNC web UI, consumed by the human: live pixel view, grab the
   mouse/keyboard at any moment (mid-action takeover, MFA entry), release, and
   the agent continues in the same session.
@@ -195,12 +182,37 @@ already guarantees `init` runs before the first `launchBrowser()`.
    (`chromium.launch({ headless: false })`, DevTools port open) and the
    plugin attaches over CDP: the curated set — including the throttling
    disables and `--enable-unsafe-swiftshader` — arrives by construction,
-   reproducing the spike's launch conditions exactly. The sidecar adds only
-   container-required extras as launch args (sandbox flags,
-   `--disable-dev-shm-usage`) and installs the plugin's exact pinned
-   `playwright` version (see the Firefox section's lockstep pin).
-   `localNetworkAccess` granting stays in the base - it is a context-level
-   grant and works over CDP.
+   reproducing the spike's launch conditions exactly, with no hand-maintained
+   mirror of the argument list anywhere. The set is load-bearing twice over:
+   it disables background-timer, occlusion, and renderer throttling — this
+   container has no window manager, so once the human's window overlaps the
+   agent's, only the unthrottled renderer keeps nav-settle's
+   `waitForTimeout`/`waitForFunction` settle windows honest — and it adds
+   `--enable-unsafe-swiftshader`, which current Chromium requires for
+   software WebGL (the bot-detection posture below counts on SwiftShader
+   rendering). The sidecar passes only container-required extras as launch
+   args (sandbox flags, `--disable-dev-shm-usage`) and installs the plugin's
+   exact pinned `playwright` version (see the Firefox section's lockstep
+   pin). `localNetworkAccess` granting stays in the base — it is a
+   context-level grant and works over CDP.
+5. **Human takeover vs per-navigate context churn.** `getOrCreateContext`
+   closes the task's page and context and creates fresh ones on every
+   navigate. Under per-task contexts — the mode kept after the cut above —
+   any navigate while a human is mid-interaction (e.g. typing an MFA code)
+   destroys their window and input; only cookies survive, and only for
+   persistent profiles. Operational rule for now: the agent does not
+   navigate while a human is mid-interaction — the operator says "done"
+   first. Note that the spike's human-intervention evidence was gathered on
+   a shared default-context page, so this mode has not been exercised; the
+   spike should add an "MFA input survives a following navigate" check, and
+   the shared-context cut is revisited if churn proves unacceptable.
+6. **Reconnect.** If the container restarts mid-session, the `disconnected`
+   recovery path marks sessions crashed and re-runs `_launchWithHint()` on
+   next navigate, which calls the overridable `launchBrowser()` — so the
+   subclass's `launchBrowser()` must simply call `connectOverCDP` again. It
+   never launches, so a stale-attach bug can only appear as a real-launch
+   attempt; the ECONNREFUSED branch makes that a clear error if the
+   container is still down.
 
 ### Deferred: shared-context mode
 
@@ -212,8 +224,9 @@ cookies land in the task context and persist via the normal profile
 machinery), and pre-existing host-browser sessions are covered by the
 existing cookie-import path. Cutting it removes the flag, the
 default-context cleanup special-casing, and both cookie-store merge refusal
-rules. Revisit only if a consumer needs agent-visibility into sessions made
-outside the agent.
+rules. Revisit not only if a consumer needs agent-visibility into sessions
+made outside the agent, but also if per-navigate window churn (delta 5)
+proves unacceptable for the takeover flow.
 
 ### Bot-detection posture
 
@@ -289,7 +302,9 @@ semantics. Never bridge the gap with third-party Firefox↔CDP shims.
    `grantPermissions(["local-network-access"])`); confirm navigate/snapshot/
    click/cookies behave; confirm the documented teardown semantics over CDP
    (per-task contexts disposed by the cleanup loop, connection dropped,
-   browser process stays alive). 20 minutes, no repo changes.
+   browser process stays alive); confirm a human-entered input in the task
+   window survives a subsequent agent navigate (delta 5). 20 minutes, no
+   repo changes.
 2. **Unit:** `chromium-remote` contract via the existing
    `helpers/plugin-contract.ts` with a mocked CDP connection (same shape as the
    chromium backend's tests).
@@ -307,30 +322,24 @@ semantics. Never bridge the gap with third-party Firefox↔CDP shims.
 - Should profile persistence (`storageState`) be allowed for this backend at
   all, or only `none`/`session` modes? Leaning: allowed — per-task contexts
   behave like any other backend.
-- Reconnect behavior: if the container restarts mid-session, the
-  `disconnected` recovery path marks sessions crashed and re-runs
-  `_launchWithHint()` on next navigate, which calls the overridable
-  `launchBrowser()` — so the subclass's `launchBrowser()` must simply call
-  `connectOverCDP` again (it never launches, so a stale-attach bug can only
-  appear as a real-launch attempt; the ECONNREFUSED branch makes it a clear
-  error if the container is still down).
+
 ## Cost estimate
 
-One new backend file (~80 lines: `init` override, `launchBrowser`
-with attach + ECONNREFUSED branch, `captureUserAgent` flip, plus the two
+One new backend file (~80 lines: `init` override, `launchBrowser` with
+attach + ECONNREFUSED branch, `captureUserAgent` flip, plus the two
 compiler-required abstract members — the fallback `userAgent` string and the
-container-specific `installHint` described in delta 3), plus the container recipe under
-`docker/remote-browser/` — already landed on this branch; the remaining
-recipe work is converting `start.sh`'s direct Chromium launch to the
-delta-4 sidecar (Node + the pinned `playwright` package alongside
-Xvfb/x11vnc/noVNC) and the delta-1 README wording fix (see Placement
-below), and the test list above. Shipped-doc
-updates ride along: the backends tables in `packages/pi-lean-portal/README.md`,
-`packages/pi-lean-portal/AGENTS.md`, and the root `AGENTS.md` enumerate exactly
-four shipped backends today, and `/web status` derives its browser line from
-engine-binary detection only (`browser-status.ts`), so a chromium-remote-only
-setup prints "chromium ✗ (run /web install)" — note the misleading hint on the
-backend rather than changing status code. **No changes to `PlaywrightPluginBase`, the router,
+container-specific `installHint` described in delta 3), plus the test list
+above. The container recipe under `docker/remote-browser/` is already landed
+on this branch; the remaining recipe work is converting `start.sh`'s direct
+Chromium launch to the delta-4 sidecar (Node + the pinned `playwright`
+package alongside Xvfb/x11vnc/noVNC) and fixing the delta-1 README wording
+(see Placement below). Shipped-doc updates ride along: the backends tables
+in `packages/pi-lean-portal/README.md`, `packages/pi-lean-portal/AGENTS.md`,
+and the root `AGENTS.md` enumerate exactly four shipped backends today, and
+`/web status` derives its browser line from engine-binary detection only
+(`browser-status.ts`), so a chromium-remote-only setup prints "chromium ✗
+(run /web install)" — note the misleading hint on the backend rather than
+changing status code. **No changes to `PlaywrightPluginBase`, the router,
 tools, session manager, or any other backend.**
 
 ## Placement of the container recipe
