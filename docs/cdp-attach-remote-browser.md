@@ -13,10 +13,11 @@ Human-intervention half also verified live over noVNC (agent-side monitor
 detected human mouse clicks on a shared default-context page; fresh attach
 read a page the monitor was not watching). A follow-up spike the same day,
 against the live container, closed the two remaining unknowns: UA-CH
-fidelity under the forced captured-UA override (all client hints identical
-to the un-overridden browser; only a *wrong* UA diverges — see delta 3),
-and the delta-5 churn outcome (in-flight input destroyed; storageState-
-captured cookies + localStorage survive). Implement when scheduled.
+fidelity (all client hints identical to the un-overridden browser; only a
+*wrong* UA string diverges — the finding that drove delta 3 to drop UA
+overriding entirely), and the delta-5 churn outcome (in-flight input
+destroyed; storageState-captured cookies + localStorage survive). Implement
+when scheduled.
 
 ## Problem
 
@@ -229,39 +230,46 @@ the two-layer handling (an init-time log plus the load-bearing
    start, but an init throw is log-only — `index.ts` fire-and-forget catches
    it and the plugin still registers — so the guard, not the init log, is what
    the user actually hits.
-3. **User agent (and the other required members).** `chromium/index.ts`
-   hardcodes a spoofed `Chrome/120` UA because headless has no honest
-   fingerprint. An attached headed browser has a real one, and a spoofed UA
-   disagreeing with the JS fingerprint is itself a bot tell.
-   `chromium-remote` sets `captureUserAgent = true`, making the real UA
-   primary. But `userAgent` and `installHint` are abstract on the base and
-   must be implemented regardless of the capture flag — "overrides nothing"
-   is not available. Follow the Firefox-backend pattern: a plausible
-   recent-Chrome fallback UA used only when the capture probe fails (known
-   limit, spike-measured: a *wrong* UA string is the worst available tell —
-   forcing `Chrome/120` onto the live 156 browser left `Sec-CH-UA`,
-   `userAgentData.brands`, and `fullVersionList` honestly reporting 156
-   while `navigator.userAgent` said 120, a one-request diff. The captured
-   UA itself, by contrast, keeps every client hint identical to the
-   un-overridden browser, so the override is fingerprint-clean when the
-   capture is current. Acceptable because capture failure is rare and a
-   failed capture self-heals — nothing is cached on failure, so the next
-   launch re-probes; a *successful* capture is cached for the plugin's
-   lifetime, which delta 6 handles), and a
-   container-specific `installHint` ("start the browser
+3. **User agent: no override at all (and the other required members).**
+   `chromium/index.ts` hardcodes a spoofed `Chrome/120` UA because headless
+   has no honest fingerprint, and the base then forces that string onto
+   every context — `userAgent` is set unconditionally in the base's
+   `contextOptions`. An attached headed browser has an honest UA with
+   matching client hints, and forcing any string over it is a bot tell:
+   spike-measured, forcing `Chrome/120` onto the live 156 browser left
+   `Sec-CH-UA`, `userAgentData.brands`, and `fullVersionList` honestly
+   reporting 156 while `navigator.userAgent` said 120, a one-request diff.
+   The right move is therefore not to override at all — which the existing
+   abstract members cannot express (`userAgent` and `installHint` are
+   abstract and must be implemented regardless). So the plan's one
+   `PlaywrightPluginBase` change is a new opt-out flag,
+   `overrideUserAgent` (default `true`, same shape as
+   `localNetworkAccess`): when `false`, the base omits `userAgent` from
+   `contextOptions` entirely, and the browser's own honest UA — every
+   client hint consistent by construction, since one browser reports both —
+   passes through untouched (Playwright only sends `userAgent` when the
+   option is present). The subclass sets `overrideUserAgent = false`; the
+   capture/probe/cache machinery (`captureUserAgent`, `_cachedUA`) stays
+   exactly as shipped for the firefox backend and is never engaged here —
+   no fallback UA to go stale, no cached value to outlive a container
+   rebuild, nothing to reset on reconnect. The abstract `userAgent` getter
+   still needs a concrete return for the compiler; it is dead code for this
+   backend (never consulted while the override is off) and returns a
+   placeholder string. The subclass also sets `localNetworkAccess = true`,
+   mirroring `chromium/index.ts`: Chromium 138+ gates public → localhost
+   fetches behind a per-context permission and the base default is `false`.
+   Headed gating is unconfirmed — the shipped chromium comment ties the
+   gate to headless — but the grant is a harmless no-op where nothing
+   gates (the base wraps it in try/catch), so opt in unconditionally. And
+   it provides a container-specific `installHint` ("start the browser
    container; see
    https://github.com/coreyryanhanson/pi-lean-dimension/tree/main/docker/remote-browser")
-   instead of `INSTALL_HINT` — over CDP the `InstallError` path is unreachable
-   (see delta 2), so the hint is dead weight, but the compiler requires it and
-   a container-specific string keeps it honest if it ever surfaces. Like the
-   delta-2 message, it uses the repo URL rather than a repo-relative path:
-   the backend ships to npm users who do not have `docker/` on disk. The
-   subclass also sets `localNetworkAccess = true`, mirroring
-   `chromium/index.ts`: Chromium 138+ gates public → localhost fetches
-   behind a per-context permission and the base default is `false`. Headed
-   gating is unconfirmed — the shipped chromium comment ties the gate to
-   headless — but the grant is a harmless no-op where nothing gates (the
-   base wraps it in try/catch), so opt in unconditionally.
+   instead of `INSTALL_HINT` — over CDP the `InstallError` path is
+   unreachable (see delta 2), so the hint is dead weight, but the compiler
+   requires it and a container-specific string keeps it honest if it ever
+   surfaces. Like the delta-2 message, it uses the repo URL rather than a
+   repo-relative path: the backend ships to npm users who do not have
+   `docker/` on disk.
 4. **Launch flags: the container launches the browser through Playwright.**
    Attaching to a browser launched without Playwright's curated argument set
    risks broken Playwright functionality on connect (Playwright documents
@@ -332,22 +340,9 @@ the two-layer handling (an init-time log plus the load-bearing
    attempt; the ECONNREFUSED branch makes that a clear error if the
    container is still down.
 
-   The reconnect path also needs the plan's one `PlaywrightPluginBase`
-   touch: the disconnect handler clears `_pages`, `_elementCache`, and
-   `_browser`, but not `_cachedUA`, so a captured UA survives reconnect
-   (a *failed* capture re-probes naturally — nothing was cached — but a
-   *successful* one is pinned for the plugin's lifetime). For the shipped
-   backends that is harmless — the plugin owns the browser process, so a
-   reconnect relaunches the same binary on disk — but the remote container
-   can be rebuilt onto a newer Chromium while the plugin lives on, and the
-   stale cached UA would then be forced back as a context override: the
-   exact UA/fingerprint disagreement `captureUserAgent` exists to avoid.
-   Clear `_cachedUA` alongside the other disconnect resets (and in
-   `cleanupAll()`, which nulls `_browser` without clearing it either) so
-   the next lazy init re-probes through the existing capture path; the
-   subclass needs nothing — it cannot reach the private field and does not
-   have to. Firefox only benefits: re-capture after a crash relaunch picks
-   up any binary upgrade.
+   Unlike the UA machinery, there is nothing to reset on reconnect here:
+   this backend overrides no UA (delta 3), so no cached value can outlive
+   a container rebuild onto a newer Chromium.
 
 ### Deferred: shared-context mode
 
@@ -374,16 +369,16 @@ attach itself is a detectable signal (automation heuristics key on
 `Runtime.enable`/debugger-domain activity), so a site actively probing for
 automation can see what the shipped backend hides. Residual tells: the build brands itself `Chromium;v=156` in
 `userAgentData`/`Sec-CH-UA` while the UA string says `Chrome/156.0.8078.114`
-— inherent to any non-Google-branded Chromium build and unreachable by UA
-capture; WebGL renders via SwiftShader in a GPU-less
+— inherent to any non-Google-branded Chromium build and unreachable either
+way; WebGL renders via SwiftShader in a GPU-less
 container (some sites fingerprint software rendering; the required
 `--enable-unsafe-swiftshader` comes from the sidecar's Playwright launch —
 see delta 4); container Chromium may
-need `--lang`/font setup to match the human's locale. UA capture keeps the
-rest of the hint surface honest — spike-verified that the forced
-captured-UA override leaves `Sec-CH-UA`/`brands`/`fullVersionList`
-identical to the un-overridden browser, and that a UA-vs-client-hint
-disagreement arises only from a *wrong* UA string (see delta 3). Do not add stealth
+need `--lang`/font setup to match the human's locale. No UA override runs
+at all (delta 3), so the UA string and every client hint are the browser's
+own by construction — the spike's wrong-UA probe showed a UA-vs-client-hint
+divergence arises only when a UA string is forced, which this backend never
+does. Do not add stealth
 pluginry here — for AWS-class sites the honest headed browser suffices; sites
 that need fingerprint management are the existing stealth-backend story
 (Camoufox), and this backend composes with them rather than replacing them.
@@ -418,10 +413,13 @@ merely the flag-sync solution — the connect protocol only exists between
 two Playwright instances, so no launch path other than `launchServer` can
 work at all.
 
-Behavioral deltas are small: `captureUserAgent = true` and
-`localNetworkAccess = false` are already the Firefox-backend posture;
-`close()` over `connect()` keeps the same clear-contexts-but-survive
-semantics. Never bridge the gap with third-party Firefox↔CDP shims.
+Behavioral deltas are small: a `firefox-remote` sets
+`overrideUserAgent = false` (a headed Firefox's UA is honest — same
+reasoning as delta 3) and keeps `localNetworkAccess = false` as the
+Firefox-backend posture; `close()` over `connect()` keeps the same
+clear-contexts-but-survive semantics. The shipped firefox backend's
+capture machinery is untouched. Never bridge the gap with third-party
+Firefox↔CDP shims.
 
 ## Alternatives considered
 
@@ -458,8 +456,8 @@ semantics. Never bridge the gap with third-party Firefox↔CDP shims.
    argument or rejects with `ECONNREFUSED`; assert the endpoint is stored in
    `init` and passed through, the ECONNREFUSED branch produces the "start the
    browser container" message, the missing-endpoint guard throws the "no
-   endpoint configured" error, and the statics hold (`captureUserAgent = true`,
-   fallback `userAgent`, container-specific `installHint`,
+   endpoint configured" error, and the statics hold (`overrideUserAgent = false`,
+   container-specific `installHint`,
    `localNetworkAccess = true`). No fake `Browser` — the base-class flow
    beyond the connect call is covered by item 3. The file name must not match
    the `**/chromium*.test.ts` glob that `npm run test:ci` excludes, or the
@@ -471,8 +469,9 @@ semantics. Never bridge the gap with third-party Firefox↔CDP shims.
    `beforeAll`) — no Docker, no display, no new dependencies; auto-skip when
    Playwright binaries are absent, matching the `chromium.test.ts` gate. This
    is the test most likely to expose launch-only-pref quirks over CDP. The
-   headless test browser reports a `HeadlessChrome` UA, so UA capture here
-   exercises the mechanism (probe → cache), not headed realism. Skipped in
+   headless test browser reports a `HeadlessChrome` UA, which passes
+   through unoverridden (delta 3) — this exercises the no-override path,
+   not headed realism. Skipped in
    structural CI (no browser binaries) — same tradeoff as the firefox tests.
 4. **Container teardown (optional, env-gated):** the same integration suite
    pointed at the compose container, asserting no agent-created window
@@ -489,8 +488,8 @@ semantics. Never bridge the gap with third-party Firefox↔CDP shims.
 
 One new backend file (~80 lines: `init` override with endpoint validation,
 `launchBrowser` with endpoint guard + attach + ECONNREFUSED branch,
-`captureUserAgent` and `localNetworkAccess`
-flips, plus the two compiler-required abstract members — the fallback
+`overrideUserAgent = false` and `localNetworkAccess = true`
+flips, plus the two compiler-required abstract members — the placeholder
 `userAgent` string and the container-specific `installHint` described in
 delta 3), plus the test list above. The container recipe under `docker/remote-browser/` is already landed
 on this branch; the remaining recipe work is the three obligations listed
@@ -509,8 +508,9 @@ section — and
 (run /web install)" — note the misleading hint on the backend rather than
 changing status code. **The router, tools, session manager, and other
 backends are untouched; the single `PlaywrightPluginBase` change is the
-UA-cache reset on disconnect/cleanup described in delta 6 (two one-line
-resets).**
+`overrideUserAgent` opt-out flag described in delta 3 — default `true`
+keeps shipped behavior unchanged, and the override-off path is a two-line
+conditional in the base's `contextOptions`.**
 
 ## Placement of the container recipe
 
