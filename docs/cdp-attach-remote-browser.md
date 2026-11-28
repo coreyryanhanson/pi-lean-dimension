@@ -81,14 +81,14 @@ a browser launched by hand cannot reproduce Playwright's curated argument
 set, and that set is load-bearing here (delta 4 has the full rationale).
 
 ```text
-┌─ container ──────────────────────────────────────────────┐
-│  Xvfb → sidecar: playwright launchPersistentContext      │
-│         → headed Chromium, CDP on 127.0.0.1:9300         │
-│              ↑ socat bridge  ↓ VNC    ↓ /version :9223   │
-│        x11vnc ← noVNC (websockify)                       │
-└──────────────┬──────────────┬────────────────────────────┘
-        127.0.0.1:9222   127.0.0.1:9223   127.0.0.1:7900
-         CDP (plugin)  /version (plugin)   noVNC (human)
+┌─ container ──────────────────────────────────────────┐
+│  Xvfb → sidecar: playwright launchPersistentContext  │
+│         → headed Chromium, CDP on 127.0.0.1:9300     │
+│              ↑ socat bridge  ↓ VNC                   │
+│        x11vnc ← noVNC (websockify)                   │
+└──────────────┬───────────────────┬───────────────────┘
+        127.0.0.1:9222         127.0.0.1:7900
+         CDP (plugin)           noVNC (human)
 ```
 
 - **9222** — CDP, consumed by `chromium-remote`. Chromium itself binds
@@ -100,13 +100,6 @@ set, and that set is load-bearing here (delta 4 has the full rationale).
 - **7900** — noVNC web UI, consumed by the human: live pixel view, grab the
   mouse/keyboard at any moment (mid-action takeover, MFA entry), release, and
   the agent continues in the same session.
-
-- **9223** — self-description endpoint (`GET /version`), served by the
-  sidecar one port above the CDP endpoint (the plugin derives it from the
-  configured endpoint's host and port +1). Returns `{ playwright, browser }`
-  for the delta-7 version tiers; consumed by the plugin only. Published
-  under the same loopback-only rules as the other two ports; absence (a
-  non-recipe browser) is legitimate and silent.
 
 - **Display geometry** — Xvfb's `SCREEN_W/H` and the sidecar's
   `--window-size` derive from the same variables (recipe default 1600×1000),
@@ -121,7 +114,7 @@ set, and that set is load-bearing here (delta 4 has the full rationale).
   every Chromium update. Any future resize must still move
   `SCREEN_W`/`SCREEN_H` and the sidecar's `--window-size` together.
 
-All three ports bind to loopback only. Nothing is exposed to the LAN; remote
+Both ports bind to loopback only. Nothing is exposed to the LAN; remote
 use goes through an SSH tunnel, never an open port. Container flags:
 `--shm-size` for `/dev/shm`, `--security-opt no-new-privileges:true`, default
 seccomp, no `--privileged`. On the sandbox: the default container seccomp
@@ -356,13 +349,7 @@ container.
    cleanup exactly like the delta-1 residue case. The `mcr.microsoft.com/playwright`
    base ships the sidecar's `playwright` package and the matching browser
    build together, so the pinned version is the image tag itself (see the
-   base-image decision in Design and the Firefox section's lockstep pin). The sidecar also serves the one small HTTP endpoint the
-   delta-7 version tiers consume: `GET /version` on the port one above the
-   CDP endpoint (9222 → 9223), returning `{ playwright, browser }` sourced
-   from the Dockerfile's `PLAYWRIGHT_VERSION` pin — the same value
-   `playwright-pin.test.ts` greps for, so the payload has no second version
-   string to keep current — plus the browser build captured via
-   `browser.version()` at startup. `localNetworkAccess` granting stays in the base — it is a
+   base-image decision in Design and the Firefox section's lockstep pin). `localNetworkAccess` granting stays in the base — it is a
    context-level grant and works over CDP; the subclass only flips the
    opt-in flag (delta 3).
 5. **Human takeover vs per-navigate context churn.** `getOrCreateContext`
@@ -394,32 +381,29 @@ container.
    Unlike the UA machinery, there is nothing to reset on reconnect here:
    this backend overrides no UA (delta 3), so no cached value can outlive
    a container rebuild onto a newer Chromium.
-7. **Version observability: self-description when present, coarse logging
-   when not.** The backend's contract is a CDP endpoint URL, so every piece
-   of version awareness is absence-tolerant and warn-only — it never blocks
-   attach or reconnect, and the `/version` endpoint never becomes a required
-   handshake. Universal tier: after a successful `connectOverCDP`, log
-   `browser.version()` — an ops-visible record of what was attached to. The
-   pairing that is actually load-bearing, launcher-playwright ↔
-   browser-build, is matched by construction in every supported scenario
-   (the image tag in the recipe container; the launcher's own install for a
-   user-launched browser), so the plugin never verifies it — it only records
-   what it sees. Recipe tier: when the sidecar's `/version` endpoint answers
-   (delta 4), the plugin compares its own playwright version (readable via
-   `createRequire` on `playwright-core/package.json`) against the payload
-   and warns once per session on mismatch, softly worded — CDP forgives
-   drift, so the message suggests rebuilding the image at the pinned tag
-   rather than alarming. Absence tier: when `/version` is missing or
-   unreachable while CDP works, the plugin stays silent — absence means
-   "not the reference container," and a hand-launched Playwright browser is
-   an explicitly supported configuration, so a warning there would scold
-   users the design supports; a debug-level log is the ceiling. Reconnect
-   drift: the first-seen browser major is cached, and a reconnect observing
-   a different one means the browser under the session was replaced — the
-   one moment a warn carries real information. The scenarios this spans are
-   the same risk model with different observability, not special cases:
-   what can drift is always plugin-playwright vs launcher-playwright, and
-   the endpoint only decides whether the exact comparison is possible.
+7. **Version observability: log what you attach to, warn when it changes
+   under you.** The backend's contract is a CDP endpoint URL, so version
+   awareness is observability-only — it never blocks attach or reconnect,
+   and the plugin never verifies the pairing that is actually load-bearing,
+   launcher-playwright ↔ browser-build, because it is matched by
+   construction in every supported scenario (the image tag in the recipe
+   container; the launcher's own install for a user-launched browser) — it
+   only records what it sees. Two tiers, both riding the CDP connection
+   that exists regardless, so the user runs exactly one port. Universal
+   tier: after a successful `connectOverCDP`, log `browser.version()` — an
+   ops-visible record of what was attached to. Reconnect drift: the
+   first-seen browser major is cached, and a reconnect observing a
+   different one means the browser under the session was replaced — the
+   one moment a warn carries real information. Both tiers call the standard
+   `Browser.version()` API, which works over any Playwright transport, so
+   they port to a future `firefox-remote` unchanged — and there the
+   plugin-playwright ↔ launcher-playwright comparison this design omits is
+   enforced by the protocol itself: `connect()` hard-fails with a "Playwright
+   version mismatch" error on any major.minor drift before a session can
+   start. Over CDP no such handshake exists and none is wanted — CDP
+   forgives the drift — so the accepted limit is that a grossly mismatched
+   sidecar playwright surfaces as runtime oddities rather than a pointed
+   warning; the attach log is the diagnostic.
 
 ### Deferred: shared-context mode
 
@@ -538,9 +522,8 @@ Firefox↔CDP shims.
    container-specific `installHint`,
    `localNetworkAccess = true`). Delta 7's tiers are assertable here with a
    minimal connect stub returning `version()` — still not a full fake
-   `Browser`: a mismatched `/version` payload warns once and only once, an
-   unreachable `/version` stays silent, and a reconnect whose `version()`
-   differs from the first-seen major warns. No fake `Browser` — the base-class flow
+   `Browser`: the attach log records the stub's version, and a reconnect
+   whose `version()` differs from the first-seen major warns. No fake `Browser` — the base-class flow
    beyond the connect call is covered by item 3. The file name must not match
    the `**/chromium*.test.ts` glob that `npm run test:ci` excludes, or the
    test silently never runs in CI.
@@ -571,7 +554,7 @@ Firefox↔CDP shims.
 One new backend file (~80 lines: `init` override to store the endpoint,
 `launchBrowser` with endpoint guard + attach + the delta-2 classified error
 family, the delta-7 version tiers (universal `browser.version()` log,
-`/version` compare with warn-once, silent absence, reconnect drift),
+reconnect drift warn),
 `overrideUserAgent = false` and `localNetworkAccess = true`
 flips, plus the two compiler-required abstract members — the placeholder
 `userAgent` string and the container-specific `installHint` described in
@@ -653,9 +636,7 @@ obligations remain open and belong to implementation:
    socat spawn to after the existing CDP-ready wait — today socat listens
    before Chromium is up, so a booting container masquerades as a broken
    endpoint; after the reorder every not-yet-ready state is a clean
-   `ECONNREFUSED` and the delta-2 classification stays truthful. The sidecar
-   gains the delta-4 `/version` endpoint, and compose gains its publish rule
-   (same loopback-only posture as the other two ports).
+   `ECONNREFUSED` and the delta-2 classification stays truthful.
 2. Fix the README's `browser.close()` wording per delta 1.
 3. Reconcile the recipe's stale claims: the README documents a
    `Dockerfile.firefox` and a `BROWSER`-variable `start.sh` dispatch that
@@ -669,5 +650,5 @@ obligations remain open and belong to implementation:
    name the still-supported swap path in one sentence: a user's own
    `chromium.launch({ args: ["--remote-debugging-port=…"] })` pointed at the
    configured endpoint needs no container at all, forgoing isolation, noVNC,
-   and the sidecar's by-construction guarantees — exactly the configuration
-   the delta-7 absence tier stays silent about.
+   and the sidecar's by-construction guarantees — a supported configuration
+   the delta-7 tiers treat like any other: log what attaches, nothing more.
