@@ -61,9 +61,10 @@ cleanup, snapshot/cookies/evaluate) works unchanged over a CDP connection.
 A Chromium running **headed** under Xvfb, with VNC exposed as a web page, and
 its DevTools port pointed at the plugin:
 
-```
+```text
 ┌─ container ────────────────────────────────────┐
-│  Xvfb → Chromium (--remote-debugging-port=9222)│
+│  Xvfb → sidecar: playwright chromium.launch()  │
+│         → headed Chromium, CDP on 9222         │
 │              ↑ CDP            ↓ VNC            │
 │        x11vnc ← noVNC (websockify)             │
 └──────────────┬─────────────────┬───────────────┘
@@ -72,6 +73,24 @@ its DevTools port pointed at the plugin:
 ```
 
 - **9222** — CDP, consumed by `chromium-remote`.
+
+**The browser is launched by Playwright, inside the container.** A small Node
+sidecar runs `chromium.launch({ headless: false })` with the DevTools port
+open; the plugin then attaches over CDP as designed. This is not an
+implementation detail: Playwright documents that attaching to a browser
+launched without its curated argument set "may break some Playwright
+functionality upon connecting". That set is load-bearing here twice over —
+it disables background-timer, occlusion, and renderer throttling (this
+container has no window manager, so once the human's window overlaps the
+agent's, only the unthrottled renderer keeps nav-settle's
+`waitForTimeout`/`waitForFunction` settle windows honest), and it adds
+`--enable-unsafe-swiftshader`, which current Chromium requires for software
+WebGL (the bot-detection posture below counts on SwiftShader rendering).
+Launching through Playwright guarantees the full set by construction and
+reproduces the spike's launch conditions exactly; the sidecar passes only
+container-required extras as launch args (sandbox flags,
+`--disable-dev-shm-usage`) and pins the plugin's `playwright` major.minor.
+No hand-maintained mirror of the argument list exists anywhere.
 - **7900** — noVNC web UI, consumed by the human: live pixel view, grab the
   mouse/keyboard at any moment (mid-action takeover, MFA entry), release, and
   the agent continues in the same session.
@@ -84,11 +103,17 @@ inside the container rather than `--no-sandbox`.
 
 Base image options, in preference order:
 
-1. **Debian-based image built from this repo** (`chromium`, `xvfb`, `x11vnc`,
-   `novnc` from apt) — auditable, matches the Debian target, ~30 lines of
-   Dockerfile + a start script.
-2. `mcr.microsoft.com/playwright` — already ships Xvfb and Playwright-matched
-   browser builds; add x11vnc + noVNC. Less to maintain, more external trust.
+1. `mcr.microsoft.com/playwright` — already ships Node, the `playwright`
+   package, and Playwright-matched browser builds; add Xvfb, x11vnc + noVNC
+   and the sidecar script. With the launch sidecar this collapses most of
+   the image work, and the version pin is the image tag itself. More
+   external trust.
+2. **Debian-based image built from this repo** (`chromium`, `xvfb`, `x11vnc`,
+   `novnc` from apt, plus Node and `playwright` at the pinned version) —
+   auditable, matches the Debian target; the sidecar points `executablePath`
+   at the apt Chromium, which is legitimate over CDP since the curated args
+   come from the launching Playwright regardless of which Chromium build
+   runs. One more moving part than option 1.
 
 Selenium images are rejected (see Alternatives).
 
@@ -131,10 +156,20 @@ already guarantees `init` runs before the first `launchBrowser()`.
    a real one, and a spoofed UA disagreeing with the JS fingerprint is itself
    a bot tell. `chromium-remote` sets `captureUserAgent = true` and overrides
    nothing.
-4. **Headed vs headless flags.** `--disable-gpu`, `--disable-dev-shm-usage`,
-   `--no-sandbox` move into the container's Chromium invocation (they are
-   launch-time args). `localNetworkAccess` granting stays in the base — it is
-   a context-level grant and works over CDP.
+4. **Launch flags: the container launches the browser through Playwright.**
+   Attaching to a browser launched without Playwright's curated argument set
+   risks broken Playwright functionality on connect (Playwright documents
+   this explicitly). The set is ~40 arguments, so relocating a few flags by
+   hand does not satisfy the contract. The container therefore runs a small
+   Node sidecar that launches the browser with Playwright itself
+   (`chromium.launch({ headless: false })`, DevTools port open) and the
+   plugin attaches over CDP: the curated set — including the throttling
+   disables and `--enable-unsafe-swiftshader` — arrives by construction,
+   reproducing the spike's launch conditions exactly. The sidecar adds only
+   container-required extras as launch args (sandbox flags,
+   `--disable-dev-shm-usage`) and pins the plugin's `playwright` major.minor.
+   `localNetworkAccess` granting stays in the base — it is a context-level
+   grant and works over CDP.
 
 ### Deferred: shared-context mode
 
@@ -154,7 +189,9 @@ outside the agent.
 Strictly better than the shipped chromium backend (headless + spoofed UA):
 headed real Chromium, honest fingerprint, home IP, real timezone (set `TZ` in
 the container). Residual tells: WebGL renders via SwiftShader in a GPU-less
-container (some sites fingerprint software rendering); container Chromium may
+container (some sites fingerprint software rendering; the required
+`--enable-unsafe-swiftshader` comes from the sidecar's Playwright launch —
+see delta 4); container Chromium may
 need `--lang`/font setup to match the human's locale. Do not add stealth
 pluginry here — for AWS-class sites the honest headed browser suffices; sites
 that need fingerprint management are the existing stealth-backend story
@@ -172,11 +209,20 @@ the plugin. Three consequences worth pinning:
    launchServer owns the browser), not an apt firefox.
 2. The browser must be Playwright's managed Firefox build — apt firefox-esr
    cannot speak the protocol.
-3. Version coupling is hard: the connect protocol is versioned with
-   Playwright, so the image and the client's Playwright version must match
-   exactly (CDP forgives drift; this does not). The image therefore stays in
+3. Version coupling is hard: `connect()` requires the major.minor Playwright
+   version on both ends to match and rejects mismatches with a hard
+   "Playwright version mismatch" error (CDP forgives drift; this does not).
+   The image therefore stays in
    this repo and is built from the same commit as the backend — which the
    top-level placement above already guarantees.
+
+With the launch sidecar chosen for chromium (delta 4), both engines
+converge on one container pattern: Playwright launches the browser inside
+the image, the display stack is untouched, and only the attach protocol
+differs (`connectOverCDP` vs `connect`). For Firefox the sidecar is not
+merely the flag-sync solution — the connect protocol only exists between
+two Playwright instances, so no launch path other than `launchServer` can
+work at all.
 
 Behavioral deltas are small: `captureUserAgent = true` and
 `localNetworkAccess = false` are already the Firefox-backend posture;
@@ -238,9 +284,10 @@ semantics. Never bridge the gap with third-party Firefox↔CDP shims.
 ## Cost estimate
 
 One new backend file (~80 lines, self-contained: `init` override, `launchBrowser`
-with attach + ECONNREFUSED branch, `captureUserAgent` flip), plus a
-`compose.yaml` + Dockerfile under `docker/remote-browser/` (see Placement
-below), and the test list above. **No changes to `PlaywrightPluginBase`, the router,
+with attach + ECONNREFUSED branch, `captureUserAgent` flip), plus the container recipe under
+`docker/remote-browser/` — a Dockerfile that installs Node and the pinned
+`playwright` package alongside Xvfb/x11vnc/noVNC, the launch sidecar, and
+the `compose.yaml` (see Placement below), and the test list above. **No changes to `PlaywrightPluginBase`, the router,
 tools, session manager, or any other backend.**
 
 ## Placement of the container recipe
