@@ -21,6 +21,11 @@ expensive to re-derive.
 docker compose up -d          # or: podman compose up -d (rootless works)
 ```
 
+Both browser variants build from sibling Dockerfiles — `Dockerfile.chromium`
+(default in compose) and `Dockerfile.firefox` — sharing the `start.sh`
+entrypoint, which dispatches on the `BROWSER` environment variable. Direct
+builds need the flag: `podman build -f Dockerfile.chromium .`
+
 Then open `http://127.0.0.1:7900/vnc.html` (noVNC password: the
 `VNC_PASSWORD` you set, or the generated one printed in the container log),
 and point the backend at `http://127.0.0.1:9222` in settings.json:

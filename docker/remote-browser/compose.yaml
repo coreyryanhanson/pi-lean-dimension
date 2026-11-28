@@ -5,8 +5,10 @@
 # another device to watch.
 services:
   remote-browser:
-    build: .
-    image: remote-browser:latest
+    build:
+      context: .
+      dockerfile: Dockerfile.chromium
+    image: remote-browser-chromium:latest
     container_name: remote-browser
     shm_size: "2g"
     security_opt:
@@ -40,11 +42,12 @@ services:
   # ws port must match the plugin's Playwright version exactly (protocol is
   # versioned — see the design doc's Firefox section).
   # remote-browser-firefox:
-  #   image: remote-browser:latest
+  #   image: remote-browser-firefox:latest
   #   build:
   #     context: .
-  #     args:
-  #       BROWSER: firefox   # installed from the Playwright-managed build, not apt
+  #     dockerfile: Dockerfile.firefox   # separate file: Node + pinned playwright + managed Firefox
+  #   environment:
+  #     BROWSER: firefox
   #   shm_size: "2g"
   #   security_opt:
   #     - no-new-privileges:true
