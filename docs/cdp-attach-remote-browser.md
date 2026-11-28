@@ -151,11 +151,22 @@ already guarantees `init` runs before the first `launchBrowser()`.
    through untouched, which is correct — but it means "container not running"
    and needs its own message ("start the browser container; see …"). The
    branch belongs in the subclass's `launchBrowser()`, not the base.
-3. **User agent.** `chromium/index.ts` hardcodes a spoofed `Chrome/120` UA
-   because headless has no honest fingerprint. An attached headed browser has
-   a real one, and a spoofed UA disagreeing with the JS fingerprint is itself
-   a bot tell. `chromium-remote` sets `captureUserAgent = true` and overrides
-   nothing.
+3. **User agent (and the other required members).** `chromium/index.ts`
+   hardcodes a spoofed `Chrome/120` UA because headless has no honest
+   fingerprint. An attached headed browser has a real one, and a spoofed UA
+   disagreeing with the JS fingerprint is itself a bot tell.
+   `chromium-remote` sets `captureUserAgent = true`, making the real UA
+   primary. But `userAgent` and `installHint` are abstract on the base and
+   must be implemented regardless of the capture flag — "overrides nothing"
+   is not available. Follow the Firefox-backend pattern: a plausible
+   recent-Chrome fallback UA used only when the capture probe fails (known
+   limit: a stale fallback disagreeing with the real fingerprint is a bot
+   tell; acceptable because capture failure is rare and self-heals on
+   reconnect), and a container-specific `installHint` ("start the browser
+   container; see `docker/remote-browser/README.md`") instead of
+   `INSTALL_HINT` — over CDP the `InstallError` path is unreachable (see
+   delta 2), so the hint is dead weight, but the compiler requires it and a
+   container-specific string keeps it honest if it ever surfaces.
 4. **Launch flags: the container launches the browser through Playwright.**
    Attaching to a browser launched without Playwright's curated argument set
    risks broken Playwright functionality on connect (Playwright documents
@@ -283,11 +294,19 @@ semantics. Never bridge the gap with third-party Firefox↔CDP shims.
 
 ## Cost estimate
 
-One new backend file (~80 lines, self-contained: `init` override, `launchBrowser`
-with attach + ECONNREFUSED branch, `captureUserAgent` flip), plus the container recipe under
+One new backend file (~80 lines: `init` override, `launchBrowser`
+with attach + ECONNREFUSED branch, `captureUserAgent` flip, plus the two
+compiler-required abstract members — the fallback `userAgent` string and the
+container-specific `installHint` described in delta 3), plus the container recipe under
 `docker/remote-browser/` — a Dockerfile that installs Node and the pinned
 `playwright` package alongside Xvfb/x11vnc/noVNC, the launch sidecar, and
-the `compose.yaml` (see Placement below), and the test list above. **No changes to `PlaywrightPluginBase`, the router,
+the `compose.yaml` (see Placement below), and the test list above. Shipped-doc
+updates ride along: the backends tables in `packages/pi-lean-portal/README.md`,
+`packages/pi-lean-portal/AGENTS.md`, and the root `AGENTS.md` enumerate exactly
+four shipped backends today, and `/web status` derives its browser line from
+engine-binary detection only (`browser-status.ts`), so a chromium-remote-only
+setup prints "chromium ✗ (run /web install)" — note the misleading hint on the
+backend rather than changing status code. **No changes to `PlaywrightPluginBase`, the router,
 tools, session manager, or any other backend.**
 
 ## Placement of the container recipe
