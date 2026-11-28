@@ -266,9 +266,19 @@ the two-layer handling (an init-time log plus the load-bearing
    `CHROMIUM_SANDBOX=1` is set. Nothing else: `--disable-dev-shm-usage` is
    already in the curated set, and user args are additive-only, so
    sandboxing is controlled through the `chromiumSandbox` option rather than
-   flags — no launch arg can un-inject Playwright's own `--no-sandbox`. The
-   sidecar installs the plugin's exact pinned `playwright` version (see the
-   Firefox section's lockstep pin). `localNetworkAccess` granting stays in
+   flags — no launch arg can un-inject Playwright's own `--no-sandbox`.
+   After launching, the sidecar opens one `about:blank` page
+   (`await browser.newPage()`): Playwright's non-persistent launch appends
+   `--no-startup-window` and no startup page, so without this the browser
+   process runs with **zero windows** and noVNC shows a black screen until
+   the agent's first navigate creates the first context — the "human watches
+   the agent's screen" promise fails at `docker compose up`. The blank page
+   just fills that gap and stays open: it lives in its own context the
+   plugin merely observes over CDP, and `cleanupAll()` only closes
+   session-tracked task pages, so it survives cleanup exactly like the
+   delta-1 residue case. The sidecar installs the plugin's exact pinned
+   `playwright` version (see the Firefox section's lockstep pin).
+   `localNetworkAccess` granting stays in
    the base — it is a context-level grant and works over CDP; the subclass
    only flips the opt-in flag (delta 3).
 5. **Human takeover vs per-navigate context churn.** `getOrCreateContext`
@@ -499,10 +509,10 @@ user, generated VNC password, VM-host publish/firewall rules). Three recipe
 obligations remain open and belong to implementation:
 
 1. Convert `start.sh`'s direct apt-Chromium launch to the delta-4 sidecar
-   pattern (the sidecar's `CHROMIUM_SANDBOX` knob replaces the
-   `SANDBOX_FLAGS` array, which cannot be set through `compose
-   environment:` anyway and cannot un-inject Playwright's own
-   `--no-sandbox`).
+   pattern, including the delta-4 home page (the sidecar's
+   `CHROMIUM_SANDBOX` knob replaces the `SANDBOX_FLAGS` array, which cannot
+   be set through `compose environment:` anyway and cannot un-inject
+   Playwright's own `--no-sandbox`).
 2. Fix the README's `browser.close()` wording per delta 1.
 3. Reconcile the recipe's stale claims: the README documents a
    `Dockerfile.firefox` and a `BROWSER`-variable `start.sh` dispatch that
