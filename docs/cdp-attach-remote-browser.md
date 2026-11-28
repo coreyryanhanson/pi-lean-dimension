@@ -71,7 +71,8 @@ cleanup, snapshot/cookies/evaluate) works unchanged over a CDP connection.
 
 ### The piece the user runs: one container with a screen
 
-A Chromium running **headed** under Xvfb, with VNC exposed as a web page, and
+A Chromium running **headed** under Xvfb with a minimal window manager
+(openbox), with VNC exposed as a web page, and
 its DevTools port pointed at the plugin. The browser is launched **by
 Playwright, inside the container** — a small Node sidecar runs
 `chromium.launchPersistentContext(DATA_DIR, { headless: false })` with the
@@ -82,7 +83,7 @@ set, and that set is load-bearing here (delta 4 has the full rationale).
 
 ```text
 ┌─ container ──────────────────────────────────────────┐
-│  Xvfb → sidecar: playwright launchPersistentContext  │
+│  Xvfb + openbox → sidecar: launchPersistentContext    │
 │         → headed Chromium, CDP on 127.0.0.1:9300     │
 │              ↑ socat bridge  ↓ VNC                   │
 │        x11vnc ← noVNC (websockify)                   │
@@ -128,7 +129,10 @@ set, and that set is load-bearing here (delta 4 has the full rationale).
   or margin in noVNC, not silent breakage. Keeping `SCREEN_W/H` and the
   sidecar's `--window-size` on the same variables remains worthwhile for
   the initial default-context window, but it is not the operative rule —
-  the floor is.
+  the floor is. One caveat: the inset constants were measured on the
+  WM-less stack, and openbox frames the window with a title bar of its
+  own, so re-confirm the floor once after the WM lands (same symptom if
+  it drifts: visible clipping or margin in noVNC, never silent breakage).
 
 Both ports bind to loopback only. Nothing is exposed to the LAN; remote
 use goes through an SSH tunnel, never an open port. Container flags:
@@ -155,8 +159,8 @@ version in the `PLAYWRIGHT_VERSION=` form the existing
 `playwright-pin.test.ts` recipe check greps for, so a plugin playwright
 bump that leaves the image tag behind fails CI instead of drifting
 silently. The Dockerfile's remaining work is exactly the display stack
-(Xvfb, x11vnc + noVNC, websockify, socat, tini) plus the non-root user —
-Node and the browser come with the base.
+(Xvfb, openbox, x11vnc + noVNC, websockify, socat, tini) plus the
+non-root user — Node and the browser come with the base.
 
 This replaces the landed Debian/apt-Chromium base, and the tradeoff is
 accepted deliberately: launching apt Chromium would require
@@ -340,9 +344,10 @@ container.
    survives container restarts; without it, the profile lives in the
    container's writable layer exactly as the recipe behaves today. The set
    is load-bearing twice over:
-   it disables background-timer, occlusion, and renderer throttling — this
-   container has no window manager, so once the human's window overlaps the
-   agent's, only the unthrottled renderer keeps nav-settle's
+   it disables background-timer, occlusion, and renderer throttling — the
+   human's noVNC window can overlap or cover the agent's (openbox lets the
+   human move it aside, but nothing guarantees it did), so only the
+   unthrottled renderer keeps nav-settle's
    `waitForTimeout`/`waitForFunction` settle windows honest — and it adds
    `--enable-unsafe-swiftshader`, which current Chromium requires for
    software WebGL (the bot-detection posture below counts on SwiftShader
@@ -460,7 +465,8 @@ that need fingerprint management are the existing stealth-backend story
 
 ## Firefox variant: same display half, different attach protocol
 
-The display/intervention stack (Xvfb + x11vnc + noVNC) is browser-agnostic.
+The display/intervention stack (Xvfb + openbox + x11vnc + noVNC) is
+browser-agnostic.
 The attach protocol is not: `connectOverCDP` is Chromium-only. A
 `firefox-remote` backend would use Playwright's own connect protocol instead
 — `firefox.launchServer({ wsPath })` in the container, `firefox.connect()` in
@@ -576,8 +582,8 @@ flips, plus the two compiler-required abstract members — the placeholder
 `userAgent` string and the container-specific `installHint` described in
 delta 3), plus the test list above. The container recipe under `docker/remote-browser/` is already landed
 on this branch; the remaining recipe work is the three obligations listed
-under Placement below (base-image swap + sidecar conversion, delta-1 README
-wording, stale-claim reconciliation). Shipped-doc updates ride along: under user-added-only registration the
+under Placement below (base-image swap + sidecar conversion + window
+manager, delta-1 README wording, stale-claim reconciliation). Shipped-doc updates ride along: under user-added-only registration the
 "four shipped backends" statements (the backends tables in
 `packages/pi-lean-portal/README.md`, `packages/pi-lean-portal/AGENTS.md`,
 and the root `AGENTS.md`, plus two more spots in the portal README — the
@@ -650,7 +656,16 @@ obligations remain open and belong to implementation:
    socat spawn to after the existing CDP-ready wait — today socat listens
    before Chromium is up, so a booting container masquerades as a broken
    endpoint; after the reorder every not-yet-ready state is a clean
-   `ECONNREFUSED` and the delta-2 classification stays truthful.
+   `ECONNREFUSED` and the delta-2 classification stays truthful. The same
+   conversion adds the window manager to the image and spawns openbox in
+   `start.sh` before the sidecar: Xvfb alone manages pixels, not windows,
+   so without a WM every Chromium window is an undecorated slab that
+   cannot be moved, raised, or focused — the human's takeover then
+   silently depends on the agent's window happening to be topmost by
+   creation order, and with a second concurrent session the human could
+   not reach the occluded window at all. openbox (a few MB, idle-cost
+   near zero) restores real stacking, click/alt-tab focus, and title
+   bars, making the takeover window reachable instead of lucky.
 2. Fix the README's `browser.close()` wording per delta 1.
 3. Reconcile the recipe's stale claims: the README documents a
    `Dockerfile.firefox` and a `BROWSER`-variable `start.sh` dispatch that
