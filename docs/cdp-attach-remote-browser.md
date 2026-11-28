@@ -11,7 +11,12 @@ click/evaluate/screenshot primitives. (The context clearing is the
 per-task cleanup loop's doing, not `close()`'s — see delta 1.)
 Human-intervention half also verified live over noVNC (agent-side monitor
 detected human mouse clicks on a shared default-context page; fresh attach
-read a page the monitor was not watching). Implement when scheduled.
+read a page the monitor was not watching). A follow-up spike the same day,
+against the live container, closed the two remaining unknowns: UA-CH
+fidelity under the forced captured-UA override (all client hints identical
+to the un-overridden browser; only a *wrong* UA diverges — see delta 3),
+and the delta-5 churn outcome (in-flight input destroyed; storageState-
+captured cookies + localStorage survive). Implement when scheduled.
 
 ## Problem
 
@@ -194,9 +199,15 @@ already guarantees `init` runs before the first `launchBrowser()`.
    must be implemented regardless of the capture flag — "overrides nothing"
    is not available. Follow the Firefox-backend pattern: a plausible
    recent-Chrome fallback UA used only when the capture probe fails (known
-   limit: a stale fallback disagreeing with the real fingerprint is a bot
-   tell; acceptable because capture failure is rare, and a failed capture
-   self-heals — nothing is cached, so the next launch re-probes), and a
+   limit, spike-measured: a *wrong* UA string is the worst available tell —
+   forcing `Chrome/120` onto the live 156 browser left `Sec-CH-UA`,
+   `userAgentData.brands`, and `fullVersionList` honestly reporting 156
+   while `navigator.userAgent` said 120, a one-request diff. The captured
+   UA itself, by contrast, keeps every client hint identical to the
+   un-overridden browser, so the override is fingerprint-clean when the
+   capture is current. Acceptable because capture failure is rare and a
+   failed capture self-heals — nothing is cached, so the next launch
+   re-probes), and a
    container-specific `installHint` ("start the browser
    container; see `docker/remote-browser/README.md`") instead of
    `INSTALL_HINT` — over CDP the `InstallError` path is unreachable (see
@@ -241,12 +252,13 @@ already guarantees `init` runs before the first `launchBrowser()`.
    closes the task's page and context and creates fresh ones on every
    navigate. Under per-task contexts — the mode kept after the cut above —
    any navigate while a human is mid-interaction (e.g. typing an MFA code)
-   destroys their window and input; only cookies survive, and only for
-   persistent profiles. Operational rule for now: the agent does not
-   navigate while a human is mid-interaction — the operator says "done"
-   first. Note that the spike's human-intervention evidence was gathered on
-   a shared default-context page, so this mode has not been exercised; the
-   spike should add an "MFA input survives a following navigate" check, and
+   destroys their window and input; what survives is exactly what a
+   `storageState` handover captures — cookies and localStorage, nothing
+   in-page (spiked 2026-11-28 against the live container: typed input gone
+   after the context recreate, cookie and localStorage intact). Operational
+   rule for now: the agent does not navigate while a human is
+   mid-interaction — the operator says "done" first. The mouse/keyboard
+   takeover evidence itself was gathered on a shared default-context page;
    the shared-context cut is revisited if churn proves unacceptable.
 6. **Reconnect.** If the container restarts mid-session, the `disconnected`
    recovery path marks sessions crashed and re-runs `_launchWithHint()` on
@@ -294,11 +306,18 @@ classic tells — headed real Chromium, honest fingerprint, home IP, real
 timezone (set `TZ` in the container) — but not strictly better: the CDP
 attach itself is a detectable signal (automation heuristics key on
 `Runtime.enable`/debugger-domain activity), so a site actively probing for
-automation can see what the shipped backend hides. Residual tells: WebGL renders via SwiftShader in a GPU-less
+automation can see what the shipped backend hides. Residual tells: the build brands itself `Chromium;v=156` in
+`userAgentData`/`Sec-CH-UA` while the UA string says `Chrome/156.0.8078.114`
+— inherent to any non-Google-branded Chromium build and unreachable by UA
+capture; WebGL renders via SwiftShader in a GPU-less
 container (some sites fingerprint software rendering; the required
 `--enable-unsafe-swiftshader` comes from the sidecar's Playwright launch —
 see delta 4); container Chromium may
-need `--lang`/font setup to match the human's locale. Do not add stealth
+need `--lang`/font setup to match the human's locale. UA capture keeps the
+rest of the hint surface honest — spike-verified that the forced
+captured-UA override leaves `Sec-CH-UA`/`brands`/`fullVersionList`
+identical to the un-overridden browser, and that a UA-vs-client-hint
+disagreement arises only from a *wrong* UA string (see delta 3). Do not add stealth
 pluginry here — for AWS-class sites the honest headed browser suffices; sites
 that need fingerprint management are the existing stealth-backend story
 (Camoufox), and this backend composes with them rather than replacing them.
@@ -356,14 +375,18 @@ semantics. Never bridge the gap with third-party Firefox↔CDP shims.
 
 ## Test plan
 
-1. **Spike (gate for everything else):** script `connectOverCDP` against a
-   container Chromium; run production `contextOptions` (viewport, storageState,
-   `grantPermissions(["local-network-access"])`); confirm navigate/snapshot/
-   click/cookies behave; confirm the documented teardown semantics over CDP
-   (per-task contexts disposed by the cleanup loop, connection dropped,
-   browser process stays alive); confirm a human-entered input in the task
-   window survives a subsequent agent navigate (delta 5). 20 minutes, no
-   repo changes.
+1. **Spike (was the gate for everything else):** script `connectOverCDP`
+   against a container Chromium; run production `contextOptions` (viewport,
+   storageState, `grantPermissions(["local-network-access"])`); confirm
+   navigate/snapshot/click/cookies behave; confirm the documented teardown
+   semantics over CDP (per-task contexts disposed by the cleanup loop,
+   connection dropped, browser process stays alive); record whether
+   human-entered input in the task window survives a subsequent agent
+   navigate (delta 5 — expected outcome: no; only storageState-captured
+   cookies + localStorage survive, feeding the shared-context revisit).
+   **Done 2026-11-28** — original pass bare-metal; the delta-5 churn record
+   and the UA-CH fidelity + wrong-UA probes (delta 3, bot-detection
+   posture) closed against the live container the same day.
 2. **Unit (structural CI):** narrow tests at the `connectOverCDP` boundary —
    mock the `playwright` import so `chromium.connectOverCDP` records its
    argument or rejects with `ECONNREFUSED`; assert the endpoint is stored in
