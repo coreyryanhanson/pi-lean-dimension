@@ -320,9 +320,16 @@ container.
    repo-relative path: the backend ships to npm users who do not have
    `docker/` on disk.
 4. **Launch flags: the container launches the browser through Playwright.**
-   Attaching to a browser launched without Playwright's curated argument set
+   The support boundary for this backend is "launched by Playwright" —
+   attaching to a browser launched without Playwright's curated argument set
    risks broken Playwright functionality on connect (Playwright documents
-   this explicitly). The set is ~40 arguments, so relocating a few flags by
+   this explicitly). "Launched without Playwright" means a browser a human
+   started by hand (a bare `chrome --remote-debugging-port` command); it is
+   not the same as a user running Playwright's own launcher — a user's
+   `chromium.launch({ args: ["--remote-debugging-port=…"] })` injects the
+   full curated set by construction and sits inside the boundary (that is
+   the no-container swap path, see Placement obligation 3). The set is ~40
+   arguments, so relocating a few flags by
    hand does not satisfy the contract. The container therefore runs a small
    Node sidecar that launches the browser with Playwright itself
    (`chromium.launchPersistentContext(DATA_DIR, { headless: false })`,
@@ -704,11 +711,12 @@ obligations remain open and belong to implementation:
    and `compose.yaml` cites `docs/decisions/cdp-attach-remote-browser.md`,
    a path this doc was never parked at — point it at
    `docs/cdp-attach-remote-browser.md`. In the same pass, caveat the
-   README's "any browser speaking CDP works": per delta 4, a hand-launched
-   browser skips Playwright's curated argument set, so the honest wording
-   is "any Playwright-launched browser" (or document the degradation) — and
-   name the still-supported swap path in one sentence: a user's own
+   README's "any browser speaking CDP works": per delta 4, the support
+   boundary is "any Playwright-launched browser" — a browser a human started
+   by hand skips Playwright's curated argument set and is unsupported. Name
+   the supported no-container swap path in one sentence: a user's own
    `chromium.launch({ args: ["--remote-debugging-port=…"] })` pointed at the
-   configured endpoint needs no container at all, forgoing isolation, noVNC,
-   and the sidecar's by-construction guarantees — a supported configuration
-   the delta-7 tiers treat like any other: log what attaches, nothing more.
+   configured endpoint needs no container at all, forgoing isolation and
+   noVNC while keeping the curated argument set by construction — a
+   supported configuration the delta-7 tiers treat like any other: log what
+   attaches, nothing more.
