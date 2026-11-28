@@ -27,9 +27,14 @@ Two needs fall outside that model:
    host entirely.
 
 The prior decision in
-[`miniwob-and-host-setup.md`](miniwob-and-host-setup.md) dropped a
-host-owns-browser path ("Mode B") as YAGNI, noting it would be re-added
-"alongside a real consumer that needs it." This is that consumer.
+[`miniwob-and-host-setup.md`](miniwob-and-host-setup.md) sacrificed the
+"plugin-owns-browser, external client attaches" capability (**Mode A**),
+with a reversal note: reintroduce attach "alongside a real consumer …
+rather than reviving the orphaned framework." This plan is that consumer,
+but the attach direction is reversed — there, the portal's browser served
+an external client; here, the plugin attaches to a browser someone else
+owns — so nothing orphaned is revived; only the reversal note's spirit
+(attach returns when a real consumer exists) carries over.
 
 ## Design
 
@@ -88,6 +93,12 @@ set, and that set is load-bearing here (delta 4 has the full rationale).
 - **7900** — noVNC web UI, consumed by the human: live pixel view, grab the
   mouse/keyboard at any moment (mid-action takeover, MFA entry), release, and
   the agent continues in the same session.
+
+- **Display geometry** — Xvfb's `SCREEN_W/H` and the sidecar's
+  `--window-size` both default to 1280×720, matching the base's per-context
+  viewport exactly: the page fills the window, so what the human sees on
+  noVNC is exactly the agent's page, with no dead desktop margin or
+  letterboxing. Any future resize must move both together.
 
 Both ports bind to loopback only. Nothing is exposed to the LAN; remote use
 goes through an SSH tunnel, never an open port. Container flags:
@@ -371,7 +382,10 @@ Chromium launch to the delta-4 sidecar (Node + the pinned `playwright`
 package alongside Xvfb/x11vnc/noVNC) and fixing the delta-1 README wording
 (see Placement below). Shipped-doc updates ride along: the backends tables
 in `packages/pi-lean-portal/README.md`, `packages/pi-lean-portal/AGENTS.md`,
-and the root `AGENTS.md` enumerate exactly four shipped backends today, and
+and the root `AGENTS.md` enumerate exactly four shipped backends today — as
+do two more spots in the portal README, the sample `/web status` block
+(its `Plugins:` line) and the "All four shipped backends support
+screenshots" sentence — and
 `/web status` derives its browser line from engine-binary detection only
 (`browser-status.ts`), so a chromium-remote-only setup prints "chromium ✗
 (run /web install)" — note the misleading hint on the backend rather than
@@ -406,10 +420,21 @@ bridge from Chromium's loopback bind on 9300 (headed Chromium ignores
 `--remote-debugging-address`), and the sandbox default is `--no-sandbox`
 with the hardened override documented — both reflected above. The README
 also carries recipe-only guidance this doc does not repeat (non-root browser
-user, generated VNC password, VM-host publish/firewall rules). Two recipe
-obligations remain open and belong to implementation: convert `start.sh`'s
-direct apt-Chromium launch to the delta-4 sidecar pattern (the sidecar's
-`CHROMIUM_SANDBOX` knob replaces the `SANDBOX_FLAGS` array, which cannot be
-set through `compose environment:` anyway and cannot un-inject Playwright's
-own `--no-sandbox`), and fix the README's `browser.close()` wording per
-delta 1.
+user, generated VNC password, VM-host publish/firewall rules). Three recipe
+obligations remain open and belong to implementation:
+
+1. Convert `start.sh`'s direct apt-Chromium launch to the delta-4 sidecar
+   pattern (the sidecar's `CHROMIUM_SANDBOX` knob replaces the
+   `SANDBOX_FLAGS` array, which cannot be set through `compose
+   environment:` anyway and cannot un-inject Playwright's own
+   `--no-sandbox`).
+2. Fix the README's `browser.close()` wording per delta 1.
+3. Reconcile the recipe's stale claims: the README documents a
+   `Dockerfile.firefox` and a `BROWSER`-variable `start.sh` dispatch that
+   do not exist (the firefox service is commented out in `compose.yaml`),
+   and `compose.yaml` cites `docs/decisions/cdp-attach-remote-browser.md`,
+   a path this doc was never parked at — point it at
+   `docs/cdp-attach-remote-browser.md`. In the same pass, caveat the
+   README's "any browser speaking CDP works": per delta 4, a hand-launched
+   browser skips Playwright's curated argument set, so the honest wording
+   is "any Playwright-launched browser" (or document the degradation).
