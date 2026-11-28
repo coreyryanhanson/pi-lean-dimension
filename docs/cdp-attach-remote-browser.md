@@ -5,8 +5,10 @@ not a decision record until implementation lands; distill what's permanent
 into the shipped docs then. Spike passed 2026-11-28 (microVM, headed Playwright-managed
 Chromium 156 over CDP): all five questions verified — per-context viewport
 (1280×720 exact), storageState export/restore, `grantPermissions(["local-network-access"])`,
-`close()` clears connection-created contexts while the browser process
-survives, and concurrent contexts + click/evaluate/screenshot primitives.
+teardown disposes agent-created contexts and drops only the connection
+while the browser process survives, and concurrent contexts +
+click/evaluate/screenshot primitives. (The context clearing is the
+per-task cleanup loop's doing, not `close()`'s — see delta 1.)
 Human-intervention half also verified live over noVNC (agent-side monitor
 detected human mouse clicks on a shared default-context page; fresh attach
 read a page the monitor was not watching). Implement when scheduled.
@@ -62,17 +64,21 @@ A Chromium running **headed** under Xvfb, with VNC exposed as a web page, and
 its DevTools port pointed at the plugin:
 
 ```text
-┌─ container ────────────────────────────────────┐
-│  Xvfb → sidecar: playwright chromium.launch()  │
-│         → headed Chromium, CDP on 9222         │
-│              ↑ CDP            ↓ VNC            │
-│        x11vnc ← noVNC (websockify)             │
-└──────────────┬─────────────────┬───────────────┘
-        127.0.0.1:9222    127.0.0.1:7900
-         CDP (plugin)      noVNC (human)
+┌─ container ──────────────────────────────────────────┐
+│  Xvfb → sidecar: playwright chromium.launch()        │
+│         → headed Chromium, CDP on 127.0.0.1:9300     │
+│              ↑ socat bridge  ↓ VNC                   │
+│        x11vnc ← noVNC (websockify)                   │
+└──────────────┬───────────────────┬───────────────────┘
+        127.0.0.1:9222         127.0.0.1:7900
+         CDP (plugin)           noVNC (human)
 ```
 
-- **9222** — CDP, consumed by `chromium-remote`.
+- **9222** — CDP, consumed by `chromium-remote`. Chromium itself binds
+  DevTools to loopback on 9300 only — headed Chromium ignores
+  `--remote-debugging-address` — so a socat bridge exposes it as 9222. This
+  is the shipped recipe's arrangement; the loopback bind is what makes the
+  host-side publish rules meaningful.
 
 **The browser is launched by Playwright, inside the container.** A small Node
 sidecar runs `chromium.launch({ headless: false })` with the DevTools port
@@ -98,8 +104,11 @@ No hand-maintained mirror of the argument list exists anywhere.
 Both ports bind to loopback only. Nothing is exposed to the LAN; remote use
 goes through an SSH tunnel, never an open port. Container flags:
 `--shm-size` for `/dev/shm`, `--security-opt no-new-privileges:true`, default
-seccomp, no `--privileged`. Prefer running Chromium with its sandbox intact
-inside the container rather than `--no-sandbox`.
+seccomp, no `--privileged`. On the sandbox: the default container seccomp
+profile blocks the user-namespace clone Chromium's sandbox needs, so the
+shipped recipe runs `--no-sandbox --disable-setuid-sandbox` by default and
+documents the hardened variant (`SANDBOX_FLAGS=()` plus a seccomp profile
+permitting user namespaces) rather than hiding the tradeoff.
 
 Base image options, in preference order:
 
@@ -140,11 +149,20 @@ already guarantees `init` runs before the first `launchBrowser()`.
 
 ### Behavioral deltas over CDP attach (each needs a deliberate choice)
 
-1. **`cleanupAll()` semantics.** On a `connectOverCDP` connection,
-   `browser.close()` clears agent-created contexts and disconnects but leaves
-   the container's browser process alive. This is the desired behavior — the
-   human's noVNC session survives plugin shutdown. Do not "fix" it into
-   killing the browser. Document it on the backend.
+1. **`cleanupAll()` semantics.** Over CDP, `browser.close()` does not clear
+   agent-created contexts: Playwright builds a synthetic browser process
+   whose `close()` only closes the WebSocket, and in-browser disposal happens
+   solely through an explicit `BrowserContext.close()`. The desired outcome
+   holds anyway, because the base's `cleanupAll()` closes every task's
+   context *before* dropping the connection. The consequence to respect: on
+   any path where the per-task loop does not run (process kill, `cleanup()`
+   throwing mid-loop, agent crash), the agent's contexts and windows survive
+   inside the container until the container exits — they are not "cleared on
+   disconnect". The surviving browser process is still the desired behavior —
+   the human's noVNC session outlives plugin shutdown — so do not "fix"
+   cleanup into killing the browser. Document the real mechanism on the
+   backend, and correct the shipped `docker/remote-browser/README.md`, which
+   currently states the old "cleared on disconnect" wording.
 2. **Error path.** The base's `_launchWithHint()` is private and wraps errors
    matching `/Executable doesn't exist|browserType\.launch/i` as
    `InstallError`. A CDP `ECONNREFUSED` will not match that regex and passes
@@ -261,9 +279,9 @@ semantics. Never bridge the gap with third-party Firefox↔CDP shims.
 1. **Spike (gate for everything else):** script `connectOverCDP` against a
    container Chromium; run production `contextOptions` (viewport, storageState,
    `grantPermissions(["local-network-access"])`); confirm navigate/snapshot/
-   click/cookies behave; confirm the documented `browser.close()` semantics
-   over CDP (clears connection-created contexts, disconnects, browser process
-   stays alive). 20 minutes, no repo changes.
+   click/cookies behave; confirm the documented teardown semantics over CDP
+   (per-task contexts disposed by the cleanup loop, connection dropped,
+   browser process stays alive). 20 minutes, no repo changes.
 2. **Unit:** `chromium-remote` contract via the existing
    `helpers/plugin-contract.ts` with a mocked CDP connection (same shape as the
    chromium backend's tests).
@@ -271,8 +289,10 @@ semantics. Never bridge the gap with third-party Firefox↔CDP shims.
    `chromium-remote` + a live container — this is the test most likely to
    expose launch-only-pref quirks over CDP.
 4. **Integration (optional, env-gated):** a compose-based test that spins the
-   container, attaches, navigates, and tears down; skipped when Docker is
-   absent. MiniWoB parity is not required for this backend.
+   container, attaches, navigates, and tears down — asserting no
+   agent-created window survives teardown (the delta-1 residue case);
+   skipped when Docker is absent. MiniWoB parity is not required for this
+   backend.
 
 ## Open questions
 
@@ -298,9 +318,11 @@ One new backend file (~80 lines: `init` override, `launchBrowser`
 with attach + ECONNREFUSED branch, `captureUserAgent` flip, plus the two
 compiler-required abstract members — the fallback `userAgent` string and the
 container-specific `installHint` described in delta 3), plus the container recipe under
-`docker/remote-browser/` — a Dockerfile that installs Node and the pinned
-`playwright` package alongside Xvfb/x11vnc/noVNC, the launch sidecar, and
-the `compose.yaml` (see Placement below), and the test list above. Shipped-doc
+`docker/remote-browser/` — already landed on this branch; the remaining
+recipe work is converting `start.sh`'s direct Chromium launch to the
+delta-4 sidecar (Node + the pinned `playwright` package alongside
+Xvfb/x11vnc/noVNC) and the delta-1 README wording fix (see Placement
+below), and the test list above. Shipped-doc
 updates ride along: the backends tables in `packages/pi-lean-portal/README.md`,
 `packages/pi-lean-portal/AGENTS.md`, and the root `AGENTS.md` enumerate exactly
 four shipped backends today, and `/web status` derives its browser line from
@@ -320,3 +342,16 @@ shipped half is only `backends/chromium-remote/`. The extension never
 auto-builds, auto-starts, or auto-downloads the container; the backend's
 contract is a CDP endpoint URL and the recipe is a known-good reference, not
 a requirement.
+
+Unlike the backend, the recipe half is **already landed** on this branch
+(`compose.yaml`, `Dockerfile.chromium`, `start.sh`, `README.md`). It is the
+source of truth for the environment, and this doc defers to it where an
+earlier draft diverged: DevTools is reachable as 9222 only through the socat
+bridge from Chromium's loopback bind on 9300 (headed Chromium ignores
+`--remote-debugging-address`), and the sandbox default is `--no-sandbox`
+with the hardened override documented — both reflected above. The README
+also carries recipe-only guidance this doc does not repeat (non-root browser
+user, generated VNC password, VM-host publish/firewall rules). Two recipe
+obligations remain open and belong to implementation: convert `start.sh`'s
+direct apt-Chromium launch to the delta-4 sidecar pattern, and fix the
+README's `browser.close()` wording per delta 1.
