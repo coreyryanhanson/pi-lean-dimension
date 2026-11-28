@@ -1,6 +1,8 @@
 # Decision: CDP-Attach Remote Browser Backend (Container + noVNC Visual Browsing)
 
-**Status:** Proposed. Spike passed 2026-11-28 (microVM, headed Playwright-managed
+**Status:** Ephemeral plan doc — parked outside `docs/decisions/` on purpose:
+not a decision record until implementation lands; distill what's permanent
+into the shipped docs then. Spike passed 2026-11-28 (microVM, headed Playwright-managed
 Chromium 156 over CDP): all five questions verified — per-context viewport
 (1280×720 exact), storageState export/restore, `grantPermissions(["local-network-access"])`,
 `close()` clears connection-created contexts while the browser process
@@ -100,8 +102,7 @@ Rides the existing plugin config path — `browser.plugins[]` in settings.json:
   "dir": "chromium-remote",
   "enabled": true,
   "config": {
-    "endpoint": "http://127.0.0.1:9222",
-    "sharedContext": false
+    "endpoint": "http://127.0.0.1:9222"
   }
 }
 ```
@@ -109,9 +110,8 @@ Rides the existing plugin config path — `browser.plugins[]` in settings.json:
 `init(config)` already receives the plugin's config object
 (`index.ts` calls `plugin.init(config.config)`), so **no base-class change is
 needed**: `chromium-remote` overrides `init` (calls `super.init()`, stores
-`endpoint`/`sharedContext` in fields) and `launchBrowser()` reads those
-fields. The lazy-init order already guarantees `init` runs before the first
-`launchBrowser()`.
+`endpoint` in a field) and `launchBrowser()` reads it. The lazy-init order
+already guarantees `init` runs before the first `launchBrowser()`.
 
 ### Behavioral deltas over CDP attach (each needs a deliberate choice)
 
@@ -136,22 +136,18 @@ fields. The lazy-init order already guarantees `init` runs before the first
    launch-time args). `localNetworkAccess` granting stays in the base — it is
    a context-level grant and works over CDP.
 
-### Shared-context mode (the MFA feature)
+### Deferred: shared-context mode
 
-Normally the plugin creates isolated per-task contexts; the human's noVNC
-login in the browser's default context is invisible to the agent. Add a
-`sharedContext: true` mode that attaches new tasks to the **default context**
-instead:
-
-- Human logs into AWS (or anything with MFA) in the noVNC window.
-- Agent works in that same logged-in session.
-- Credentials never appear in agent context, transcripts, or logs.
-
-Security note: this inverts the isolation between agent and human browsing —
-the agent sees everything the human was doing in that profile. It must be
-explicit opt-in per profile (respect the existing profile machinery; refuse
-shared-context + persisted-profile combinations that would silently merge
-cookie stores), and the docs say so plainly.
+Originally planned so the agent could inherit sessions the human created
+independently in the default context. Cut: sessions here are always
+agent-initiated, so there is nothing to inherit — the MFA flow works
+per-task (human completes the prompt in the agent's own noVNC window;
+cookies land in the task context and persist via the normal profile
+machinery), and pre-existing host-browser sessions are covered by the
+existing cookie-import path. Cutting it removes the flag, the
+default-context cleanup special-casing, and both cookie-store merge refusal
+rules. Revisit only if a consumer needs agent-visibility into sessions made
+outside the agent.
 
 ### Bot-detection posture
 
@@ -227,8 +223,8 @@ semantics. Never bridge the gap with third-party Firefox↔CDP shims.
   (Emulation overrides), or does the human's noVNC window show letterboxing?
   Settle in the spike.
 - Should profile persistence (`storageState`) be allowed for this backend at
-  all, or only `none`/`session` modes plus shared-context? Leaning: allowed,
-  but shared-context + persisted-profile is refused.
+  all, or only `none`/`session` modes? Leaning: allowed — per-task contexts
+  behave like any other backend.
 - Reconnect behavior: if the container restarts mid-session, the
   `disconnected` recovery path marks sessions crashed and re-runs
   `_launchWithHint()` on next navigate, which calls the overridable
