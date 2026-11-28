@@ -166,7 +166,13 @@ silently falling through.
 (`index.ts` calls `plugin.init(config.config)`), so **no base-class change is
 needed for config plumbing**: `chromium-remote` overrides `init` (calls `super.init()`, stores
 `endpoint` in a field) and `launchBrowser()` reads it. The lazy-init order
-already guarantees `init` runs before the first `launchBrowser()`.
+already guarantees `init` runs before the first `launchBrowser()`. The
+subclass must also validate `endpoint`: `parsePluginConfig` only checks that
+`config` is an object (`core/plugin-config.ts`), so a plugin entry without
+`endpoint` registers cleanly and would otherwise first surface as an opaque
+`connectOverCDP(undefined)` TypeError at the first navigate. Delta 2 owns
+the two-layer handling (an init-time log plus the load-bearing
+`launchBrowser()` guard).
 
 ### Behavioral deltas over CDP attach (each needs a deliberate choice)
 
@@ -193,7 +199,17 @@ already guarantees `init` runs before the first `launchBrowser()`.
    The URL form is deliberate: the backend ships in the npm tarball while the
    recipe stays repo-only, so a repo-relative path would be a broken pointer
    for npm users. The
-   branch belongs in the subclass's `launchBrowser()`, not the base.
+   branch belongs in the subclass's `launchBrowser()`, not the base. A missing
+   `config.endpoint` fails even earlier and more opaquely:
+   `connectOverCDP(undefined)` raises `TypeError: Cannot use 'in' operator to
+   search for 'endpointURL' in undefined`, which matches neither regex. So
+   `launchBrowser()` guards the configured endpoint first and throws a plain
+   "chromium-remote: no endpoint configured — set browser.plugins[].config.endpoint"
+   error, which passes through `_launchWithHint()` unchanged and surfaces as a
+   readable tool error; `init` additionally logs the same condition at session
+   start, but an init throw is log-only — `index.ts` fire-and-forget catches
+   it and the plugin still registers — so the guard, not the init log, is what
+   the user actually hits.
 3. **User agent (and the other required members).** `chromium/index.ts`
    hardcodes a spoofed `Chrome/120` UA because headless has no honest
    fingerprint. An attached headed browser has a real one, and a spoofed UA
@@ -398,7 +414,8 @@ semantics. Never bridge the gap with third-party Firefox↔CDP shims.
    mock the `playwright` import so `chromium.connectOverCDP` records its
    argument or rejects with `ECONNREFUSED`; assert the endpoint is stored in
    `init` and passed through, the ECONNREFUSED branch produces the "start the
-   browser container" message, and the statics hold (`captureUserAgent = true`,
+   browser container" message, the missing-endpoint guard throws the "no
+   endpoint configured" error, and the statics hold (`captureUserAgent = true`,
    fallback `userAgent`, container-specific `installHint`,
    `localNetworkAccess = true`). No fake `Browser` — the base-class flow
    beyond the connect call is covered by item 3. The file name must not match
@@ -427,8 +444,9 @@ semantics. Never bridge the gap with third-party Firefox↔CDP shims.
 
 ## Cost estimate
 
-One new backend file (~80 lines: `init` override, `launchBrowser` with
-attach + ECONNREFUSED branch, `captureUserAgent` and `localNetworkAccess`
+One new backend file (~80 lines: `init` override with endpoint validation,
+`launchBrowser` with endpoint guard + attach + ECONNREFUSED branch,
+`captureUserAgent` and `localNetworkAccess`
 flips, plus the two compiler-required abstract members — the fallback
 `userAgent` string and the container-specific `installHint` described in
 delta 3), plus the test list above. The container recipe under `docker/remote-browser/` is already landed
