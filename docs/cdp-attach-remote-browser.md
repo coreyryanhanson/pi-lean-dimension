@@ -100,10 +100,17 @@ set, and that set is load-bearing here (delta 4 has the full rationale).
   the agent continues in the same session.
 
 - **Display geometry** — Xvfb's `SCREEN_W/H` and the sidecar's
-  `--window-size` both default to 1280×720, matching the base's per-context
-  viewport exactly: the page fills the window, so what the human sees on
-  noVNC is exactly the agent's page, with no dead desktop margin or
-  letterboxing. Any future resize must move both together.
+  `--window-size` derive from the same variables (recipe default 1600×1000),
+  so the two always agree. They deliberately do not match the base's
+  per-context viewport: the agent's page always lays out at exactly 1280×720
+  — a CDP emulation override on `newContext()`, independent of the physical
+  window — while the headed window additionally carries tab-strip and
+  toolbar chrome. What the human sees on noVNC is therefore the agent's
+  1280×720 page inside the window with dead desktop margin around it: the
+  viewport is exact, the window framing is not. No chrome-height
+  compensation is attempted — it would be a magic constant that drifts with
+  every Chromium update. Any future resize must still move
+  `SCREEN_W`/`SCREEN_H` and the sidecar's `--window-size` together.
 
 Both ports bind to loopback only. Nothing is exposed to the LAN; remote use
 goes through an SSH tunnel, never an open port. Container flags:
