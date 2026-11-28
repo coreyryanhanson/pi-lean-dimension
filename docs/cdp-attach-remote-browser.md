@@ -33,7 +33,7 @@ Two needs fall outside that model:
    host entirely.
 
 The prior decision in
-[`miniwob-and-host-setup.md`](miniwob-and-host-setup.md) sacrificed the
+[`miniwob-and-host-setup.md`](decisions/miniwob-and-host-setup.md) sacrificed the
 "plugin-owns-browser, external client attaches" capability (**Mode A**),
 with a reversal note: reintroduce attach "alongside a real consumer …
 rather than reviving the orphaned framework." This plan is that consumer,
@@ -198,7 +198,9 @@ a standby flag). Two consequences to document for users:
 (`index.ts` calls `plugin.init(config.config)`), so **no base-class change is
 needed for config plumbing**: `chromium-remote` overrides `init` (calls `super.init()`, stores
 `endpoint` in a field) and `launchBrowser()` reads it. The lazy-init order
-already guarantees `init` runs before the first `launchBrowser()`. The
+means `init` runs before the first `launchBrowser()` in practice — `init`
+is fire-and-forget, but its microtask completes long before the first
+navigate. The
 subclass must also validate `endpoint`: `parsePluginConfig` only checks that
 `config` is an object (`core/plugin-config.ts`), so a plugin entry without
 `endpoint` registers cleanly and would otherwise first surface as an opaque
@@ -255,12 +257,8 @@ container.
    `launchBrowser()` guards the configured endpoint first and throws a plain
    "chromium-remote: no endpoint configured — set browser.plugins[].config.endpoint"
    error, which passes through `_launchWithHint()` unchanged and surfaces as a
-   readable tool error. The guard is the sole error surface: there is no
-   init-time log for the same condition, because `init` runs for every
-   registered entry — enabled or not — so a startup warning would fire for
-   users who merely listed the backend without intending to use it yet,
-   while the guard reports the condition readably at the first navigate
-   that actually needs the container.
+   readable tool error — the guard is the sole error surface (the Config
+   section explains why there is no init-time log for the same condition).
 3. **User agent: no override at all (and the other required members).**
    `chromium/index.ts` hardcodes a spoofed `Chrome/120` UA because headless
    has no honest fingerprint, and the base then forces that string onto
@@ -460,11 +458,13 @@ the plugin. Three consequences worth pinning:
    version on both ends to match and rejects mismatches with a hard
    "Playwright version mismatch" error (CDP forgives drift; this does not).
    Repo placement alone guarantees nothing here: the plugin's version comes
-   from the lockfile while the image's comes from whatever was current at
-   `docker build` time, and the two drift independently even at the same
-   commit. The pin is exact (`"playwright": "1.65.1"`, no range — see the
-   pin guard test), and the sidecar installs that same version; both are
-   bumped in lockstep.
+   from the lockfile while the image's is fixed at build time, and the two
+   drift independently even at the same commit. The pin is exact
+   (`"playwright": "1.65.1"`, no range — see the pin guard test), and the
+   same base-image remedy as chromium applies — a
+   `mcr.microsoft.com/playwright`-tagged image makes the image's playwright
+   the tag itself — with the Dockerfile carrying the `PLAYWRIGHT_VERSION=`
+   form the pin guard test greps for; both are bumped in lockstep.
 
 With the launch sidecar chosen for chromium (delta 4), both engines
 converge on one container pattern: Playwright launches the browser inside
@@ -521,10 +521,10 @@ Firefox↔CDP shims.
    endpoint configured" error, and the statics hold (`overrideUserAgent = false`,
    container-specific `installHint`,
    `localNetworkAccess = true`). Delta 7's tiers are assertable here with a
-   minimal connect stub returning `version()` — still not a full fake
+   minimal stub whose `version()` returns a string — still no full fake
    `Browser`: the attach log records the stub's version, and a reconnect
-   whose `version()` differs from the first-seen major warns. No fake `Browser` — the base-class flow
-   beyond the connect call is covered by item 3. The file name must not match
+   whose `version()` differs from the first-seen major warns. The
+   base-class flow beyond the connect call is covered by item 3. The file name must not match
    the `**/chromium*.test.ts` glob that `npm run test:ci` excludes, or the
    test silently never runs in CI.
 3. **Integration (real CDP, env-gated):** `runContractTests` with
@@ -559,11 +559,9 @@ reconnect drift warn),
 flips, plus the two compiler-required abstract members — the placeholder
 `userAgent` string and the container-specific `installHint` described in
 delta 3), plus the test list above. The container recipe under `docker/remote-browser/` is already landed
-on this branch; the remaining recipe work is the base-image swap to the
-pinned `mcr.microsoft.com/playwright` base (the Dockerfile's
-Node/playwright layers collapse into the base image) plus the three
-obligations listed under Placement below (sidecar conversion, delta-1
-README wording, stale-claim reconciliation). Shipped-doc updates ride along: under user-added-only registration the
+on this branch; the remaining recipe work is the three obligations listed
+under Placement below (base-image swap + sidecar conversion, delta-1 README
+wording, stale-claim reconciliation). Shipped-doc updates ride along: under user-added-only registration the
 "four shipped backends" statements (the backends tables in
 `packages/pi-lean-portal/README.md`, `packages/pi-lean-portal/AGENTS.md`,
 and the root `AGENTS.md`, plus two more spots in the portal README — the
