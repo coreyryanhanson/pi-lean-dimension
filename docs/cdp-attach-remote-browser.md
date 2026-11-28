@@ -188,7 +188,11 @@ already guarantees `init` runs before the first `launchBrowser()`.
    matching `/Executable doesn't exist|browserType\.launch/i` as
    `InstallError`. A CDP `ECONNREFUSED` will not match that regex and passes
    through untouched, which is correct — but it means "container not running"
-   and needs its own message ("start the browser container; see …"). The
+   and needs its own message ("start the browser container; see
+   https://github.com/coreyryanhanson/pi-lean-dimension/tree/main/docker/remote-browser").
+   The URL form is deliberate: the backend ships in the npm tarball while the
+   recipe stays repo-only, so a repo-relative path would be a broken pointer
+   for npm users. The
    branch belongs in the subclass's `launchBrowser()`, not the base.
 3. **User agent (and the other required members).** `chromium/index.ts`
    hardcodes a spoofed `Chrome/120` UA because headless has no honest
@@ -209,10 +213,13 @@ already guarantees `init` runs before the first `launchBrowser()`.
    failed capture self-heals — nothing is cached, so the next launch
    re-probes), and a
    container-specific `installHint` ("start the browser
-   container; see `docker/remote-browser/README.md`") instead of
-   `INSTALL_HINT` — over CDP the `InstallError` path is unreachable (see
-   delta 2), so the hint is dead weight, but the compiler requires it and a
-   container-specific string keeps it honest if it ever surfaces. The
+   container; see
+   https://github.com/coreyryanhanson/pi-lean-dimension/tree/main/docker/remote-browser")
+   instead of `INSTALL_HINT` — over CDP the `InstallError` path is unreachable
+   (see delta 2), so the hint is dead weight, but the compiler requires it and
+   a container-specific string keeps it honest if it ever surfaces. Like the
+   delta-2 message, it uses the repo URL rather than a repo-relative path:
+   the backend ships to npm users who do not have `docker/` on disk. The
    subclass also sets `localNetworkAccess = true`, mirroring
    `chromium/index.ts`: Chromium 138+ gates public → localhost fetches
    behind a per-context permission and the base default is `false`. Headed
