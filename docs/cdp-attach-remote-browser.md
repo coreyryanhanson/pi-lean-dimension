@@ -226,8 +226,9 @@ the two-layer handling (an init-time log plus the load-bearing
    UA itself, by contrast, keeps every client hint identical to the
    un-overridden browser, so the override is fingerprint-clean when the
    capture is current. Acceptable because capture failure is rare and a
-   failed capture self-heals — nothing is cached, so the next launch
-   re-probes), and a
+   failed capture self-heals — nothing is cached on failure, so the next
+   launch re-probes; a *successful* capture is cached for the plugin's
+   lifetime, which delta 6 handles), and a
    container-specific `installHint` ("start the browser
    container; see
    https://github.com/coreyryanhanson/pi-lean-dimension/tree/main/docker/remote-browser")
@@ -260,10 +261,11 @@ the two-layer handling (an init-time log plus the load-bearing
    `--enable-unsafe-swiftshader`, which current Chromium requires for
    software WebGL (the bot-detection posture below counts on SwiftShader
    rendering). The sidecar's launch options stay minimal:
-   `args: ["--remote-debugging-port=9300"]` to open the CDP port
-   (Playwright's own launches use `--remote-debugging-pipe`, so the port is
-   the sidecar's to open) and `chromiumSandbox: true` when
-   `CHROMIUM_SANDBOX=1` is set. Nothing else: `--disable-dev-shm-usage` is
+   `args: ["--remote-debugging-port=9300", "--window-size=${SCREEN_W},${SCREEN_H}"]`
+   — the CDP port (Playwright's own launches use `--remote-debugging-pipe`,
+   so the port is the sidecar's to open) plus the display-size match with
+   the Xvfb screen (see the geometry bullet above) — and `chromiumSandbox:
+   true` when `CHROMIUM_SANDBOX=1` is set. Nothing else: `--disable-dev-shm-usage` is
    already in the curated set, and user args are additive-only, so
    sandboxing is controlled through the `chromiumSandbox` option rather than
    flags — no launch arg can un-inject Playwright's own `--no-sandbox`.
@@ -335,8 +337,10 @@ proves unacceptable for the takeover flow.
 ### Bot-detection posture
 
 Better than the shipped chromium backend (headless + spoofed UA) on the
-classic tells — headed real Chromium, honest fingerprint, home IP, real
-timezone (set `TZ` in the container) — but not strictly better: the CDP
+classic tells — headed real Chromium, honest fingerprint, the host's IP
+and real timezone (set `TZ` in the container; the IP is an advantage only
+when the host is not datacenter-resident — this plan does not control where
+the container runs) — but not strictly better: the CDP
 attach itself is a detectable signal (automation heuristics key on
 `Runtime.enable`/debugger-domain activity), so a site actively probing for
 automation can see what the shipped backend hides. Residual tells: the build brands itself `Chromium;v=156` in
@@ -460,10 +464,9 @@ One new backend file (~80 lines: `init` override with endpoint validation,
 flips, plus the two compiler-required abstract members — the fallback
 `userAgent` string and the container-specific `installHint` described in
 delta 3), plus the test list above. The container recipe under `docker/remote-browser/` is already landed
-on this branch; the remaining recipe work is converting `start.sh`'s direct
-Chromium launch to the delta-4 sidecar (Node + the pinned `playwright`
-package alongside Xvfb/x11vnc/noVNC) and fixing the delta-1 README wording
-(see Placement below). Shipped-doc updates ride along: the backends tables
+on this branch; the remaining recipe work is the three obligations listed
+under Placement below (sidecar conversion, delta-1 README wording,
+stale-claim reconciliation). Shipped-doc updates ride along: the backends tables
 in `packages/pi-lean-portal/README.md`, `packages/pi-lean-portal/AGENTS.md`,
 and the root `AGENTS.md` enumerate exactly four shipped backends today — as
 do two more spots in the portal README, the sample `/web status` block
