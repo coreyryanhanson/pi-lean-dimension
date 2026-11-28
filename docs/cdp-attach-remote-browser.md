@@ -94,9 +94,14 @@ goes through an SSH tunnel, never an open port. Container flags:
 `--shm-size` for `/dev/shm`, `--security-opt no-new-privileges:true`, default
 seccomp, no `--privileged`. On the sandbox: the default container seccomp
 profile blocks the user-namespace clone Chromium's sandbox needs, so the
-shipped recipe runs `--no-sandbox --disable-setuid-sandbox` by default and
-documents the hardened variant (`SANDBOX_FLAGS=()` plus a seccomp profile
-permitting user namespaces) rather than hiding the tradeoff.
+shipped recipe runs unsandboxed by default — Playwright injects
+`--no-sandbox` itself unless the sidecar passes `chromiumSandbox: true` —
+and documents the hardened variant (`CHROMIUM_SANDBOX=1`, which the sidecar
+maps to `chromiumSandbox: true`, plus a seccomp profile permitting user
+namespaces) rather than hiding the tradeoff. The knob lives in the sidecar,
+not in a launch-arg list: user `args` are appended after Playwright's
+curated set and can only add flags, never remove one Playwright injects
+itself.
 
 Base image options, in preference order:
 
@@ -190,11 +195,17 @@ already guarantees `init` runs before the first `launchBrowser()`.
    `waitForTimeout`/`waitForFunction` settle windows honest — and it adds
    `--enable-unsafe-swiftshader`, which current Chromium requires for
    software WebGL (the bot-detection posture below counts on SwiftShader
-   rendering). The sidecar passes only container-required extras as launch
-   args (sandbox flags, `--disable-dev-shm-usage`) and installs the plugin's
-   exact pinned `playwright` version (see the Firefox section's lockstep
-   pin). `localNetworkAccess` granting stays in the base — it is a
-   context-level grant and works over CDP.
+   rendering). The sidecar's launch options stay minimal:
+   `args: ["--remote-debugging-port=9300"]` to open the CDP port
+   (Playwright's own launches use `--remote-debugging-pipe`, so the port is
+   the sidecar's to open) and `chromiumSandbox: true` when
+   `CHROMIUM_SANDBOX=1` is set. Nothing else: `--disable-dev-shm-usage` is
+   already in the curated set, and user args are additive-only, so
+   sandboxing is controlled through the `chromiumSandbox` option rather than
+   flags — no launch arg can un-inject Playwright's own `--no-sandbox`. The
+   sidecar installs the plugin's exact pinned `playwright` version (see the
+   Firefox section's lockstep pin). `localNetworkAccess` granting stays in
+   the base — it is a context-level grant and works over CDP.
 5. **Human takeover vs per-navigate context churn.** `getOrCreateContext`
    closes the task's page and context and creates fresh ones on every
    navigate. Under per-task contexts — the mode kept after the cut above —
@@ -372,5 +383,8 @@ with the hardened override documented — both reflected above. The README
 also carries recipe-only guidance this doc does not repeat (non-root browser
 user, generated VNC password, VM-host publish/firewall rules). Two recipe
 obligations remain open and belong to implementation: convert `start.sh`'s
-direct apt-Chromium launch to the delta-4 sidecar pattern, and fix the
-README's `browser.close()` wording per delta 1.
+direct apt-Chromium launch to the delta-4 sidecar pattern (the sidecar's
+`CHROMIUM_SANDBOX` knob replaces the `SANDBOX_FLAGS` array, which cannot be
+set through `compose environment:` anyway and cannot un-inject Playwright's
+own `--no-sandbox`), and fix the README's `browser.close()` wording per
+delta 1.
