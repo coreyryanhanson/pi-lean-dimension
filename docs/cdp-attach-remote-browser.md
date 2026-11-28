@@ -374,7 +374,13 @@ container.
    in-page (spiked 2026-11-28 against the live container: typed input gone
    after the context recreate, cookie and localStorage intact). Operational
    rule for now: the agent does not navigate while a human is
-   mid-interaction — the operator says "done" first. The mouse/keyboard
+   mid-interaction — the operator says "done" first. Trust boundary, stated
+   rather than implied: the takeover window is the agent's own page, and
+   over CDP the agent's snapshot/evaluate/screenshot can read whatever the
+   human types into it — MFA codes and passwords included. The flow assumes
+   the human's input is meant for the agent to finish the task, not that it
+   is private from the agent; anyone needing keystroke privacy from the
+   agent should not use this backend for that step. The mouse/keyboard
    takeover evidence itself was gathered on a shared default-context page;
    the shared-context cut is revisited if churn proves unacceptable.
 6. **Reconnect.** If the container restarts mid-session, the `disconnected`
@@ -579,10 +585,18 @@ README wording, stale-claim reconciliation). Shipped-doc updates ride along: und
 `packages/pi-lean-portal/README.md`, `packages/pi-lean-portal/AGENTS.md`,
 and the root `AGENTS.md`, plus two more spots in the portal README — the
 sample `/web status` block's `Plugins:` line and the "All four shipped
-backends support screenshots" sentence) stay accurate, since
-chromium-remote is not in the default fallback list; the only shipped-doc
-touch is documenting the opt-in entry in the portal README's configuration
-section — and
+backends support screenshots" sentence — and the two
+`packages/pi-lean-portal/contributed/` spots, `CHOOSING.md`'s backend
+list and `README.md`'s "never in the default fallback list" bullet) stay
+accurate, since chromium-remote is not in the default fallback list.
+The sweep is therefore complete with no edits to any "four" statement;
+the one consistency obligation is the reverse direction:
+`contributed/CHOOSING.md` and `contributed/README.md` are the existing
+user-facing docs for the user-added registration mechanics this backend
+rides on (replacing the default list wholesale, never in the fallback),
+so the opt-in entry documentation should cross-reference them rather than
+restate the mechanics. The only shipped-doc touch is that opt-in entry
+write-up in the portal README's configuration section — and
 `/web status` derives its browser line from engine-binary detection only
 (`browser-status.ts`), so a chromium-remote-only setup prints "chromium ✗
 (run /web install)" — note the misleading hint on the backend rather than
