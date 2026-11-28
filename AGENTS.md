@@ -64,6 +64,7 @@ pi-lean-dimension/                       (monorepo root)
 ├── AGENTS.md                            (this file — monorepo-level truth)
 ├── README.md                            (install matrix), CHANGELOG.md, LICENSE
 ├── bench/                               MiniWoB++ harness — see bench/AGENTS.md (not a workspace pkg; excluded from test:ci)
+├── docker/                              Reference browser environments — see docker/remote-browser/README.md (not a workspace pkg; not in the npm tarball; the extension never auto-builds/starts containers)
 └── packages/
     ├── pi-lean-portal/                  Browser + /web owner — entry index.ts, see packages/pi-lean-portal/AGENTS.md
     ├── pi-lean-search/                  SearXNG leaf — entry index.ts, see packages/pi-lean-search/AGENTS.md

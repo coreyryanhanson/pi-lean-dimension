@@ -1,0 +1,67 @@
+# Reference environment for the chromium-remote backend. Host-side port
+# bindings control exposure — keep CDP on the narrowest interface that the
+# agent can reach (loopback for host-local agents, the VM-facing IP for a
+# Firecracker VM), and noVNC on loopback unless you deliberately want
+# another device to watch.
+services:
+  remote-browser:
+    build: .
+    image: remote-browser:latest
+    container_name: remote-browser
+    shm_size: "2g"
+    security_opt:
+      - no-new-privileges:true
+    environment:
+      # Generated and printed at startup when unset (never passwordless).
+      # VNC_PASSWORD: "choose-one"
+      SCREEN_W: "1600"
+      SCREEN_H: "1000"
+      TZ: "UTC"
+      # Keep the browser locale honest for fingerprinting purposes.
+      LANG: "en_US.UTF-8"
+    ports:
+      # noVNC — the human's view. Loopback on the host; reach from another
+      # device over SSH (-L), never by widening this binding.
+      - "127.0.0.1:7900:7900"
+      # CDP — the plugin's control channel. Unauthenticated: bind to the
+      # interface facing the agent and nothing wider. Loopback for a
+      # host-local agent:
+      - "127.0.0.1:9222:9222"
+      # For a VM-hosted agent, replace the line above with a host-side address
+      # the VM can actually reach (a real interface address on the host — never
+      # an address that only exists inside a network namespace), and allow the
+      # port to the VM's subnet in your host firewall:
+      # - "<vm-facing-host-ip>:9222:9222"
+
+  # Firefox variant (Playwright connect protocol, ws:// — NOT CDP; see
+  # docs/decisions/cdp-attach-remote-browser.md). Out of scope until the
+  # firefox-remote backend lands; the port plan is pinned here so a future
+  # activation never changes the chromium service's bindings. Note the
+  # ws port must match the plugin's Playwright version exactly (protocol is
+  # versioned — see the design doc's Firefox section).
+  # remote-browser-firefox:
+  #   image: remote-browser:latest
+  #   build:
+  #     context: .
+  #     args:
+  #       BROWSER: firefox   # installed from the Playwright-managed build, not apt
+  #   shm_size: "2g"
+  #   security_opt:
+  #     - no-new-privileges:true
+  #   environment:
+  #     CDP_PORT: "9223"      # ws endpoint (launchServer), same publish rules as above
+  #     NOVNC_PORT: "7901"    # own display — never share the chromium VNC channel
+  #   volumes:
+  #     - browser-profile-firefox:/data/profile   # own profile volume — never share
+  #   ports:
+  #     - "127.0.0.1:7901:7901"
+  #     - "<vm-facing-host-ip>:9223:9223"  # or loopback for a host-local agent
+    volumes:
+      # Named volume keeps logins across restarts. Delete it (or run with
+      # `--rm` and no volume) for a throwaway profile.
+      - browser-profile:/data/profile
+    restart: "no"
+
+volumes:
+  browser-profile:
+  # browser-profile-firefox:   # uncomment with the firefox service
