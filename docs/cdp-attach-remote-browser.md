@@ -159,7 +159,7 @@ silently falling through.
 
 `init(config)` already receives the plugin's config object
 (`index.ts` calls `plugin.init(config.config)`), so **no base-class change is
-needed**: `chromium-remote` overrides `init` (calls `super.init()`, stores
+needed for config plumbing**: `chromium-remote` overrides `init` (calls `super.init()`, stores
 `endpoint` in a field) and `launchBrowser()` reads it. The lazy-init order
 already guarantees `init` runs before the first `launchBrowser()`.
 
@@ -195,8 +195,9 @@ already guarantees `init` runs before the first `launchBrowser()`.
    is not available. Follow the Firefox-backend pattern: a plausible
    recent-Chrome fallback UA used only when the capture probe fails (known
    limit: a stale fallback disagreeing with the real fingerprint is a bot
-   tell; acceptable because capture failure is rare and self-heals on
-   reconnect), and a container-specific `installHint` ("start the browser
+   tell; acceptable because capture failure is rare, and a failed capture
+   self-heals — nothing is cached, so the next launch re-probes), and a
+   container-specific `installHint` ("start the browser
    container; see `docker/remote-browser/README.md`") instead of
    `INSTALL_HINT` — over CDP the `InstallError` path is unreachable (see
    delta 2), so the hint is dead weight, but the compiler requires it and a
@@ -254,6 +255,23 @@ already guarantees `init` runs before the first `launchBrowser()`.
    never launches, so a stale-attach bug can only appear as a real-launch
    attempt; the ECONNREFUSED branch makes that a clear error if the
    container is still down.
+
+   The reconnect path also needs the plan's one `PlaywrightPluginBase`
+   touch: the disconnect handler clears `_pages`, `_elementCache`, and
+   `_browser`, but not `_cachedUA`, so a captured UA survives reconnect
+   (a *failed* capture re-probes naturally — nothing was cached — but a
+   *successful* one is pinned for the plugin's lifetime). For the shipped
+   backends that is harmless — the plugin owns the browser process, so a
+   reconnect relaunches the same binary on disk — but the remote container
+   can be rebuilt onto a newer Chromium while the plugin lives on, and the
+   stale cached UA would then be forced back as a context override: the
+   exact UA/fingerprint disagreement `captureUserAgent` exists to avoid.
+   Clear `_cachedUA` alongside the other disconnect resets (and in
+   `cleanupAll()`, which nulls `_browser` without clearing it either) so
+   the next lazy init re-probes through the existing capture path; the
+   subclass needs nothing — it cannot reach the private field and does not
+   have to. Firefox only benefits: re-capture after a crash relaunch picks
+   up any binary upgrade.
 
 ### Deferred: shared-context mode
 
@@ -396,8 +414,10 @@ screenshots" sentence — and
 `/web status` derives its browser line from engine-binary detection only
 (`browser-status.ts`), so a chromium-remote-only setup prints "chromium ✗
 (run /web install)" — note the misleading hint on the backend rather than
-changing status code. **No changes to `PlaywrightPluginBase`, the router,
-tools, session manager, or any other backend.**
+changing status code. **The router, tools, session manager, and other
+backends are untouched; the single `PlaywrightPluginBase` change is the
+UA-cache reset on disconnect/cleanup described in delta 6 (two one-line
+resets).**
 
 ## Placement of the container recipe
 
