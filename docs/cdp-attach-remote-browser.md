@@ -137,30 +137,41 @@ Selenium images are rejected (see Alternatives).
 
 ### Config
 
-Rides the existing plugin config path — `browser.plugins[]` in settings.json:
+The backend is **not** in `parsePluginConfig`'s default fallback list
+(`core/plugin-config.ts` hardcodes chromium/firefox/chromium-py/firefox-py);
+it exists only when the user registers an entry, the same way user-installed
+stealth backends do. That registration *is* the opt-in: it needs a running
+container, so a user who has not set it up never has the backend registered
+and it can never win `auto`. The entry rides the existing
+`browser.plugins[]` path in settings.json:
 
 ```json
 {
   "name": "chromium-remote",
   "dir": "chromium-remote",
-  "enabled": false,
+  "enabled": true,
   "config": {
     "endpoint": "http://127.0.0.1:9222"
   }
 }
 ```
 
-The backend is opt-in by design — it needs a running container, so it must
-never win `auto` for a user who has not set it up. It ships `enabled: false`
-and stays behind the shipped backends in config order. A user activates it
-either by enabling it (and disabling or reordering past the shipped
-chromium, since `auto` = first enabled plugin in config order,
-`plugin-registry.ts` `getDefault()`), or by passing
-`strategy: "chromium-remote"` per navigate (the parameter exists on
-browser-navigate and web-fetch; interaction tools follow the session created
-at navigate time). There is no failover in `resolveStrategy`, so an enabled
-but unreachable backend fails loudly with the delta-2 message rather than
-silently falling through.
+`enabled: true` is part of the registration itself — a disabled entry is
+unreachable even via per-navigate `strategy` (`resolveStrategy` rejects
+disabled plugins with "Plugin 'chromium-remote' is disabled"). Two
+consequences to document for users:
+
+- A user-supplied `plugins` array **replaces** the default fallback wholesale
+  (no merge), so the entry must also list any shipped backends the user
+  still wants alongside `chromium-remote`.
+- Becoming the `auto` default requires being the first enabled plugin in
+  config order (`plugin-registry.ts` `getDefault()`): place the entry ahead
+  of the shipped chromium, or disable shipped chromium. Otherwise reach it
+  per navigate via `strategy: "chromium-remote"` (the parameter exists on
+  browser-navigate and web-fetch; interaction tools follow the session
+  created at navigate time). There is no failover in `resolveStrategy`, so
+  an enabled but unreachable backend fails loudly with the delta-2 message
+  rather than silently falling through.
 
 `init(config)` already receives the plugin's config object
 (`index.ts` calls `plugin.init(config.config)`), so **no base-class change is
@@ -466,12 +477,15 @@ flips, plus the two compiler-required abstract members — the fallback
 delta 3), plus the test list above. The container recipe under `docker/remote-browser/` is already landed
 on this branch; the remaining recipe work is the three obligations listed
 under Placement below (sidecar conversion, delta-1 README wording,
-stale-claim reconciliation). Shipped-doc updates ride along: the backends tables
-in `packages/pi-lean-portal/README.md`, `packages/pi-lean-portal/AGENTS.md`,
-and the root `AGENTS.md` enumerate exactly four shipped backends today — as
-do two more spots in the portal README, the sample `/web status` block
-(its `Plugins:` line) and the "All four shipped backends support
-screenshots" sentence — and
+stale-claim reconciliation). Shipped-doc updates ride along: under user-added-only registration the
+"four shipped backends" statements (the backends tables in
+`packages/pi-lean-portal/README.md`, `packages/pi-lean-portal/AGENTS.md`,
+and the root `AGENTS.md`, plus two more spots in the portal README — the
+sample `/web status` block's `Plugins:` line and the "All four shipped
+backends support screenshots" sentence) stay accurate, since
+chromium-remote is not in the default fallback list; the only shipped-doc
+touch is documenting the opt-in entry in the portal README's configuration
+section — and
 `/web status` derives its browser line from engine-binary detection only
 (`browser-status.ts`), so a chromium-remote-only setup prints "chromium ✗
 (run /web install)" — note the misleading hint on the backend rather than
