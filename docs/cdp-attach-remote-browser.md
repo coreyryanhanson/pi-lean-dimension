@@ -95,7 +95,8 @@ WebGL (the bot-detection posture below counts on SwiftShader rendering).
 Launching through Playwright guarantees the full set by construction and
 reproduces the spike's launch conditions exactly; the sidecar passes only
 container-required extras as launch args (sandbox flags,
-`--disable-dev-shm-usage`) and pins the plugin's `playwright` major.minor.
+`--disable-dev-shm-usage`) and installs the plugin's exact pinned `playwright`
+version (see the Firefox section's lockstep pin).
 No hand-maintained mirror of the argument list exists anywhere.
 - **7900** — noVNC web UI, consumed by the human: live pixel view, grab the
   mouse/keyboard at any moment (mid-action takeover, MFA entry), release, and
@@ -196,8 +197,9 @@ already guarantees `init` runs before the first `launchBrowser()`.
    disables and `--enable-unsafe-swiftshader` — arrives by construction,
    reproducing the spike's launch conditions exactly. The sidecar adds only
    container-required extras as launch args (sandbox flags,
-   `--disable-dev-shm-usage`) and pins the plugin's `playwright` major.minor.
-   `localNetworkAccess` granting stays in the base — it is a context-level
+   `--disable-dev-shm-usage`) and installs the plugin's exact pinned
+   `playwright` version (see the Firefox section's lockstep pin).
+   `localNetworkAccess` granting stays in the base - it is a context-level
    grant and works over CDP.
 
 ### Deferred: shared-context mode
@@ -244,9 +246,12 @@ the plugin. Three consequences worth pinning:
 3. Version coupling is hard: `connect()` requires the major.minor Playwright
    version on both ends to match and rejects mismatches with a hard
    "Playwright version mismatch" error (CDP forgives drift; this does not).
-   The image therefore stays in
-   this repo and is built from the same commit as the backend — which the
-   top-level placement above already guarantees.
+   Repo placement alone guarantees nothing here: the plugin's version comes
+   from the lockfile while the image's comes from whatever was current at
+   `docker build` time, and the two drift independently even at the same
+   commit. The pin is exact (`"playwright": "1.65.1"`, no range — see the
+   pin guard test), and the sidecar installs that same version; both are
+   bumped in lockstep.
 
 With the launch sidecar chosen for chromium (delta 4), both engines
 converge on one container pattern: Playwright launches the browser inside
