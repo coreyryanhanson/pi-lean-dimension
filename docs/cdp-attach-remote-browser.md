@@ -165,10 +165,12 @@ and it can never win `auto`. The entry rides the existing
 }
 ```
 
-`enabled: true` is part of the registration itself — a disabled entry is
-unreachable even via per-navigate `strategy` (`resolveStrategy` rejects
-disabled plugins with "Plugin 'chromium-remote' is disabled"). Two
-consequences to document for users:
+`enabled: true` is part of the registration itself — `enabled` defaults to
+`true` when the entry omits it (`core/plugin-config.ts`), so the explicit
+flag is optional. A disabled entry is unreachable even via per-navigate
+`strategy` (`resolveStrategy` rejects disabled plugins with "Plugin
+'chromium-remote' is disabled"; `enabled: false` is a hard kill switch, not
+a standby flag). Two consequences to document for users:
 
 - A user-supplied `plugins` array **replaces** the default fallback wholesale
   (no merge), so the entry must also list any shipped backends the user
@@ -177,8 +179,9 @@ consequences to document for users:
   config order (`plugin-registry.ts` `getDefault()`): place the entry ahead
   of the shipped chromium, or disable shipped chromium. Otherwise reach it
   per navigate via `strategy: "chromium-remote"` (the parameter exists on
-  browser-navigate and web-fetch; interaction tools follow the session
-  created at navigate time). There is no failover in `resolveStrategy`, so
+  browser-navigate only — web-fetch takes just `url`/`timeout` and never
+  touches the plugin registry; interaction tools follow the session created
+  at navigate time). There is no failover in `resolveStrategy`, so
   an enabled but unreachable backend fails loudly with the delta-2 message
   rather than silently falling through.
 
