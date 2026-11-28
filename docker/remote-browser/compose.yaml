@@ -59,12 +59,18 @@ services:
   #   ports:
   #     - "127.0.0.1:7901:7901"
   #     - "<vm-facing-host-ip>:9223:9223"  # or loopback for a host-local agent
-    volumes:
-      # Named volume keeps logins across restarts. Delete it (or run with
-      # `--rm` and no volume) for a throwaway profile.
-      - browser-profile:/data/profile
+    # Stateless by default: the agent-side profile mechanism (storageState,
+    # persisted via the portal's profile machinery) is the primary store, and
+    # a throwaway container keeps cookies off the host at rest. To keep
+    # Chromium-native state (HTTP auth caches, IndexedDB, service workers)
+    # across container restarts, uncomment — that state is not expressible in
+    # storageState, but it also puts session material in a host volume:
+    # volumes:
+    #   - browser-profile:/data/profile
     restart: "no"
 
-volumes:
-  browser-profile:
-  # browser-profile-firefox:   # uncomment with the firefox service
+# To keep Chromium-native state across restarts (see the service's volumes
+# comment), also add:
+# volumes:
+#   browser-profile:
+#   browser-profile-firefox:   # with the firefox service — own profile volume, never shared

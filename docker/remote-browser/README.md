@@ -57,11 +57,17 @@ builds, starts, or downloads the container for you.
   run sandboxed, supply a seccomp profile that permits `clone`/`unshare` for
   user namespaces and set `SANDBOX_FLAGS=()` in `start.sh`. The tradeoff is
   documented rather than hidden.
-- **Profile persistence is a choice.** The named volume keeps logins across
-  restarts (convenient for MFA'd sites — you type the password through noVNC,
-  and it never enters agent context); remove the volume for a throwaway
-  profile per run. The spike-verified `browser.close()` semantics mean agent
-  contexts are cleared on disconnect while your session stays alive either way.
+- **Stateless by default; persistence lives agent-side.** Sessions are
+  agent-initiated, and the portal's profile mechanism (storageState:
+  cookies + localStorage) is the primary and inspectable store — it covers
+  even human-typed MFA logins performed during an agent session. The
+  container itself keeps no state unless you opt into the
+  `browser-profile` volume (commented in `compose.yaml`), which exists only
+  for state storageState cannot express (HTTP auth caches, IndexedDB,
+  service workers) at the cost of session material at rest in a host
+  volume. The spike-verified `browser.close()` semantics mean agent
+  contexts are cleared on disconnect while your noVNC session stays alive
+  either way.
 
 ## VM-hosted agents
 
