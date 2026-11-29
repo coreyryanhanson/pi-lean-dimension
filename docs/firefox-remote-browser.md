@@ -87,10 +87,15 @@ Firefox fingerprint.
    socat target (`TCP4:127.0.0.1:<internal port>`) and
    `/dev/tcp/127.0.0.1` readiness probe carry over unchanged — no IPv6
    handling anywhere in the firefox recipe.
-7. **Connect error text carries `ECONNREFUSED`** — the delta-2 classification
-   regex family carries over; add `/version mismatch/i` for the protocol's
-   own hard-fail (documented by Playwright, not directly testable here since
-   only one playwright version is installed).
+7. **Connect error text carries `ECONNREFUSED`** — the delta-2 reachability
+   classification carries over. The connect protocol's own hard-fail is the
+   version-mismatch refusal (documented by Playwright, not directly
+   testable here since only one playwright version is installed): the
+   server generates an ASCII box naming both versions and the remedy
+   ("keep your local Playwright version in sync with the remote service
+   version", `coreBundle.js` `userAgentVersionMatchesErrorMessage`) and
+   sends it to the client. That error must NOT be absorbed into the
+   reachability family — see work item 1.
 
 ## Work items
 
@@ -107,13 +112,20 @@ from chromium-remote:
   local-network gate does not exist in Firefox).
 - `capabilities.engine: "firefox"` (mirror `FIREFOX_CAPABILITIES` from
   `backends/firefox/index.ts`).
-- Error classification regex becomes
-  `/ECONNREFUSED|ETIMEDOUT|ECONNRESET|version mismatch/i` — same one-message
-  family ("cannot reach the browser container at …"), same recipe URL, plus
-  the version-mismatch cause which the connect protocol itself raises (a
-  feature: CDP forgives drift; connect does not — the hard-fail message
-  should tell the user the plugin's playwright and the container's must
-  match).
+- Error classification regex keeps the reachability family
+  `/ECONNREFUSED|ETIMEDOUT|ECONNRESET/` — same one-message family ("cannot
+  reach the browser container at …"), same recipe URL. It deliberately does
+  NOT absorb `version mismatch`: a mismatch means the container is running,
+  reachable, and healthy — its server inspected the client handshake and
+  refused. The catch's replacement error carries no `cause` (the
+  chromium-remote pattern), so absorbing the cause would destroy
+  Playwright's box (both version numbers plus the sync remedy) and hand the
+  user "start the browser container" advice for a container that is up —
+  the exact stale-install case (plugin from npm weeks ago, fresh image)
+  this failure mode produces. Let the mismatch propagate untouched through
+  the existing `throw err` fall-through; it is the one connect failure
+  where the raw Playwright error is the best message. (CDP forgives drift;
+  connect does not — the hard-fail itself is the feature.)
 - Endpoint guard, attach log (`browser.version()` under `BROWSER_DEBUG=1`),
   placeholder `userAgent` getter, container-specific `installHint`: all
   unchanged from chromium-remote.
@@ -135,8 +147,9 @@ Port of `plugin-remote-attach.test.ts`. **Naming constraint is load-bearing:
 the file must NOT start with `firefox`** — `test:ci` excludes
 `**/firefox*.test.ts`, and a `firefox-*.test.ts` unit file would silently
 never run in CI (the `plugin-remote-attach-firefox.test.ts` shape dodges the
-glob). Mock `firefox.connect`; assert endpoint passthrough, the error-family
-classification (including the version-mismatch cause), the missing-endpoint
+glob). Mock `firefox.connect`; assert endpoint passthrough, the reachability-family
+classification, that a `version mismatch` error propagates raw (not
+absorbed into the "cannot reach" message), the missing-endpoint
 guard, the statics (`overrideUserAgent = false`, `localNetworkAccess = false`,
 container-specific `installHint`), and the attach log with a version-stub
 Browser.
