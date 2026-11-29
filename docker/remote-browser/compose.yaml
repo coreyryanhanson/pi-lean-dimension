@@ -5,12 +5,12 @@
 # VM-facing IP for a Firecracker VM), and noVNC on loopback unless you
 # deliberately want another device to watch.
 services:
-  remote-browser:
+  remote-browser-chromium:
     build:
       context: .
       dockerfile: Dockerfile.chromium
     image: remote-browser-chromium:latest
-    container_name: remote-browser
+    container_name: remote-browser-chromium
     shm_size: "2g"
     security_opt:
       - no-new-privileges:true
