@@ -36,29 +36,26 @@ Firefox fingerprint.
    reconnect path verified).
 4. **No default context — and the boot window was deliberately rejected.**
    `browser.contexts()` is empty at connect in both headless and headed
-   modes: unlike chromium's persistent launch (whose startup page — the
-   `boot.html` notice — is a real Playwright page in the default context,
-   visible to the agent over CDP), no context is ever exposed over the
-   connect protocol. Headed with
-   `-width`/`-height` args, the managed Firefox opened its own startup
-   "Nightly" window that survived the agent's connect (observed twice with
-   args, zero times without) — but that window has no purpose: it is
-   untracked (`contexts()` stays 0, agent-blind), runs on launchServer's
-   throwaway temp profile (anything done there dies with the container),
-   and the human's real intervention target is the agent's task window,
-   which exists whenever the human is asked to intervene. The sidecar
-   therefore passes no window-size args: the noVNC view is an empty desktop
-   until the agent's first navigate — chromium instead shows its boot.html
-   notice from boot — and nobody mistakes a throwaway surface for a
-   place to work. (Chromium keeps a boot window — its persistent launch
-   opens one regardless — and the landed recipe now navigates that page to
-   `boot.html`, a static "Agent not connected / any navigation in this page
-   will be lost" notice copied in by the Dockerfile. Firefox cannot mirror
-   it: the launchServer path opens no window, a URL launch arg is ignored,
-   the `-width`/`-height` quirk window cannot be navigated by the sidecar
-   (no browser handle), and `firefoxUserPrefs` homepage settings do not
-   produce one — all four routes tested headed under Xvfb — so firefox's
-   noVNC view stays an empty desktop until the agent's first navigate.)
+   modes: unlike chromium's persistent launch (whose `boot.html` notice is
+   a real page in the default context), no context is ever exposed over the
+   connect protocol. Headed with `-width`/`-height` args, the managed
+   Firefox opened its own startup "Nightly" window that survived the
+   agent's connect (observed twice with args, zero times without) — but
+   that window has no purpose: it is untracked (`contexts()` stays 0,
+   agent-blind) and runs on launchServer's throwaway temp profile, while
+   the human's real intervention target is the agent's task window, which
+   exists whenever the human is asked to intervene. The sidecar therefore
+   passes no window-size args and the noVNC view stays an empty desktop
+   until the agent's first navigate — deliberate, so nobody mistakes a
+   throwaway surface for a place to work. Chromium keeps a boot window
+   (its persistent launch opens one regardless) and the landed recipe
+   navigates it to `boot.html`, a static "Agent not connected / any
+   navigation in this page will be lost" notice copied in by the
+   Dockerfile; Firefox cannot mirror it — the launchServer path opens no
+   window, a URL launch arg is ignored, the `-width`/`-height` quirk
+   window cannot be navigated by the sidecar (no browser handle), and
+   `firefoxUserPrefs` homepage settings do not produce one (all four
+   routes tested headed under Xvfb).
 5. **Browser death propagates to the listener — but not necessarily to the
    node process.** Killing the server-side Firefox closed the ws listener
    (reconnect → `ECONNREFUSED`) while the hosting node process kept running.
@@ -113,8 +110,12 @@ from chromium-remote:
 - `capabilities.engine: "firefox"` (mirror `FIREFOX_CAPABILITIES` from
   `backends/firefox/index.ts`).
 - Error classification regex keeps the reachability family
-  `/ECONNREFUSED|ETIMEDOUT|ECONNRESET/` — same one-message family ("cannot
-  reach the browser container at …"), same recipe URL. It deliberately does
+  `/ECONNREFUSED|ETIMEDOUT|ECONNRESET/i` — same one-message family ("cannot
+  reach the browser container at …"), same recipe URL. Unlike
+  chromium-remote there is no `DevTools` alternation: CDP's "something
+  that is not the endpoint answered" class has no ws analogue, so a 4xx
+  upgrade rejection surfaces as a raw Playwright error (acceptable — it
+  is self-describing). It deliberately does
   NOT absorb `version mismatch`: a mismatch means the container is running,
   reachable, and healthy — its server inspected the client handshake and
   refused. The catch's replacement error carries no `cause` (the
@@ -167,8 +168,8 @@ no-override path is exercised realistically.
 
 ### 4. Container recipe — `docker/remote-browser/`
 
-Three new/changed files beside the landed chromium set; the display stack is
-browser-agnostic and untouched.
+Two new files and two changed files beside the landed chromium set; the
+display stack is browser-agnostic and untouched.
 
 **`sidecar-firefox.cjs`** (~30 lines) — draft:
 
@@ -187,7 +188,10 @@ const { firefox } = require("playwright");
 // window (observed headed, spike item 4) — an agent-blind, throwaway
 // surface nobody should browse. The human's target is the agent's task
 // window, created at the agent's first navigate.
-const wsPort = Number(process.env.WS_INTERNAL_PORT || "9300");
+// CDP_INTERNAL_PORT is start.sh's existing name — one name for the
+// internal ws port across both engines, so the socat bridge target and
+// this listener can never drift apart.
+const wsPort = Number(process.env.CDP_INTERNAL_PORT || "9300");
 const wsPath = process.env.WS_PATH || "/firefox";
 
 (async () => {
@@ -227,9 +231,11 @@ recipe's IPv4 posture depends on it. A second headed-only check rides the
 same verify: confirm the noVNC desktop stays empty at boot with no sidecar
 args (spike item 4's decision — no surprise startup window).
 
-**`Dockerfile.firefox`** — copy of the landed `Dockerfile.chromium` with two
-real deltas: the sidecar COPY line and a baked `ENV SIDECAR` (the apt list is
-condensed cosmetically); everything else (ARG/FROM pin, display-stack apt
+**`Dockerfile.firefox`** — copy of the landed `Dockerfile.chromium` with
+three real deltas: the sidecar COPY line, a baked `ENV SIDECAR`, and the
+deliberate omission of `COPY boot.html` (nothing navigates a boot page in
+this image — spike item 4; the apt list is condensed cosmetically);
+everything else (ARG/FROM pin, display-stack apt
 list, `/opt/sidecar` playwright install with the require check, non-root
 `browser` user, EXPOSE, tini entrypoint) is identical because the
 `mcr.microsoft.com/playwright` base already ships the Playwright-matched
@@ -277,7 +283,10 @@ Consider extracting the shared RUN layers into a common base (`Dockerfile.common
 **`start.sh`** — one delta from the chromium path, and it is selection only:
 read the sidecar filename from the environment with the chromium sidecar as
 the default (`SIDECAR="${SIDECAR:-sidecar.cjs}"`, then
-`node "/opt/sidecar/${SIDECAR}"`). The firefox image bakes
+`node "/opt/sidecar/${SIDECAR}"`). The internal port stays
+`CDP_INTERNAL_PORT` for both engines — the sidecar reads the same name
+(default 9300), so the socat bridge target and the ws listener share one
+variable and cannot drift apart. The firefox image bakes
 `ENV SIDECAR=sidecar-firefox.cjs`, so the landed chromium container's
 behavior is unchanged (unset env → today's script) and the firefox image
 needs no compose-provided environment to boot. Deliberately not chosen: a
@@ -298,16 +307,19 @@ exposure control.
 
 **`compose.yaml`** — add a `remote-browser-firefox` service (build
 `Dockerfile.firefox`, distinct host ports so both engines can run side by
-side — e.g. CDP→`127.0.0.1:9223`, noVNC→`127.0.0.1:7901`, mapped to the
+side — e.g. connect���`127.0.0.1:9223`, noVNC→`127.0.0.1:7901`, mapped to the
 container's `9222`/`7900` so the one `start.sh` serves both), same
 `shm_size`/`security_opt`/`restart` posture, no environment plumbing beyond
 the ports — the sidecar selection travels inside the image.
 
 ### 5. Pin test — `__tests__/playwright-pin.test.ts`
 
-Extend the existing file: add `Dockerfile.firefox` to the `recipeFiles` list
-and loop the ARG/FROM assertion over both Dockerfiles (the regexes already
-match either file's content). The image tag stays the pin for the container's
+Extend the existing file with per-file assertions. Adding
+`Dockerfile.firefox` to the `recipeFiles` list alone is inert — the
+version-match test takes the first `PLAYWRIGHT_VERSION` match in the
+joined text, so per-file drift would hide behind its neighbour; loop both
+the version-match and the ARG/FROM assertions over each Dockerfile (the
+regexes already match either file's content). The image tag stays the pin for the container's
 playwright — and for firefox that pin is doubly load-bearing, because
 `connect()` hard-fails on major.minor drift where CDP forgave it.
 
@@ -346,7 +358,7 @@ playwright — and for firefox that pin is doubly load-bearing, because
    the agent window, and re-check the Xvfb `SCREEN_W/H` floor against it
    (the sidecar passes no window-size args, so there is no flag to
    verify — spike item 4), openbox window reachable/focusable
-   from noVNC, storageState round-trip, teardown survival, and the sidecar
+   from noVNC, storageState round-trip, teardown survival, and the
    sidecar's `close` handler (kill the browser → container exits).
 4. Re-run the integration suite pointed at the container (the
    chromium doc's optional env-gated item 4, firefox flavor).
