@@ -68,13 +68,19 @@ Firefox fingerprint.
    answering) so `start.sh`'s `wait -n` teardown still fires. The listener
    half is verified; the poll itself is trivial but its headed behavior
    should be confirmed once against the built container.
-6. **`launchServer` binds `[::1]` (IPv6 loopback) by default, not
-   `127.0.0.1`** — connecting to `ws://127.0.0.1:…` got ECONNREFUSED while
-   `ws://[::1]:…` worked. Recipe consequence: the socat bridge must forward
-   to `TCP:[::1]:<internal port>`, and `start.sh`'s `/dev/tcp` readiness
-   probe (which cannot take a literal IPv6 address) must be replaced by a
-   readiness signal the
-   sidecar writes itself (e.g. a ready file) or an IPv6-capable probe.
+6. **`launchServer` binds one loopback family, and the family is a
+   documented option, not a protocol property.** Without `host`, the
+   default `localhost` resolution landed on `[::1]` in the spike container
+   — connecting to `ws://127.0.0.1:…` got ECONNREFUSED while
+   `ws://[::1]:…` worked. On the pinned 1.65.1 `host` is documented
+   launchServer surface ("Host to use for the web socket… defaults to
+   `localhost`") and is forwarded straight to `server.listen(port, host)`;
+   passing `host: "127.0.0.1"` binds IPv4 (verified live: the listener came
+   up on `127.0.0.1:<port>`). Recipe consequence: the sidecar passes
+   `host: "127.0.0.1"`, so the endpoint is IPv4 and the chromium recipe's
+   socat target (`TCP4:127.0.0.1:<internal port>`) and
+   `/dev/tcp/127.0.0.1` readiness probe carry over unchanged — no IPv6
+   handling anywhere in the firefox recipe.
 7. **Connect error text carries `ECONNREFUSED`** — the delta-2 classification
    regex family carries over; add `/version mismatch/i` for the protocol's
    own hard-fail (documented by Playwright, not directly testable here since
@@ -165,25 +171,26 @@ const net = require("net");
 // window, created at the agent's first navigate.
 const wsPort = Number(process.env.WS_INTERNAL_PORT || "9300");
 const wsPath = process.env.WS_PATH || "/firefox";
-const readyFile = process.env.READY_FILE || "/tmp/sidecar-ready";
 
 (async () => {
 	try {
 		const server = await firefox.launchServer({
 			headless: false,
+			// Explicit IPv4 loopback: without `host`, the default `localhost`
+			// resolution landed on [::1] in the spike container, which would
+			// force IPv6 handling into socat and start.sh. With it, the
+			// endpoint, the socat target, and start.sh's /dev/tcp readiness
+			// probe share one family, exactly as in the chromium image.
+			host: "127.0.0.1",
 			port: wsPort,
 			wsPath,
 		});
-		// launchServer binds [::1] by default (verified on 1.65.1) — start.sh's
-		// readiness wait reads this file instead of probing a TCP port, so the
-		// loopback family never has to agree between bash and playwright.
-		require("fs").writeFileSync(readyFile, server.wsEndpoint());
 		// Browser death closes the ws listener but does not exit this process
 		// (verified: the endpoint went ECONNREFUSED while node kept running) —
 		// poll our own port and exit so start.sh's wait -n tears the
 		// container down when the browser dies.
 		const poll = setInterval(() => {
-			const probe = net.connect({ host: "::1", port: wsPort });
+			const probe = net.connect({ host: "127.0.0.1", port: wsPort });
 			probe.on("connect", () => probe.destroy());
 			probe.on("error", () => {
 				clearInterval(poll);
@@ -198,14 +205,13 @@ const readyFile = process.env.READY_FILE || "/tmp/sidecar-ready";
 })();
 ```
 
-Open sub-question, one-line verify in the container: whether
-`launchServer` accepts a `host: "127.0.0.1"` option on 1.65.1 (not in the
-documented surface; if accepted, the socat target, the probe host below, and
-the readiness note all simplify to IPv4). Until then the recipe targets
-`[::1]` and the liveness poll probes `::1` to match the server bind family.
-A second headed-only check rides the container verify: confirm the noVNC
-desktop stays empty at boot with no sidecar args (spike item 4's decision —
-no surprise startup window).
+One one-line verify rides the container build: confirm `host: "127.0.0.1"`
+still binds IPv4 inside the image — the option is documented surface on
+1.65.1 and passed the live check outside Docker, but it routes through the
+launch-params validator, which is regenerated per protocol version, and the
+recipe's IPv4 posture depends on it. A second headed-only check rides the
+same verify: confirm the noVNC desktop stays empty at boot with no sidecar
+args (spike item 4's decision — no surprise startup window).
 
 **`Dockerfile.firefox`** — copy of the landed `Dockerfile.chromium` with one
 real delta (the sidecar filename in the COPY line; the apt list is condensed
@@ -252,20 +258,20 @@ Consider extracting the shared RUN layers into a common base (`Dockerfile.common
 
 **`start.sh`** — generalize the landed script to take the engine sidecar as a
 parameter (or add a `start-firefox.sh`; prefer one script + `SIDECAR`
-env/arg). Three deltas from the chromium path:
+env/arg). One delta from the chromium path:
 
 1. Sidecar selection: `node /opt/sidecar/sidecar-firefox.cjs` for the firefox
    container (compose passes `SIDECAR=sidecar-firefox.cjs`).
-2. Readiness: replace the `/dev/tcp/127.0.0.1/${CDP_INTERNAL_PORT}` wait with
-   a wait on the sidecar's ready file (bash `/dev/tcp` cannot take a literal
-   IPv6 address, and the server binds `[::1]` — spike item 6). Keep the same
-   30s timeout and the
-   same failure message. socat still spawns only after readiness, so a
-   booting container stays a clean ECONNREFUSED.
-3. socat target: `TCP:[::1]:${WS_INTERNAL_PORT}` instead of
-   `TCP4:127.0.0.1:${CDP_INTERNAL_PORT}` (spike item 6). The published host
-   side is unchanged — socat listens on `${CDP_PORT}` on all interfaces
-   inside the container; host-side publish rules remain the exposure control.
+
+Everything else carries over unchanged because the sidecar pins the bind
+family (`host: "127.0.0.1"` — spike item 6): the
+`/dev/tcp/127.0.0.1/${CDP_INTERNAL_PORT}` readiness wait keeps its 30s
+timeout and failure message, socat keeps
+`TCP4:127.0.0.1:${CDP_INTERNAL_PORT}` and still spawns only after
+readiness (a booting container stays a clean ECONNREFUSED), and the
+published host side is unchanged — socat listens on `${CDP_PORT}` on all
+interfaces inside the container; host-side publish rules remain the
+exposure control.
 
 **`compose.yaml`** — add a `remote-browser-firefox` service (build
 `Dockerfile.firefox`, distinct host ports so both engines can run side by
