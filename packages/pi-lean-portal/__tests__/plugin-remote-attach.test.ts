@@ -113,6 +113,7 @@ describe("chromium-remote attach log", () => {
 		const stderr = vi
 			.spyOn(process.stderr, "write")
 			.mockReturnValue(true);
+		vi.stubEnv("BROWSER_DEBUG", "1");
 		try {
 			const plugin = makePlugin({ endpoint: "http://192.168.100.1:9222" });
 			const p = plugin as unknown as {
@@ -125,6 +126,30 @@ describe("chromium-remote attach log", () => {
 			expect(logged).toContain(
 				"[chromium-remote] attached to 156.0.8078.114 at http://192.168.100.1:9222",
 			);
+		} finally {
+			stderr.mockRestore();
+			vi.unstubAllEnvs();
+		}
+	});
+
+	it("stays silent without BROWSER_DEBUG", async () => {
+		// Stub to empty so the test is deterministic even when the ambient
+		// environment runs with BROWSER_DEBUG=1.
+		vi.stubEnv("BROWSER_DEBUG", "");
+		connectOverCDP.mockResolvedValue({ version: () => "156.0.8078.114" } as Browser);
+		const stderr = vi
+			.spyOn(process.stderr, "write")
+			.mockReturnValue(true);
+		try {
+			const plugin = makePlugin({ endpoint: "http://192.168.100.1:9222" });
+			const p = plugin as unknown as {
+				launchBrowser(): Promise<Browser>;
+			};
+			await p.launchBrowser();
+			const logged = stderr.mock.calls
+				.map((c) => String(c[0]))
+				.join("");
+			expect(logged).not.toContain("[chromium-remote]");
 		} finally {
 			stderr.mockRestore();
 		}

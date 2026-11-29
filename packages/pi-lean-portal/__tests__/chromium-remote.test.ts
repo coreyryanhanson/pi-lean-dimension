@@ -120,6 +120,7 @@ describeSmoke(
 				const stderr = vi
 					.spyOn(process.stderr, "write")
 					.mockReturnValue(true);
+				vi.stubEnv("BROWSER_DEBUG", "1");
 				try {
 					const result = await plugin.navigate("https://example.com/", "t1");
 					expect(result.success).toBe(true);
@@ -130,6 +131,7 @@ describeSmoke(
 					);
 				} finally {
 					stderr.mockRestore();
+					vi.unstubAllEnvs();
 					await plugin.cleanupAll();
 				}
 			},

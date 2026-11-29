@@ -98,9 +98,14 @@ export class ChromiumRemotePlugin extends PlaywrightPluginBase {
 			// Version observability: record what was attached to. Never blocks
 			// attach or reconnect — over CDP no version pairing is enforced,
 			// so this line is the diagnostic for a mismatched sidecar.
-			process.stderr.write(
-				`[chromium-remote] attached to ${browser.version()} at ${this._endpoint}\n`,
-			);
+			// Gated like the base's _log: raw stderr writes garble the pi TUI
+			// (the text lands mid-render and visually sticks inside the chat
+			// input until the next full repaint).
+			if (process.env.BROWSER_DEBUG === "1") {
+				process.stderr.write(
+					`[chromium-remote] attached to ${browser.version()} at ${this._endpoint}\n`,
+				);
+			}
 			return browser;
 		} catch (err: unknown) {
 			if (err instanceof Error && CONNECT_ERROR_RE.test(err.message)) {
