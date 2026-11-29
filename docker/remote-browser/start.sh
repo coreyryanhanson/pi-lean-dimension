@@ -30,11 +30,6 @@ mkdir -p "${DATA_DIR}"
 DISPLAY_NUM=99
 export "DISPLAY=:${DISPLAY_NUM}"
 
-# The sidecar requires the base image's globally installed playwright
-# package; NODE_PATH makes it resolvable from /usr/local/bin.
-NODE_PATH="$(npm root -g)"
-export NODE_PATH
-
 Xvfb ":${DISPLAY_NUM}" -screen 0 "${SCREEN_W}x${SCREEN_H}x24" -nolisten tcp &
 XVFB_PID=$!
 
@@ -44,12 +39,13 @@ XVFB_PID=$!
 openbox &
 OPENBOX_PID=$!
 
-# The sidecar launches Chromium via Playwright (persistent context on
+# The sidecar (with its own pinned playwright install under /opt/sidecar)
+# launches Chromium via Playwright (persistent context on
 # DATA_DIR, DevTools on the internal loopback port) and stays alive for as
 # long as the browser does. Chromium's sandbox needs the user-namespace
 # clone the default container seccomp profile blocks; the sidecar enables
 # the sandbox only under CHROMIUM_SANDBOX=1 (see README.md).
-node /usr/local/bin/sidecar.cjs &
+node /opt/sidecar/sidecar.cjs &
 CHROME_PID=$!
 
 x11vnc -display ":${DISPLAY_NUM}" -rfbport 5900 -localhost \
