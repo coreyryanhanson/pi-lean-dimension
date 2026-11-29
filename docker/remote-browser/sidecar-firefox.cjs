@@ -73,10 +73,21 @@ const wsPath = process.env.WS_PATH || "/firefox";
 		// Explicit loopback URL rather than server.wsEndpoint(): the latter
 		// embeds the bind address (ws://0.0.0.0:…), which only connects as
 		// loopback thanks to a Linux quirk; 127.0.0.1 says what we mean.
-		await firefox.connect(`ws://127.0.0.1:${wsPort}${wsPath}`)
-			.then((boot) => boot.newPage())
-			.then((page) => page.goto("file:///opt/sidecar/boot.html"))
-			.catch(() => {});
+		const boot = await firefox.connect(`ws://127.0.0.1:${wsPort}${wsPath}`)
+			.catch(() => null);
+		if (boot) {
+			// Consume the fresh profile's first window before opening the
+			// notice: the first window a juggler Firefox opens is born taller
+			// than its final size, so the WM's forced centering (Dockerfile
+			// openbox rule) parks it high once the window shrinks to final
+			// size — and the agent's first task window would inherit the
+			// same offset. The throwaway closes immediately — at most a
+			// brief flash at container boot, before anyone is watching.
+			await boot.newPage().then((warm) => warm.close()).catch(() => {});
+			await boot.newPage()
+				.then((page) => page.goto("file:///opt/sidecar/boot.html"))
+				.catch(() => {});
+		}
 	} catch (err) {
 		console.error(`[sidecar] launch failed: ${err?.stack || err}`);
 		process.exit(1);
