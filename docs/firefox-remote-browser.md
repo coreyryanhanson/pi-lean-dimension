@@ -62,12 +62,18 @@ Firefox fingerprint.
 5. **Browser death propagates to the listener — but not necessarily to the
    node process.** Killing the server-side Firefox closed the ws listener
    (reconnect → `ECONNREFUSED`) while the hosting node process kept running.
-   The chromium sidecar's `context.on("close") → process.exit(1)` pattern has
-   no equivalent; the firefox sidecar needs an explicit liveness poll
-   (periodic TCP probe of its own ws port → `process.exit(1)` when it stops
-   answering) so `start.sh`'s `wait -n` teardown still fires. The listener
-   half is verified; the poll itself is trivial but its headed behavior
-   should be confirmed once against the built container.
+   The spike initially read "node kept running" as "no death signal exists",
+   but the signal does exist — nobody was listening for it. On 1.65.1
+   `launchServer` wires the browser process's exit to a documented
+   `BrowserServer` event (`browser.options.browserProcess.onclose` →
+   `server.close()` → `browserServer.emit("close", exitCode, signal)`,
+   `coreBundle.js` / `types.d.ts` "BrowserServer.on('close')"), which fires
+   exactly when the Firefox child dies — the same moment chromium's
+   `context.on("close")` fires. The sidecar therefore mirrors the chromium
+   pattern with `server.on("close") → process.exit(1)`, and `start.sh`'s
+   `wait -n` teardown fires unchanged. The event wiring is verified in the
+   installed playwright-core source; confirm once in the built container
+   that killing the browser fires it and tears the container down.
 6. **`launchServer` binds one loopback family, and the family is a
    documented option, not a protocol property.** Without `host`, the
    default `localhost` resolution landed on `[::1]` in the spike container
@@ -151,7 +157,7 @@ no-override path is exercised realistically.
 Three new/changed files beside the landed chromium set; the display stack is
 browser-agnostic and untouched.
 
-**`sidecar-firefox.cjs`** (~35 lines) — draft:
+**`sidecar-firefox.cjs`** (~30 lines) — draft:
 
 ```js
 // Launches the image's managed Firefox headed under Xvfb, exposed over
@@ -160,7 +166,6 @@ browser-agnostic and untouched.
 // and apt firefox cannot speak it. The fixed wsPath is load-bearing —
 // without it the endpoint carries a random GUID path the plugin cannot know.
 const { firefox } = require("playwright");
-const net = require("net");
 
 // No persistent context exists on the launchServer path (no userDataDir
 // option), so DATA_DIR is unused in the firefox container — the Dockerfile
@@ -185,19 +190,15 @@ const wsPath = process.env.WS_PATH || "/firefox";
 			port: wsPort,
 			wsPath,
 		});
-		// Browser death closes the ws listener but does not exit this process
-		// (verified: the endpoint went ECONNREFUSED while node kept running) —
-		// poll our own port and exit so start.sh's wait -n tears the
-		// container down when the browser dies.
-		const poll = setInterval(() => {
-			const probe = net.connect({ host: "127.0.0.1", port: wsPort });
-			probe.on("connect", () => probe.destroy());
-			probe.on("error", () => {
-				clearInterval(poll);
-				console.error("[sidecar] browser exited — shutting down");
-				process.exit(1);
-			});
-		}, 5000);
+		// launchServer emits "close" when the browser process dies (verified
+		// in the installed playwright-core source: browserProcess.onclose →
+		// server.close() → emit("close")) — exit non-zero so start.sh's
+		// wait -n tears the container down with it, as the chromium sidecar
+		// does via context.on("close").
+		server.on("close", (code, signal) => {
+			console.error(`[sidecar] browser exited (${code ?? signal}) — shutting down`);
+			process.exit(1);
+		});
 	} catch (err) {
 		console.error(`[sidecar] launch failed: ${err?.stack || err}`);
 		process.exit(1);
@@ -325,7 +326,7 @@ playwright — and for firefox that pin is doubly load-bearing, because
    (the sidecar passes no window-size args, so there is no flag to
    verify — spike item 4), openbox window reachable/focusable
    from noVNC, storageState round-trip, teardown survival, and the sidecar
-   liveness poll (kill the browser → container exits).
+   sidecar's `close` handler (kill the browser → container exits).
 4. Re-run the integration suite pointed at the container (the
    chromium doc's optional env-gated item 4, firefox flavor).
 
