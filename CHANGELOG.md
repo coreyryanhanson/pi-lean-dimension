@@ -23,6 +23,23 @@
   large payloads to disk (download blob, no truncation) from a live session; retrieve
   via `web-guide guide="raw-capture"`.
 
+- **`pi-lean-portal` — remote browser backends (`chromium-remote`, `firefox-remote`)
+  plus `docker/remote-browser/` container recipes** — attach to a browser someone
+  else started instead of launching one: `chromium-remote` over CDP
+  (`endpoint: "http://…"`), `firefox-remote` over Playwright's connect protocol
+  (`endpoint: "ws://…/firefox"`). The companion container recipe runs each engine
+  headed under Xvfb + openbox + x11vnc + noVNC (tint2 taskbar, forced centered
+  windows, a boot notice page) so a human can watch the agent's screen live and
+  take over the mouse/keyboard mid-run. Both backends are opt-in
+  (`browser.plugins[]`), never launch a browser themselves, keep profile
+  persistence plugin-owned (`storageState` on host disk; agent contexts never
+  touch the container's own profile), and accept a user's own local CDP/`launchServer` endpoint as a
+  no-container swap (forgoing isolation and noVNC). Firefox-specific: the UA is
+  left honest (no override), the container's server launches with
+  `_sharedBrowser: true` so agent windows survive a dropped client connection,
+  and `connect()` hard-fails on a Playwright major.minor mismatch between plugin
+  and image — keep them in sync (the image side is pinned and pin-test-guarded).
+
 ### Changed
 
 - **`pi-lean-portal` — `/web` subcommand payloads are now case-preserved** —
