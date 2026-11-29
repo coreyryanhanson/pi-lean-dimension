@@ -24,8 +24,14 @@ Firefox fingerprint.
 ## Spike findings (2026-11-28, all on pinned 1.65.1)
 
 1. **`firefox.launchServer({ headless, port, wsPath })` works on 1.65.1** and
-   a fixed `wsPath` gives a stable ws URL — without it the endpoint carries a
-   random GUID path, so the recipe MUST pass `wsPath` (e.g. `/firefox`).
+   a fixed `wsPath` gives a stable ws URL. Without it the endpoint carries a
+   random GUID path — but that path is discoverable, not unknowable:
+   `firefox.connect()` accepts an `http://` endpoint and resolves the path
+   via `GET /json` (`urlToWSEndpoint2`). A fixed `wsPath` (e.g. `/firefox`)
+   is therefore the better tradeoff, not a hard requirement: the endpoint
+   stays stable and curl-checkable, and the guessable path is acceptable
+   because host-side publish rules remain the exposure control, exactly as
+   for the CDP port.
 2. **`firefox.connect("ws://…/<wsPath>")` returns a normal `Browser`**
    (`version()` → `159.0`); `newContext({ viewport: 1280×720 })`, navigate,
    `evaluate`, and `storageState` all work over the connect transport. The
@@ -128,7 +134,7 @@ Firefox fingerprint.
 
 ## Work items
 
-### 1. Backend — `packages/pi-lean-portal/backends/firefox-remote/index.ts` (~90 lines)
+### 1. Backend �� `packages/pi-lean-portal/backends/firefox-remote/index.ts` (~130 lines)
 
 Near-mechanical port of `backends/chromium-remote/index.ts` (121 lines; that
 file is the template — copy its header-doc structure and adapt). Differences
@@ -160,8 +166,11 @@ from chromium-remote:
   where the raw Playwright error is the best message. (CDP forgives drift;
   connect does not — the hard-fail itself is the feature.)
 - Endpoint guard, attach log (`browser.version()` under `BROWSER_DEBUG=1`),
-  placeholder `userAgent` getter, container-specific `installHint`: all
-  unchanged from chromium-remote.
+  placeholder `userAgent` getter, container-specific `installHint`: same
+  structure as chromium-remote with firefox-remote branding — guard and
+  reachability messages read `firefox-remote: …`, the attach log reads
+  `[firefox-remote] attached to …`, and `installHint` points at the same
+  (engine-neutral) recipe URL.
 - Doc header: cleanup semantics — not the chromium wording verbatim. State:
   the graceful path is identical (per-task cleanup loop closes contexts,
   then `browser.close()` drops the connection); the crash path matches CDP
@@ -171,7 +180,11 @@ from chromium-remote:
   sentence on profile isolation: every agent context is a fresh `newContext`
   with per-profile `storageState` — the plugin's first-class persistence
   layer is the sole cookie authority, and the container keeps no cookie
-  store of its own. Also carry over the no-default-context note with its
+  store of its own. One sentence on the swap path: the contract is any
+  `firefox.launchServer({ wsPath })` endpoint — a user's own local launch
+  is a supported no-container configuration, forgoing isolation and noVNC
+  (mirroring the chromium README's sentence). Also carry over the
+  no-default-context note with its
   noVNC consequence — the boot notice is the sidecar's own page, not a
   browser context (spike item 4) — and the `/web status` browser-line note.
 
@@ -181,6 +194,11 @@ chromium-remote. No registration/config changes — same opt-in
 `browser.plugins[]` path, `dir: "firefox-remote"`, `config.endpoint` =
 `ws://host:port/firefox`. Shipping is the zero-work path (`backends/` is
 included wholesale; `ship-manifest.test.ts` untouched).
+
+Recorded alternative, rejected: one generic `playwright-remote` backend
+that sniffs `http://` (CDP) vs `ws://` (connect). Two thin backends win
+because `capabilities.engine` is static contract surface and `strategy:`
+selects by name.
 
 ### 2. Unit tests — `packages/pi-lean-portal/__tests__/plugin-remote-attach-firefox.test.ts`
 
@@ -253,8 +271,10 @@ display stack is browser-agnostic and untouched.
 // Launches the image's managed Firefox headed under Xvfb, exposed over
 // Playwright's connect protocol. launchServer is the only possible launch
 // path: the connect protocol only exists between two Playwright instances,
-// and apt firefox cannot speak it. The fixed wsPath is load-bearing —
-// without it the endpoint carries a random GUID path the plugin cannot know.
+// and apt firefox cannot speak it. The fixed wsPath keeps the endpoint
+// stable and curl-checkable (the GUID default would force plugin-side
+// discovery via /json); the guessable path is acceptable — publish rules
+// are the exposure control.
 const { firefox } = require("playwright");
 
 // No persistent context exists on the launchServer path (no userDataDir
@@ -380,12 +400,18 @@ ENTRYPOINT ["/usr/bin/tini", "--", "/usr/local/bin/start.sh"]
 
 Consider extracting the shared RUN layers into a common base (`Dockerfile.common`
 + per-engine stage) only if the duplication bothers the maintainer — two
-~25-line files is below the threshold where a third file pays for itself.
+~62-line files whose shared content is ~15 lines is below the threshold
+where a third file pays for itself.
 
-**`start.sh`** — one delta from the chromium path, and it is selection only:
-read the sidecar filename from the environment with the chromium sidecar as
-the default (`SIDECAR="${SIDECAR:-sidecar.cjs}"`, then
-`node "/opt/sidecar/${SIDECAR}"`). The internal port stays
+**`start.sh`** — one behavioral delta from the chromium path, and it is
+selection only: read the sidecar filename from the environment with the
+chromium sidecar as the default (`SIDECAR="${SIDECAR:-sidecar.cjs}"`, then
+`node "/opt/sidecar/${SIDECAR}"`). In the same pass, generalize the
+script's Chromium-specific comment blocks and its readiness failure
+message ("the sidecar's Chromium answers CDP", "CDP did not come up" → the
+ws endpoint) so the one shared script stays honest for both engines;
+variable names like `CHROME_PID` stay as-is (functional, not claims). The
+internal port stays
 `CDP_INTERNAL_PORT` for both engines — the sidecar reads the same name
 (default 9300), so the socat bridge target and the ws listener share one
 variable and cannot drift apart. The firefox image bakes
@@ -400,7 +426,7 @@ itself under plain `docker run`), and a per-engine entrypoint script
 Everything else carries over unchanged because the sidecar pins the bind
 family (`host: "127.0.0.1"` — spike item 6): the
 `/dev/tcp/127.0.0.1/${CDP_INTERNAL_PORT}` readiness wait keeps its 30s
-timeout and failure message, socat keeps
+timeout (its failure message generalized as above), socat keeps
 `TCP4:127.0.0.1:${CDP_INTERNAL_PORT}` and still spawns only after
 readiness (a booting container stays a clean ECONNREFUSED), and the
 published host side is unchanged — socat listens on `${CDP_PORT}` on all
@@ -411,8 +437,10 @@ exposure control.
 `Dockerfile.firefox`, distinct host ports so both engines can run side by
 side — e.g. connect���`127.0.0.1:9223`, noVNC→`127.0.0.1:7901`, mapped to the
 container's `9222`/`7900` so the one `start.sh` serves both), same
-`shm_size`/`security_opt`/`restart` posture, no environment plumbing beyond
-the ports — the sidecar selection travels inside the image.
+`shm_size`/`security_opt`/`restart` posture, same environment block minus
+`CHROMIUM_SANDBOX` (Chromium-only) — the shared `start.sh` consumes the
+same env knobs (`SCREEN_W/H`, `TZ`, `LANG`) for both engines, and the
+sidecar selection travels inside the image.
 
 ### 5. Pin test — `__tests__/playwright-pin.test.ts`
 
@@ -445,7 +473,11 @@ playwright — and for firefox that pin is doubly load-bearing, because
   boundary as "a browser owned by Playwright `launchServer`" — narrower than
   the current "any Playwright-launched browser" wording, which is CDP-true
   but false over connect (the connect protocol only exists between two
-  Playwright instances). The security/port guidance carries over, plus the
+  Playwright instances). Name the supported no-container swap path in one
+  sentence: a user's own `firefox.launchServer({ wsPath: … })` pointed at
+  the configured endpoint needs no container at all — forgoing isolation
+  and noVNC (the same sentence the chromium README states for CDP). The
+  security/port guidance carries over, plus the
   three firefox-specific notes: the noVNC view shows the sidecar's `boot.html`
   "Agent not connected" notice until the agent's first navigate (the page
   lives on the sidecar's own connection, so it survives every agent
@@ -461,6 +493,11 @@ playwright — and for firefox that pin is doubly load-bearing, because
 - **Root AGENTS.md** — nothing: remote backends are not in the default
   fallback list, so the "four shipped backends" statements stay accurate, and
   the docker/ pointer already covers the directory generically.
+- **Design doc** — flip `docs/cdp-attach-remote-browser.md`'s "Firefox
+  variant" section from future tense to pointers at the landed
+  `backends/firefox-remote/` + `Dockerfile.firefox` (that doc's own
+  lifecycle says to distill what's permanent into shipped docs when
+  implementation lands).
 
 ## Verification sequence (recipe half, needs a container host)
 
@@ -493,4 +530,4 @@ playwright — and for firefox that pin is doubly load-bearing, because
   for chromium-remote.
 - No MiniWoB parity requirement (same as chromium-remote).
 - No UA override, no stealth pluginry — fingerprint-managed Firefox remains
-  the Camoufox story; this backend composes with it.
+  the Camoufox story.
