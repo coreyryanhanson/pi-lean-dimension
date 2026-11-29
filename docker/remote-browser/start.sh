@@ -9,9 +9,10 @@ set -euo pipefail
 SCREEN_W="${SCREEN_W:-1600}"
 SCREEN_H="${SCREEN_H:-1000}"
 CDP_PORT="${CDP_PORT:-9222}"
-# Both engines bind their attach endpoint to loopback only (chromium: DevTools
-# binds 127.0.0.1; firefox: the sidecar passes host "127.0.0.1" explicitly). So
-# the sidecar opens an internal loopback port and socat exposes it on CDP_PORT.
+# The internal listener is unreachable from outside the container's netns —
+# socat exposes it on CDP_PORT. (chromium: Playwright's DevTools
+# binds 127.0.0.1; firefox: launchServer binds 0.0.0.0, because its loopback
+# Host-header guard would refuse VM-facing clients — see sidecar-firefox.cjs.)
 CDP_INTERNAL_PORT="${CDP_INTERNAL_PORT:-9300}"
 # Sidecar selection: each image bakes its own SIDECAR env (sidecar-firefox.cjs
 # in the firefox image); unset means the chromium sidecar, so the landed

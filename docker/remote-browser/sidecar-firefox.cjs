@@ -28,12 +28,21 @@ const wsPath = process.env.WS_PATH || "/firefox";
 	try {
 		const server = await firefox.launchServer({
 			headless: false,
-			// Explicit IPv4 loopback: without `host`, the default `localhost`
-			// resolution can land on [::1], which would force IPv6 handling
-			// into socat and start.sh. With it, the endpoint, the socat
-			// target, and start.sh's /dev/tcp readiness probe share one
-			// family, exactly as in the chromium image.
-			host: "127.0.0.1",
+			// Explicit IPv4 wildcard bind (0.0.0.0 is the IPv4 family — socat's
+			// TCP4:127.0.0.1 target and start.sh's /dev/tcp readiness probe stay
+			// IPv4). Two reasons not to bind loopback here, unlike the chromium
+			// sidecar whose DevTools server does its own loopback bind:
+			// (1) launchServer's bind is also its DNS-rebinding guard — a
+			// loopback host option makes the server 403 every client whose
+			// Host header is not localhost/127.0.0.1/[::1], so an agent
+			// connecting via a real host IP (the VM-facing publish) is refused;
+			// a non-loopback host option disables the guard (documented:
+			// "Pass an explicit address (e.g. 0.0.0.0) to accept connections
+			// from the network"). (2) The internal port is inside the
+			// container's netns and never published — socat plus the host-side
+			// publish rules are the exposure control, same as the chromium
+			// image, whose socat listener also binds 0.0.0.0.
+			host: "0.0.0.0",
 			port: wsPort,
 			wsPath,
 			// Ownership parity with the CDP path: without this the server
@@ -61,7 +70,10 @@ const wsPath = process.env.WS_PATH || "/firefox";
 		// dies before the container does. Best-effort, like the chromium
 		// sidecar's boot-page goto: a missing boot.html still leaves a
 		// bootable container (empty desktop fallback).
-		await firefox.connect(server.wsEndpoint())
+		// Explicit loopback URL rather than server.wsEndpoint(): the latter
+		// embeds the bind address (ws://0.0.0.0:…), which only connects as
+		// loopback thanks to a Linux quirk; 127.0.0.1 says what we mean.
+		await firefox.connect(`ws://127.0.0.1:${wsPort}${wsPath}`)
 			.then((boot) => boot.newPage())
 			.then((page) => page.goto("file:///opt/sidecar/boot.html"))
 			.catch(() => {});
