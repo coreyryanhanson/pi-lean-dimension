@@ -9,6 +9,11 @@ two channels:
 - **noVNC** (port 7900; host port 7901 for the firefox service) — a web page
   showing the browser's live screen, where
   a human can watch the agent work and grab the mouse/keyboard at any moment
+- **The desktop** — openbox with a tint2 taskbar (window buttons along the
+  bottom of the screen) and centered window placement: new task windows land
+  in the middle of the display instead of openbox's scatter-prone cascade,
+  and the human switches between windows by clicking taskbar buttons
+  (Alt+Tab works too)
 
 The browser is launched **by Playwright, inside the container**, by a small
 Node sidecar:

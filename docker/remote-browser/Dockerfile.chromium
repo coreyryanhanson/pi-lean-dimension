@@ -31,7 +31,17 @@ RUN apt-get update \
 		websockify \
 		socat \
 		tini \
+		tint2 \
 	&& rm -rf /var/lib/apt/lists/* \
+# Centered window placement: new task windows land in the middle of the
+# display instead of openbox's scatter-prone Smart cascade. The grep fails
+# the build if the default rc.xml drops the Smart policy line.
+	&& sed -i 's|<policy>Smart</policy>|<policy>Center</policy>|' /etc/xdg/openbox/rc.xml \
+	&& grep -q '<policy>Center</policy>' /etc/xdg/openbox/rc.xml \
+# Same build-time verify for the taskbar: tint2 falls back to the package's
+# system config; if a future base image stops shipping it, fail the build
+# rather than the first boot.
+	&& test -f /etc/xdg/tint2/tint2rc \
 	&& mkdir -p /opt/sidecar \
 	&& PLAYWRIGHT_SKIP_BROWSER_DOWNLOAD=1 npm install --prefix /opt/sidecar --no-save "playwright@${PLAYWRIGHT_VERSION}" \
 	&& node -e "require('/opt/sidecar/node_modules/playwright')"

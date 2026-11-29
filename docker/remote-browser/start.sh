@@ -45,6 +45,11 @@ XVFB_PID=$!
 openbox &
 OPENBOX_PID=$!
 
+# Taskbar so the noVNC human can see and switch between task windows by
+# clicking buttons instead of knowing openbox keys (Alt+Tab still works).
+tint2 &
+TINT2_PID=$!
+
 # The sidecar (with its own pinned playwright install under /opt/sidecar)
 # launches the browser via Playwright — chromium: persistent context on
 # DATA_DIR with DevTools on the internal loopback port; firefox: launchServer
@@ -62,7 +67,7 @@ VNC_PID=$!
 # Invoked only via the trap below — shellcheck cannot trace that call path.
 # shellcheck disable=SC2317,SC2329
 cleanup() {
-	kill "${NOVNC_PID}" "${SOCAT_PID}" "${VNC_PID}" "${CHROME_PID}" "${OPENBOX_PID}" "${XVFB_PID}" 2>/dev/null || true
+	kill "${NOVNC_PID}" "${SOCAT_PID}" "${VNC_PID}" "${CHROME_PID}" "${OPENBOX_PID}" "${TINT2_PID}" "${XVFB_PID}" 2>/dev/null || true
 	wait 2>/dev/null || true
 }
 trap cleanup TERM INT
