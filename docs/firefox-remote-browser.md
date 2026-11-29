@@ -227,13 +227,15 @@ recipe's IPv4 posture depends on it. A second headed-only check rides the
 same verify: confirm the noVNC desktop stays empty at boot with no sidecar
 args (spike item 4's decision — no surprise startup window).
 
-**`Dockerfile.firefox`** — copy of the landed `Dockerfile.chromium` with one
-real delta (the sidecar filename in the COPY line; the apt list is condensed
-cosmetically); everything else (ARG/FROM pin, display-stack apt list,
-`/opt/sidecar`
-playwright install with the require check, non-root `browser` user, EXPOSE,
-tini entrypoint) is identical because the `mcr.microsoft.com/playwright` base
-already ships the Playwright-matched Firefox build:
+**`Dockerfile.firefox`** — copy of the landed `Dockerfile.chromium` with two
+real deltas: the sidecar COPY line and a baked `ENV SIDECAR` (the apt list is
+condensed cosmetically); everything else (ARG/FROM pin, display-stack apt
+list, `/opt/sidecar` playwright install with the require check, non-root
+`browser` user, EXPOSE, tini entrypoint) is identical because the
+`mcr.microsoft.com/playwright` base already ships the Playwright-matched
+Firefox build. The baked env is the engine dispatch: each image carries its
+own sidecar selection, so the image is self-describing and boots correctly
+under plain `docker run` without compose-provided environment:
 
 ```dockerfile
 ARG PLAYWRIGHT_VERSION=1.65.1
@@ -254,6 +256,8 @@ RUN useradd --create-home --shell /usr/sbin/nologin browser \
 
 ENV LANG=en_US.UTF-8
 
+ENV SIDECAR=sidecar-firefox.cjs
+
 COPY start.sh /usr/local/bin/start.sh
 COPY sidecar-firefox.cjs /opt/sidecar/sidecar-firefox.cjs
 RUN chmod +x /usr/local/bin/start.sh
@@ -270,12 +274,17 @@ Consider extracting the shared RUN layers into a common base (`Dockerfile.common
 + per-engine stage) only if the duplication bothers the maintainer — two
 ~25-line files is below the threshold where a third file pays for itself.
 
-**`start.sh`** — generalize the landed script to take the engine sidecar as a
-parameter (or add a `start-firefox.sh`; prefer one script + `SIDECAR`
-env/arg). One delta from the chromium path:
-
-1. Sidecar selection: `node /opt/sidecar/sidecar-firefox.cjs` for the firefox
-   container (compose passes `SIDECAR=sidecar-firefox.cjs`).
+**`start.sh`** — one delta from the chromium path, and it is selection only:
+read the sidecar filename from the environment with the chromium sidecar as
+the default (`SIDECAR="${SIDECAR:-sidecar.cjs}"`, then
+`node "/opt/sidecar/${SIDECAR}"`). The firefox image bakes
+`ENV SIDECAR=sidecar-firefox.cjs`, so the landed chromium container's
+behavior is unchanged (unset env → today's script) and the firefox image
+needs no compose-provided environment to boot. Deliberately not chosen: a
+`SIDECAR` value passed per-service from compose (splits the selection across
+three places — script, image, compose — and leaves the image unable to boot
+itself under plain `docker run`), and a per-engine entrypoint script
+(duplicates 90 lines for a one-line difference).
 
 Everything else carries over unchanged because the sidecar pins the bind
 family (`host: "127.0.0.1"` — spike item 6): the
@@ -291,9 +300,8 @@ exposure control.
 `Dockerfile.firefox`, distinct host ports so both engines can run side by
 side — e.g. CDP→`127.0.0.1:9223`, noVNC→`127.0.0.1:7901`, mapped to the
 container's `9222`/`7900` so the one `start.sh` serves both), same
-`shm_size`/`security_opt`/`restart` posture, and delete the stale
-commented-out `remote-browser-firefox` block the chromium doc's
-stale-claim obligation flagged (this service replaces it, now real).
+`shm_size`/`security_opt`/`restart` posture, no environment plumbing beyond
+the ports — the sidecar selection travels inside the image.
 
 ### 5. Pin test — `__tests__/playwright-pin.test.ts`
 
