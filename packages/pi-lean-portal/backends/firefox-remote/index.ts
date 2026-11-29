@@ -35,16 +35,21 @@
 
 import { firefox } from "playwright";
 import type { Browser } from "playwright";
-import { RemoteAttachPluginBase } from "../playwright-base/remote-attach.js";
+import {
+	CONNECT_TIMEOUT_MS,
+	RemoteAttachPluginBase,
+} from "../playwright-base/remote-attach.js";
 import { DEFAULT_CAPABILITIES } from "../../core/plugin-api.js";
 
+// Timeout = bounded connect gave up (see CONNECT_TIMEOUT_MS) — same family.
 // Deliberately NOT matched: the connect protocol's version-mismatch refusal.
 // A mismatch means the container is up, reachable, and healthy — its server
 // inspected the client handshake and refused — so absorbing it would hand
 // the user start-the-container advice for a container that is running; it
 // propagates raw through the base's fall-through (CDP forgives version
-// drift; connect does not — the hard-fail is the feature).
-const CONNECT_ERROR_RE = /ECONNREFUSED|ETIMEDOUT|ECONNRESET/i;
+// drift; connect does not — the hard-fail is the feature). Its message
+// carries no "Timeout" substring, so the token cannot catch it.
+const CONNECT_ERROR_RE = /ECONNREFUSED|ETIMEDOUT|ECONNRESET|Timeout/i;
 
 export class FirefoxRemotePlugin extends RemoteAttachPluginBase {
 	readonly name = "firefox-remote";
@@ -57,7 +62,7 @@ export class FirefoxRemotePlugin extends RemoteAttachPluginBase {
 		// side — a mismatch fails hard upstream with Playwright's own version
 		// box, so the base's attach log is the diagnostic for what actually
 		// got paired on success.
-		return firefox.connect(endpoint);
+		return firefox.connect(endpoint, { timeout: CONNECT_TIMEOUT_MS });
 	}
 }
 

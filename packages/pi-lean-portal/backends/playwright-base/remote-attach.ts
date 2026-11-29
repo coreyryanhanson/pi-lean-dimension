@@ -13,6 +13,13 @@
 import type { Browser } from "playwright";
 import { PlaywrightPluginBase } from "./playwright-plugin.js";
 
+// Bounded connect: Playwright's own defaults are asymmetric (30s for CDP,
+// none at all for the connect protocol), so a firewall-dropped endpoint
+// would stall a navigate for 30s — or hang until the kernel gives up. The
+// resulting TimeoutError folds into the connect-error family via the leaf
+// regexes.
+export const CONNECT_TIMEOUT_MS = 15_000;
+
 // Repo URL, not a repo-relative path: the backend ships in the npm tarball
 // while the recipe stays repo-only, so a relative path would be a broken
 // pointer for npm users.

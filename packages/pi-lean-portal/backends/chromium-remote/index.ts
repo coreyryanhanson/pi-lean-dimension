@@ -17,14 +17,18 @@
 
 import { chromium } from "playwright";
 import type { Browser } from "playwright";
-import { RemoteAttachPluginBase } from "../playwright-base/remote-attach.js";
+import {
+	CONNECT_TIMEOUT_MS,
+	RemoteAttachPluginBase,
+} from "../playwright-base/remote-attach.js";
 import { DEFAULT_CAPABILITIES } from "../../core/plugin-api.js";
 
 // CDP connect failures carry one extra cause beyond the socket family:
 // connectOverCDP probes the DevTools HTTP discovery endpoint before opening
 // the socket, so ECONNRESET or an unparseable discovery response = something
-// answers that is not a DevTools endpoint.
-const CONNECT_ERROR_RE = /ECONNREFUSED|ETIMEDOUT|ECONNRESET|DevTools/i;
+// answers that is not a DevTools endpoint. Timeout = bounded connect gave up
+// (see CONNECT_TIMEOUT_MS) — same family.
+const CONNECT_ERROR_RE = /ECONNREFUSED|ETIMEDOUT|ECONNRESET|DevTools|Timeout/i;
 
 export class ChromiumRemotePlugin extends RemoteAttachPluginBase {
 	readonly name = "chromium-remote";
@@ -39,7 +43,7 @@ export class ChromiumRemotePlugin extends RemoteAttachPluginBase {
 	protected async connect(endpoint: string): Promise<Browser> {
 		// Over CDP no version pairing is enforced, so the base's attach log is
 		// the diagnostic for a mismatched sidecar.
-		return chromium.connectOverCDP(endpoint);
+		return chromium.connectOverCDP(endpoint, { timeout: CONNECT_TIMEOUT_MS });
 	}
 }
 

@@ -39,6 +39,9 @@
   `_sharedBrowser: true` so agent windows survive a dropped client connection,
   and `connect()` hard-fails on a Playwright major.minor mismatch between plugin
   and image — keep them in sync (the image side is pinned and pin-test-guarded).
+  Connects are bounded by a 15s deadline (Playwright's own defaults are 30s for
+  CDP and none for the connect protocol), and a failed or timed-out connect
+  surfaces in one start-the-container message family.
 
 ### Changed
 

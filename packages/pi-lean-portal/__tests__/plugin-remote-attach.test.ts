@@ -18,6 +18,7 @@ vi.mock("playwright", () => ({
 import { chromium } from "playwright";
 import { PlaywrightPluginBase } from "../backends/playwright-base/playwright-plugin.js";
 import { DEFAULT_CAPABILITIES } from "../core/plugin-api.js";
+import { CONNECT_TIMEOUT_MS } from "../backends/playwright-base/remote-attach.js";
 import { ChromiumRemotePlugin } from "../backends/chromium-remote/index.js";
 
 const connectOverCDP = vi.mocked(chromium.connectOverCDP);
@@ -59,7 +60,9 @@ describe("chromium-remote endpoint handling", () => {
 			launchBrowser(): Promise<Browser>;
 		};
 		await p.launchBrowser();
-		expect(connectOverCDP).toHaveBeenCalledWith("http://127.0.0.1:9222");
+		expect(connectOverCDP).toHaveBeenCalledWith("http://127.0.0.1:9222", {
+			timeout: CONNECT_TIMEOUT_MS,
+		});
 	});
 
 	it("throws the readable no-endpoint error when config.endpoint is absent", async () => {
@@ -83,7 +86,13 @@ describe("chromium-remote endpoint handling", () => {
 });
 
 describe("chromium-remote connect-error classification", () => {
-	it.each(["ECONNREFUSED", "ETIMEDOUT", "ECONNRESET", "DevTools remote debugging"])(
+	it.each([
+		"ECONNREFUSED",
+		"ETIMEDOUT",
+		"ECONNRESET",
+		"DevTools remote debugging",
+		"Timeout 15000ms exceeded.",
+	])(
 		"maps %s onto the one start-the-container message family",
 		async (cause) => {
 			connectOverCDP.mockRejectedValue(new Error(`fetch failed: ${cause}`));

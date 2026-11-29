@@ -17,6 +17,7 @@ vi.mock("playwright", () => ({
 
 import { firefox } from "playwright";
 import { DEFAULT_CAPABILITIES } from "../core/plugin-api.js";
+import { CONNECT_TIMEOUT_MS } from "../backends/playwright-base/remote-attach.js";
 import { FirefoxRemotePlugin } from "../backends/firefox-remote/index.js";
 
 const connect = vi.mocked(firefox.connect);
@@ -69,7 +70,9 @@ describe("firefox-remote endpoint handling", () => {
 			launchBrowser(): Promise<Browser>;
 		};
 		await p.launchBrowser();
-		expect(connect).toHaveBeenCalledWith("ws://127.0.0.1:9223/firefox");
+		expect(connect).toHaveBeenCalledWith("ws://127.0.0.1:9223/firefox", {
+			timeout: CONNECT_TIMEOUT_MS,
+		});
 	});
 
 	it("throws the readable no-endpoint error when config.endpoint is absent", async () => {
@@ -93,7 +96,7 @@ describe("firefox-remote endpoint handling", () => {
 });
 
 describe("firefox-remote connect-error classification", () => {
-	it.each(["ECONNREFUSED", "ETIMEDOUT", "ECONNRESET"])(
+	it.each(["ECONNREFUSED", "ETIMEDOUT", "ECONNRESET", "Timeout 15000ms exceeded."])(
 		"maps %s onto the one start-the-container message family",
 		async (cause) => {
 			connect.mockRejectedValue(new Error(`connect ${cause}`));
