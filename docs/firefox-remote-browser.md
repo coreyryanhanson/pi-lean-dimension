@@ -207,6 +207,35 @@ the sidecar passes). **This file name SHOULD start with
 Headless reports a normal Firefox UA (no `Headless` token in Firefox), so the
 no-override path is exercised realistically.
 
+**Teardown is not mechanical — add it explicitly.** The chromium port gets its
+teardown for free because it launches the browser itself and `afterAll` closes
+that `Browser` (`chromium-remote.test.ts:40-42`); killing a browser it owns
+is unambiguous. The firefox test instead owns a `BrowserServer` from
+`launchServer`, and the one close the plugin performs (`cleanupAll` →
+`browser.close()`) is by design inert over connect (`ignoreStopAndKill: true`
+in the server dispatcher — the no-op that keeps the container alive is the
+same mechanism in both engines), so nothing in the suite ends the Firefox
+child. A live `BrowserServer` holds a listening ws socket plus the spawned
+Firefox process, so vitest finishes the tests and then hangs forever draining
+an event loop that never empties. `afterAll` must therefore close the server:
+`server.close()` (graceful — it is `browserProcess.close()`, which fires the
+same `onclose` → emit path the sidecar's death handler rides) or `kill()` for
+a forced equivalent; a dead browser makes the call inert, so a mid-suite
+crash is safe. Do not substitute `server._disconnectForTest()` (private, and
+closing only the ws server leaves the child — and the hang — alive), and do
+not reach for a vitest force-exit knob (orphans the browser, masks future
+leaks). The right call lives with the owner of the resource, exactly as in
+the chromium file.
+
+The endpoint must be taken from `server.wsEndpoint()` rather than a
+module-scope constant: the chromium test pins `LOCAL_ENDPOINT` because
+`--remote-debugging-port` makes the CDP URL deterministic, but the ws URL
+exists only after `beforeAll` launches the server. Pinning `port` and
+`wsPath` in the `launchServer` call restores determinism if a constant is
+preferred; the getter is the robust form either way — and plugins must
+already receive the endpoint per construction (`createPlugin(endpoint)`), so
+this is an indirection, not a redesign.
+
 The suite also pins the ownership semantics the recipe depends on: create
 two contexts with distinct storage states, drop the client connection,
 reconnect, and assert both contexts survived with their storage state
