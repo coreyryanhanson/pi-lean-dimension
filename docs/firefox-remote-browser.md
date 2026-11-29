@@ -434,8 +434,19 @@ playwright — and for firefox that pin is doubly load-bearing, because
   mechanics rather than restating them.
 - **Portal AGENTS.md** — the launch-hook paragraph's `chromium-remote`
   sentence gains `firefox-remote` as the second attach backend.
-- **Recipe README** — firefox section: same security/port guidance; three
-  firefox-specific notes: the noVNC view shows the sidecar's `boot.html`
+- **Recipe README** — not an additive firefox section: the landed page is
+  Chromium-framed throughout and must be made engine-neutral in place.
+  Concretely: retitle the page and opening paragraph engine-neutral; add
+  `Dockerfile.firefox` to the direct-build line; add `SIDECAR` and `WS_PATH`
+  rows to the env table; mark the `CHROMIUM_SANDBOX` sandbox bullet and the
+  `SCREEN_W/H` "floor ≥ ~1290×855" parenthetical Chromium-only (Firefox has
+  neither a sandbox env knob nor a chromium-derived inset figure — verify
+  Firefox's floor at container-verification step 3); and restate the support
+  boundary as "a browser owned by Playwright `launchServer`" — narrower than
+  the current "any Playwright-launched browser" wording, which is CDP-true
+  but false over connect (the connect protocol only exists between two
+  Playwright instances). The security/port guidance carries over, plus the
+  three firefox-specific notes: the noVNC view shows the sidecar's `boot.html`
   "Agent not connected" notice until the agent's first navigate (the page
   lives on the sidecar's own connection, so it survives every agent
   lifecycle; the human intervenes in the agent's task window — spike
@@ -454,8 +465,11 @@ playwright — and for firefox that pin is doubly load-bearing, because
 ## Verification sequence (recipe half, needs a container host)
 
 1. Build the image; `docker compose up remote-browser-firefox`.
-2. Confirm the endpoint: `curl` the published port (a plain HTTP GET to the
-   ws endpoint answers an upgrade error — presence, not protocol), then a
+2. Confirm the endpoint: `curl -s http://127.0.0.1:9223/json` must answer
+   `{"wsEndpointPath":"/firefox"}` — a plain HTTP GET to the ws endpoint
+   itself answers `200 Running` on 1.65.1 (the upgrade refusal only comes
+   from a non-ws client), so the `/json` probe is the one that confirms both
+   presence and the `wsPath` wiring the config URL depends on. Then a
    host-side `firefox.connect()` from the repo.
 3. Confirm headed behavior once: exact viewport emulation with the window
    sized by Firefox's own chrome insets (the chromium 8×85 Linux figure is
