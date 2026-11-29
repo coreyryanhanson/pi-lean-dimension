@@ -33,15 +33,16 @@ RUN apt-get update \
 		tini \
 		tint2 \
 	&& rm -rf /var/lib/apt/lists/* \
-# Forced centered placement: the default rc.xml already ships
-# <center>yes</center>, but Smart placement centers windows in the free area
-# — so once the boot notice occupies the middle of the screen, task windows
-# drift around the leftover space. This application rule pins every new
-# browser window to the display center; windows stack there and the tint2
-# taskbar is how the human reaches older ones. The grep fails the build if
+# Forced centered placement for browser windows only. The default rc.xml
+# already ships <center>yes</center>, but Smart placement centers windows in
+# the free area — so once the boot notice occupies the middle of the screen,
+# task windows drift around the leftover space. Matched by WM_CLASS class:
+# Firefox windows report "Navigator"/"Firefox" (class is the second field),
+# Chromium reports "Chromium". A class="*" rule would also grab the tint2
+# panel, which openbox placement rules do match. The grep fails the build if
 # the default rc.xml's applications section disappears.
-	&& sed -i 's|</applications>|  <application class="\*"><position force="yes"><x>center</x><y>center</y></position></application>\n</applications>|' /etc/xdg/openbox/rc.xml \
-	&& grep -q '<application class="\*"><position force="yes"><x>center</x>' /etc/xdg/openbox/rc.xml \
+	&& sed -i 's|</applications>|  <application class="Firefox"><position force="yes"><x>center</x><y>center</y></position></application>\n  <application class="Chromium"><position force="yes"><x>center</x><y>center</y></position></application>\n</applications>|' /etc/xdg/openbox/rc.xml \
+	&& grep -q '<application class="Firefox"><position force="yes"><x>center</x>' /etc/xdg/openbox/rc.xml \
 # Same build-time verify for the taskbar: tint2 falls back to the package's
 # system config; if a future base image stops shipping it, fail the build
 # rather than the first boot.
