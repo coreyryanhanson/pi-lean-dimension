@@ -31,10 +31,30 @@ Firefox fingerprint.
    `evaluate`, and `storageState` all work over the connect transport. The
    page UA is the browser's own honest `Firefox/159.0` — the
    `overrideUserAgent = false` reasoning holds (no override anywhere).
-3. **`close()` semantics match chromium-remote**: client `browser.close()`
-   drops only the connection; reconnect to the same server succeeded (delta-6
-   reconnect path verified).
-4. **No default context — and the boot window was deliberately rejected.**
+3. **`close()` semantics match chromium-remote — and the crash path needs one
+   sidecar flag to keep matching.** Client `browser.close()` drops only the
+   connection and reconnect to the same server succeeded (delta-6 reconnect
+   path verified). But disconnect cleanup is not free parity: in default
+   launchServer mode the server tracks every context the agent creates
+   per-connection and closes them — pages included, reason "Global context
+   cleanup (connection terminated)" — the moment the connection drops, so an
+   agent crash would blank the noVNC desktop, the exact scenario the
+   intervention design exists for. Over CDP nothing owns the agent's windows
+   (the browser keeps them until it exits) — the behavior the chromium
+   README promises. The remedy is source-verified on the pinned 1.65.1
+   (`coreBundle.js`: `launchServer` reads `options._sharedBrowser` → mode
+   `launchServerShared` → dispatcher `isolateContexts: false` → contexts
+   untracked and un-wiped; `ignoreStopAndKill` holds in both modes, so
+   `browser.close()` stays connection-only): the sidecar passes
+   `_sharedBrowser: true` and the crash path matches CDP. Profile isolation
+   is unaffected — the plugin creates every agent context as a fresh
+   `newContext` with per-profile `storageState`, and cookie-jar isolation is
+   a BrowserContext property independent of the ownership flag. The
+   underscore option is internal surface: the container build verify (work
+   item 4) and a connect-level test (work item 3) pin it against playwright
+   drift, and the hard major.minor connect version-fail fences it regardless.
+4. **No default context — the boot notice is produced by the sidecar, not
+   by Firefox.**
    `browser.contexts()` is empty at connect in both headless and headed
    modes: unlike chromium's persistent launch (whose `boot.html` notice is
    a real page in the default context), no context is ever exposed over the
@@ -45,17 +65,29 @@ Firefox fingerprint.
    agent-blind) and runs on launchServer's throwaway temp profile, while
    the human's real intervention target is the agent's task window, which
    exists whenever the human is asked to intervene. The sidecar therefore
-   passes no window-size args and the noVNC view stays an empty desktop
-   until the agent's first navigate — deliberate, so nobody mistakes a
-   throwaway surface for a place to work. Chromium keeps a boot window
-   (its persistent launch opens one regardless) and the landed recipe
-   navigates it to `boot.html`, a static "Agent not connected / any
-   navigation in this page will be lost" notice copied in by the
-   Dockerfile; Firefox cannot mirror it — the launchServer path opens no
+   passes no window-size args. Four routes to a launch-time boot page were
+   tested headed under Xvfb and all fail — the launchServer path opens no
    window, a URL launch arg is ignored, the `-width`/`-height` quirk
    window cannot be navigated by the sidecar (no browser handle), and
-   `firefoxUserPrefs` homepage settings do not produce one (all four
-   routes tested headed under Xvfb).
+   `firefoxUserPrefs` homepage settings do not produce one. The fifth
+   route works and is the one this plan takes: the sidecar connects to its
+   own server (`server.wsEndpoint()`, handed back by `launchServer` — same
+   container, same playwright build, the exact transport the spike
+   verified) and opens `boot.html` on its own connection. The page is
+   untouchable by agent lifecycle — disconnect cleanup only closes
+   contexts tracked by the dying connection (spike item 3), and the
+   sidecar's connection never dies before the container does — and a page
+   shows on the Xvfb display regardless of which context owns it. In
+   shared mode the agent will see the boot context in `contexts()` on
+   connect (the dispatcher broadcasts pre-existing contexts) — the same
+   shape chromium-remote already lives with over CDP, and inert: the base
+   plugin never enumerates `contexts()`, it only creates and navigates its
+   own fresh contexts. The landed `boot.html` copy is engine-neutral
+   as-is ("Anything you do in this window … will be lost when the
+   container exits … enter prompts in that window, not this one" is
+   exactly true for a sidecar-owned page on the throwaway temp profile),
+   so `Dockerfile.firefox` restores the chromium `COPY boot.html` line
+   verbatim.
 5. **Browser death propagates to the listener — but not necessarily to the
    node process.** Killing the server-side Firefox closed the ws listener
    (reconnect → `ECONNREFUSED`) while the hosting node process kept running.
@@ -130,10 +162,18 @@ from chromium-remote:
 - Endpoint guard, attach log (`browser.version()` under `BROWSER_DEBUG=1`),
   placeholder `userAgent` getter, container-specific `installHint`: all
   unchanged from chromium-remote.
-- Doc header: cleanup semantics (`close()` over connect keeps the
-  clear-contexts-but-survive behavior — spike item 3), the no-default-context
-  noVNC note (spike item 4), and the `/web status` browser-line note carry
-  over.
+- Doc header: cleanup semantics — not the chromium wording verbatim. State:
+  the graceful path is identical (per-task cleanup loop closes contexts,
+  then `browser.close()` drops the connection); the crash path matches CDP
+  because the sidecar passes `_sharedBrowser: true` (spike item 3) — agent
+  contexts and windows survive a dropped connection until the container
+  exits, and the container is the trust boundary for that survival. One
+  sentence on profile isolation: every agent context is a fresh `newContext`
+  with per-profile `storageState` — the plugin's first-class persistence
+  layer is the sole cookie authority, and the container keeps no cookie
+  store of its own. Also carry over the no-default-context note with its
+  noVNC consequence — the boot notice is the sidecar's own page, not a
+  browser context (spike item 4) — and the `/web status` browser-line note.
 
 No `PlaywrightPluginBase` changes — both base edits this backend needs
 (`overrideUserAgent` opt-out, disconnect identity guard) landed with
@@ -159,12 +199,19 @@ Browser.
 
 Port of `chromium-remote.test.ts`: `runContractTests` with `realBrowser: true`
 plus the persistence suite, against a locally launched
-`firefox.launchServer({ headless: true })` in `beforeAll` (no Docker, no
-display — spike-verified pairing). **This file name SHOULD start with
+`firefox.launchServer({ headless: true, _sharedBrowser: true })` in
+`beforeAll` (no Docker, no display — spike-verified pairing; the same flag
+the sidecar passes). **This file name SHOULD start with
 `firefox`** so it inherits `firefox.test.ts`'s treatment: excluded from
 `test:ci`, runs under full `npm test` behind the browser-absent skip gate.
 Headless reports a normal Firefox UA (no `Headless` token in Firefox), so the
 no-override path is exercised realistically.
+
+The suite also pins the ownership semantics the recipe depends on: create
+two contexts with distinct storage states, drop the client connection,
+reconnect, and assert both contexts survived with their storage state
+intact — a container-free guard that catches playwright drift of the
+underscore flag.
 
 ### 4. Container recipe — `docker/remote-browser/`
 
@@ -183,11 +230,15 @@ const { firefox } = require("playwright");
 
 // No persistent context exists on the launchServer path (no userDataDir
 // option), so DATA_DIR is unused in the firefox container — the Dockerfile
-// keeps /data/profile only for parity with the chromium image.
+// keeps /data/profile only for parity with the chromium image. Profile
+// persistence is deliberately plugin-owned: every agent context is a fresh
+// newContext carrying per-profile storageState, so the container keeps no
+// cookie store of its own and there is no second source of truth to bleed.
 // No window-size args: -width/-height makes Firefox open its own startup
 // window (observed headed, spike item 4) — an agent-blind, throwaway
 // surface nobody should browse. The human's target is the agent's task
-// window, created at the agent's first navigate.
+// window, created at the agent's first navigate; until then the human
+// sees the boot notice this sidecar opens on its own connection below.
 // CDP_INTERNAL_PORT is start.sh's existing name — one name for the
 // internal ws port across both engines, so the socat bridge target and
 // this listener can never drift apart.
@@ -206,6 +257,16 @@ const wsPath = process.env.WS_PATH || "/firefox";
 			host: "127.0.0.1",
 			port: wsPort,
 			wsPath,
+			// Ownership parity with the CDP path (spike item 3): without this
+			// the server treats the connection as owning every context the
+			// agent creates and wipes them — pages included — the moment the
+			// connection drops, so an agent crash blanks the noVNC desktop.
+			// With it, contexts survive disconnect exactly as over CDP, while
+			// browser.close() stays connection-only (ignoreStopAndKill holds
+			// in both modes). Underscore option = pinned-1.65.1 internal
+			// surface, verified at build time and pinned by the integration
+			// suite; the connect version-gate fences drift regardless.
+			_sharedBrowser: true,
 		});
 		// launchServer emits "close" when the browser process dies (verified
 		// in the installed playwright-core source: browserProcess.onclose →
@@ -216,6 +277,16 @@ const wsPath = process.env.WS_PATH || "/firefox";
 			console.error(`[sidecar] browser exited (${code ?? signal}) — shutting down`);
 			process.exit(1);
 		});
+		// Boot notice on the sidecar's own connection (spike item 4): it
+		// survives every agent connect/disconnect — disconnect cleanup only
+		// closes contexts tracked by the dying connection, and this one
+		// never dies before the container does. Best-effort, like the
+		// chromium sidecar's boot-page goto: a missing boot.html still
+		// leaves a bootable container (empty desktop fallback).
+		await firefox.connect(server.wsEndpoint())
+			.then((boot) => boot.newPage())
+			.then((page) => page.goto("file:///opt/sidecar/boot.html"))
+			.catch(() => {});
 	} catch (err) {
 		console.error(`[sidecar] launch failed: ${err?.stack || err}`);
 		process.exit(1);
@@ -228,13 +299,14 @@ still binds IPv4 inside the image — the option is documented surface on
 1.65.1 and passed the live check outside Docker, but it routes through the
 launch-params validator, which is regenerated per protocol version, and the
 recipe's IPv4 posture depends on it. A second headed-only check rides the
-same verify: confirm the noVNC desktop stays empty at boot with no sidecar
-args (spike item 4's decision — no surprise startup window).
+same verify: confirm the boot notice is visible at boot (the sidecar's
+own page — spike item 4) and no surprise startup window appears (the
+sidecar still passes no window-size args).
 
 **`Dockerfile.firefox`** — copy of the landed `Dockerfile.chromium` with
-three real deltas: the sidecar COPY line, a baked `ENV SIDECAR`, and the
-deliberate omission of `COPY boot.html` (nothing navigates a boot page in
-this image — spike item 4; the apt list is condensed cosmetically);
+two real deltas: the sidecar COPY line and a baked `ENV SIDECAR` (the
+`COPY boot.html` line carries over — the sidecar navigates it on its own
+connection, spike item 4; the apt list is condensed cosmetically);
 everything else (ARG/FROM pin, display-stack apt
 list, `/opt/sidecar` playwright install with the require check, non-root
 `browser` user, EXPOSE, tini entrypoint) is identical because the
@@ -266,6 +338,7 @@ ENV SIDECAR=sidecar-firefox.cjs
 
 COPY start.sh /usr/local/bin/start.sh
 COPY sidecar-firefox.cjs /opt/sidecar/sidecar-firefox.cjs
+COPY boot.html /opt/sidecar/boot.html
 RUN chmod +x /usr/local/bin/start.sh
 
 EXPOSE 9222 7900
@@ -332,11 +405,16 @@ playwright — and for firefox that pin is doubly load-bearing, because
   mechanics rather than restating them.
 - **Portal AGENTS.md** — the launch-hook paragraph's `chromium-remote`
   sentence gains `firefox-remote` as the second attach backend.
-- **Recipe README** — firefox section: same security/port guidance; two
-  firefox-specific notes: the noVNC view is an empty desktop until the
-  agent's first navigate — deliberate (no persistent default context, no
-  boot window; the human intervenes in the agent's task window — spike
-  item 4), and the
+- **Recipe README** — firefox section: same security/port guidance; three
+  firefox-specific notes: the noVNC view shows the sidecar's `boot.html`
+  "Agent not connected" notice until the agent's first navigate (the page
+  lives on the sidecar's own connection, so it survives every agent
+  lifecycle; the human intervenes in the agent's task window — spike
+  item 4); the crash-path cleanup semantics (agent contexts and windows
+  survive a dropped connection — the sidecar launches with
+  `_sharedBrowser: true`, matching CDP; the container is the trust boundary
+  for that survival, and profile cookies live only in plugin-managed
+  storageState, never in the container); and the
   version-mismatch failure mode (`connect()` requires the plugin's playwright
   major.minor to match the image's — the error is clear but users on stale
   installs will hit it).
@@ -358,7 +436,9 @@ playwright — and for firefox that pin is doubly load-bearing, because
    the agent window, and re-check the Xvfb `SCREEN_W/H` floor against it
    (the sidecar passes no window-size args, so there is no flag to
    verify — spike item 4), openbox window reachable/focusable
-   from noVNC, storageState round-trip, teardown survival, and the
+   from noVNC, storageState round-trip, teardown survival, agent-connection
+   kill → the task windows survive on the display with their storage state
+   intact (shared-browser parity, spike item 3), and the
    sidecar's `close` handler (kill the browser → container exits).
 4. Re-run the integration suite pointed at the container (the
    chromium doc's optional env-gated item 4, firefox flavor).
