@@ -107,6 +107,17 @@ export abstract class PlaywrightPluginBase implements BrowserPlugin {
 	protected readonly captureUserAgent: boolean = false;
 
 	/**
+	 * Set to false to omit `userAgent` from new-context options entirely, so
+	 * the browser's own honest user-agent and client hints pass through
+	 * unchanged. Intended for attach backends (e.g. chromium-remote) whose
+	 * headed browser already reports a consistent fingerprint — forcing any
+	 * string over it would make navigator.userAgent diverge from the same
+	 * browser's own Sec-CH-UA/userAgentData, a one-request bot tell. Shipped
+	 * launch backends keep the default (true).
+	 */
+	protected readonly overrideUserAgent: boolean = true;
+
+	/**
 	 * Set to true to grant Chrome's Local Network Access permission on every
 	 * new context (Chrome 138+ gates public -> localhost fetches behind a
 	 * prompt headless can't answer). Chromium keeps this true.
@@ -315,7 +326,13 @@ export abstract class PlaywrightPluginBase implements BrowserPlugin {
 			// mark all sessions crashed, clear caches, and null `_browser`
 			// so the next navigate() relaunches via lazy-init (which attaches
 			// a fresh handler to the new browser).
+			const browser = this._browser;
 			const onDisconnected = () => {
+				// Identity guard: a stale disconnect event from a previous browser
+				// (possible for attach backends that reconnected to a restarted
+				// container before the old socket's error processing ran) must not
+				// null the live browser or crash its fresh sessions.
+				if (this._browser !== browser) return;
 				// All Page/Context objects are dead once the Browser
 				// disconnects — mark sessions crashed and clear caches.
 				for (const tid of this._pages.keys()) {
@@ -335,8 +352,12 @@ export abstract class PlaywrightPluginBase implements BrowserPlugin {
 
 		const contextOptions: Record<string, unknown> = {
 			viewport: { width: 1280, height: 720 },
-			userAgent: this.effectiveUserAgent,
 		};
+		// overrideUserAgent=false (attach backends) omits the option entirely:
+		// the browser's own UA + client hints reach the page unmodified.
+		if (this.overrideUserAgent) {
+			contextOptions.userAgent = this.effectiveUserAgent;
+		}
 
 		// Apply storage state (cookies + localStorage) for profile restoration
 		if (storageState !== undefined) {
