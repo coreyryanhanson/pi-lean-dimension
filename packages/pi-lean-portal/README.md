@@ -319,6 +319,56 @@ A user-installed stealth backend additionally puts an **absolute** `pythonPath`
 and a `launch` object into `config` — see
 [`contributed/README.md`](https://github.com/coreyryanhanson/pi-lean-dimension/blob/main/packages/pi-lean-portal/contributed/README.md#6-register-in-settingsjson).
 
+### `chromium-remote` Backend (CDP attach)
+
+An opt-in backend that attaches over CDP to a browser someone else started —
+normally the visual-browsing container from
+[`docker/remote-browser/`](https://github.com/coreyryanhanson/pi-lean-dimension/tree/main/docker/remote-browser)
+(headed Chromium under Xvfb/noVNC, so a human can watch the agent's screen
+live and take over the mouse/keyboard mid-run). It never launches a browser
+itself: a running container — or any Playwright-launched Chromium exposing
+`--remote-debugging-port` — is a prerequisite, and the endpoint is the only
+config it needs:
+
+```jsonc
+{
+  "browser": {
+    "plugins": [
+      {
+        "name": "chromium-remote",
+        "dir": "chromium-remote",
+        "config": { "endpoint": "http://127.0.0.1:9222" }
+      },
+      { "name": "chromium", "dir": "chromium", "config": {} }
+    ]
+  }
+}
+```
+
+- A user-supplied `plugins` array **replaces** the default list wholesale —
+  list any shipped backends you still want alongside it (as above).
+- Array order decides `auto`: put the entry first to make it the default, or
+  reach it per navigate via `strategy: "chromium-remote"` on `browser-navigate`
+  (interaction tools follow the session created at navigate time). An enabled
+  but unreachable backend fails loudly at navigate time — there is no
+  failover.
+- Isolation: the container keeps the browser process and live session state
+  off the host, but profile persistence still writes `storageState` (cookies
+  + localStorage) to host disk whenever a profile is active
+  (`defaultProfile` defaults to `"session"`). At-rest isolation holds exactly
+  when the backend runs with `profile: "none"` (per navigate, or
+  `browser.defaultProfile: "none"`).
+- The registration mechanics are the same user-added path stealth backends
+  ride on — see
+  [`contributed/CHOOSING.md`](https://github.com/coreyryanhanson/pi-lean-dimension/blob/main/packages/pi-lean-portal/contributed/CHOOSING.md)
+  and
+  [`contributed/README.md`](https://github.com/coreyryanhanson/pi-lean-dimension/blob/main/packages/pi-lean-portal/contributed/README.md)
+  for when and how to add backends yourself.
+- Status-bar note: the `/web status` "Browsers:" line reflects engine-binary
+  detection only, so a `chromium-remote`-only setup shows
+  `chromium ✗ … (run /web install)` — that hint is misleading for this
+  backend; a successful attach logs the attached browser version instead.
+
 ### `browser.defaultProfile`
 
 The profile mode or named profile used when `browser-navigate` doesn't specify

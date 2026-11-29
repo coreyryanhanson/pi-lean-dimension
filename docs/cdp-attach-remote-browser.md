@@ -9,6 +9,14 @@ teardown disposes agent-created contexts and drops only the connection
 while the browser process survives, and concurrent contexts +
 click/evaluate/screenshot primitives. (The context clearing is the
 per-task cleanup loop's doing, not `close()`'s — see delta 1.)
+Implementation landed: `backends/chromium-remote/` plus the rebuilt
+`mcr.microsoft.com/playwright` recipe, verified end-to-end live against
+the container (Playwright 1.65.1 → Chromium 159.0.8154.6, honest
+`Chromium;v=159` client hints, exact viewport/window geometry,
+storageState round-trip, teardown survival). Note: at 159 the UA string
+is the reduced `Chrome/159.0.0.0` form on *all* builds — the
+apt-vs-managed UA divergence recorded below no longer holds; client
+hints remain the differentiator.
 Human-intervention half also verified live over noVNC (agent-side monitor
 detected human mouse clicks on a shared default-context page; fresh attach
 read a page the monitor was not watching). A follow-up spike the same day,
@@ -534,8 +542,8 @@ when the host is not datacenter-resident — this plan does not control where
 the container runs) — but not strictly better: the CDP
 attach itself is a detectable signal (automation heuristics key on
 `Runtime.enable`/debugger-domain activity), so a site actively probing for
-automation can see what the shipped backend hides. Residual tells: the build brands itself `Chromium;v=156` in
-`userAgentData`/`Sec-CH-UA` while the UA string says `Chrome/156.0.8078.114`
+automation can see what the shipped backend hides. Residual tells: the build brands itself `Chromium;v=159` in
+`userAgentData`/`Sec-CH-UA` while the UA string is the reduced `Chrome/159.0.0.0` form
 — inherent to any non-Google-branded Chromium build and unreachable either
 way; WebGL renders via SwiftShader in a GPU-less
 container (some sites fingerprint software rendering; the required

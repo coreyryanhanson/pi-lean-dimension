@@ -47,12 +47,20 @@ Portal manages the `browser` status bar slot via a single renderer, `updateFoote
 
 ## Browser launch hook
 
-The portal's own backends launch their browser directly and drive
-their own page — there is **no external-attach path** and no
-post-launch hook for third-party subclasses (see
+The shipped backends launch their browser directly and drive
+their own page — there is no post-launch hook for third-party subclasses (see
 [`docs/decisions/miniwob-and-host-setup.md`](../../docs/decisions/miniwob-and-host-setup.md)).
 A host-owns-browser path ("Mode B") was considered and dropped as
 YAGNI; either will be re-added alongside a real consumer that needs it.
+External attach does exist as the opt-in `chromium-remote` backend
+(`backends/chromium-remote/`): the plugin attaches over CDP to a browser
+someone else started — normally the visual-browsing container under
+`docker/remote-browser/` (repo-only recipe, not shipped). That is the
+reversal note's "real consumer" with the attach direction reversed: there,
+the portal's browser would have served an external client; here, the plugin
+is the client attaching to someone else's browser. Registration is opt-in
+via `browser.plugins[]` with `config.endpoint` — see the portal README's
+configuration section.
 
 ## Stealth backends (user-managed)
 

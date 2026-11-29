@@ -18,6 +18,12 @@
  * endpoint (e.g. "http://127.0.0.1:9222"). The backend is never in the
  * default fallback list, so a user without a running container never
  * registers it.
+ *
+ * Status-bar note: the `/web status` "Browsers:" line reflects engine-binary
+ * detection only (browser-status.ts → detectInstalledBrowsers), so a
+ * chromium-remote-only setup shows `chromium ✗ … (run /web install)` —
+ * misleading for this backend, which needs no local binary; the attach log
+ * below is the real readiness signal.
  */
 
 import { chromium } from "playwright";
