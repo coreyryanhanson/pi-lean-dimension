@@ -1,9 +1,9 @@
-# Reference environment for the chromium-remote backend (design:
-# docs/cdp-attach-remote-browser.md). Host-side port bindings control
-# exposure — keep CDP on the narrowest interface that the agent can reach
-# (loopback for host-local agents, the VM-facing IP for a Firecracker VM),
-# and noVNC on loopback unless you deliberately want another device to
-# watch.
+# Reference environment for the chromium-remote and firefox-remote backends
+# (design: docs/cdp-attach-remote-browser.md). Host-side port bindings control
+# exposure — keep the attach port (CDP / connect ws endpoint) on the narrowest
+# interface that the agent can reach (loopback for host-local agents, the
+# VM-facing IP for a Firecracker VM), and noVNC on loopback unless you
+# deliberately want another device to watch.
 services:
   remote-browser:
     build:
@@ -53,7 +53,47 @@ services:
     #   - browser-profile:/data/profile
     restart: "no"
 
-# To persist the default context across restarts (see the service's volumes
-# comment), also add:
+  remote-browser-firefox:
+    build:
+      context: .
+      dockerfile: Dockerfile.firefox
+    image: remote-browser-firefox:latest
+    container_name: remote-browser-firefox
+    # Distinct host ports so both engines can run side by side; both map to
+    # the container's 9222/7900 so the one shared start.sh serves both.
+    shm_size: "2g"
+    security_opt:
+      - no-new-privileges:true
+    environment:
+      # Same env knobs as the chromium service minus CHROMIUM_SANDBOX
+      # (Chromium-only). The sidecar selection travels inside the image
+      # (baked SIDECAR env), so no SIDECAR override is needed here.
+      # Generated and printed at startup when unset (never passwordless).
+      # VNC_PASSWORD: "choose-one"
+      SCREEN_W: "1600"
+      SCREEN_H: "1000"
+      TZ: "UTC"
+      LANG: "en_US.UTF-8"
+    ports:
+      # noVNC — the human's view. Same guidance as the chromium service.
+      - "127.0.0.1:7901:7900"
+      # Playwright connect ws endpoint — the plugin's control channel.
+      # Unauthenticated: same binding discipline as CDP above.
+      - "127.0.0.1:9223:9222"
+      # For a VM-hosted agent, same replacement as the chromium service:
+      # - "<vm-facing-host-ip>:9223:9222"
+
+    # Stateless by design: every agent context is a fresh newContext with
+    # per-profile storageState, so nothing agent-owned ever touches /data —
+    # there is no default context on the launchServer path and the container
+    # keeps no cookie store of its own. The sidecar's own boot.html page is
+    # the only state the display ever shows outside agent task windows, and
+    # it is not worth a host volume:
+    # volumes:
+    #   - browser-profile:/data/profile
+    restart: "no"
+
+# To persist the chromium service's default context across restarts (see its
+# volumes comment; the firefox service has no default context), also add:
 # volumes:
 #   browser-profile:

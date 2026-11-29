@@ -1,17 +1,22 @@
 #!/bin/bash
-# Start the reference browser environment: Xvfb + openbox + headed Chromium
-# (launched by the Playwright sidecar, exposed over CDP) + x11vnc + noVNC.
-# Ports bind inside the container; exposure is controlled by the host-side
-# publish rules (compose.yaml / docker|podman run -p).
+# Start the reference browser environment: Xvfb + openbox + headed browser
+# (launched by the engine's Playwright sidecar, exposed over CDP or the
+# connect ws endpoint) + x11vnc + noVNC. Ports bind inside the container;
+# exposure is controlled by the host-side publish rules (compose.yaml /
+# docker|podman run -p).
 set -euo pipefail
 
 SCREEN_W="${SCREEN_W:-1600}"
 SCREEN_H="${SCREEN_H:-1000}"
 CDP_PORT="${CDP_PORT:-9222}"
-# Headed Chromium ignores --remote-debugging-address and binds DevTools to
-# 127.0.0.1 only (verified: ss shows loopback bind with the flag set). So the
-# sidecar opens an internal loopback port and socat exposes it on CDP_PORT.
+# Both engines bind their attach endpoint to loopback only (chromium: DevTools
+# binds 127.0.0.1; firefox: the sidecar passes host "127.0.0.1" explicitly). So
+# the sidecar opens an internal loopback port and socat exposes it on CDP_PORT.
 CDP_INTERNAL_PORT="${CDP_INTERNAL_PORT:-9300}"
+# Sidecar selection: each image bakes its own SIDECAR env (sidecar-firefox.cjs
+# in the firefox image); unset means the chromium sidecar, so the landed
+# chromium container behaves exactly as before.
+SIDECAR="${SIDECAR:-sidecar.cjs}"
 NOVNC_PORT="${NOVNC_PORT:-7900}"
 TZ="${TZ:-UTC}"
 LANG="${LANG:-en_US.UTF-8}"
@@ -40,12 +45,13 @@ openbox &
 OPENBOX_PID=$!
 
 # The sidecar (with its own pinned playwright install under /opt/sidecar)
-# launches Chromium via Playwright (persistent context on
-# DATA_DIR, DevTools on the internal loopback port) and stays alive for as
-# long as the browser does. Chromium's sandbox needs the user-namespace
-# clone the default container seccomp profile blocks; the sidecar enables
-# the sandbox only under CHROMIUM_SANDBOX=1 (see README.md).
-node /opt/sidecar/sidecar.cjs &
+# launches the browser via Playwright — chromium: persistent context on
+# DATA_DIR with DevTools on the internal loopback port; firefox: launchServer
+# with the connect ws endpoint on it — and stays alive for as long as the
+# browser does. Chromium's sandbox needs the user-namespace clone the default
+# container seccomp profile blocks; the chromium sidecar enables the sandbox
+# only under CHROMIUM_SANDBOX=1 (see README.md).
+node "/opt/sidecar/${SIDECAR}" &
 CHROME_PID=$!
 
 x11vnc -display ":${DISPLAY_NUM}" -rfbport 5900 -localhost \
@@ -60,9 +66,10 @@ cleanup() {
 }
 trap cleanup TERM INT
 
-# Ready means the sidecar's Chromium answers CDP on its internal port. socat
-# starts only after this wait: before Chromium is up, the published port
-# stays a clean ECONNREFUSED instead of masquerading as a broken endpoint.
+# Ready means the sidecar's browser answers on its internal port (the ws
+# connect endpoint for firefox, CDP for chromium). socat starts only after
+# this wait: before the browser is up, the published port stays a clean
+# ECONNREFUSED instead of masquerading as a broken endpoint.
 CDP_READY=0
 for _ in $(seq 1 30); do
 	if exec 3<>/dev/tcp/127.0.0.1/"${CDP_INTERNAL_PORT}" 2>/dev/null; then
@@ -73,7 +80,7 @@ for _ in $(seq 1 30); do
 	sleep 1
 done
 if [ "${CDP_READY}" -ne 1 ]; then
-	echo "[start] CDP did not come up on ${CDP_INTERNAL_PORT} — the browser likely failed to launch; check sidecar output above" >&2
+	echo "[start] the sidecar's attach endpoint did not come up on ${CDP_INTERNAL_PORT} — the browser likely failed to launch; check sidecar output above" >&2
 	exit 1
 fi
 
@@ -84,7 +91,7 @@ SOCAT_PID=$!
 websockify --web /usr/share/novnc "${NOVNC_PORT}" localhost:5900 &
 NOVNC_PID=$!
 
-echo "[start] ready — CDP on ${CDP_PORT}, noVNC on ${NOVNC_PORT}"
+echo "[start] ready — attach endpoint on ${CDP_PORT}, noVNC on ${NOVNC_PORT}"
 
 wait -n "${CHROME_PID}"
 echo "[start] browser exited — shutting down" >&2
