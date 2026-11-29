@@ -1,0 +1,102 @@
+/**
+ * Stale-disconnect identity guard — the shared browser's `disconnected`
+ * handler must tear down state only for the browser that is currently
+ * `this._browser`. A disconnect event from a previous browser (possible
+ * for attach backends that reconnect before the old socket's error
+ * processing runs) must not null the live browser or flag its sessions
+ * crashed. Structural: launchBrowser stubbed, no browser.
+ */
+
+import { EventEmitter } from "node:events";
+import { beforeEach, describe, expect, it } from "vitest";
+import type { Browser, BrowserContext, Page } from "playwright";
+import { PlaywrightPluginBase } from "../backends/playwright-base/playwright-plugin.js";
+import { DEFAULT_CAPABILITIES } from "../core/plugin-api.js";
+import { sessionManager } from "../core/shared/session-manager.js";
+
+// Playwright's Browser/Context/Page are EventEmitters at runtime; the fakes
+// provide only the members the disconnect path touches.
+type FakeBrowser = Browser & EventEmitter;
+
+function makeBrowser(): FakeBrowser {
+	const browser = new EventEmitter() as unknown as FakeBrowser;
+	browser.newContext = async () => {
+		const context = new EventEmitter() as unknown as BrowserContext;
+		context.newPage = async () =>
+			new EventEmitter() as unknown as Page;
+		return context;
+	};
+	return browser;
+}
+
+function makePlugin(): {
+	plugin: PlaywrightPluginBase;
+	browsers: FakeBrowser[];
+} {
+	const browsers: FakeBrowser[] = [];
+	class TestPlugin extends PlaywrightPluginBase {
+		readonly name = "test-guard";
+		readonly capabilities = DEFAULT_CAPABILITIES;
+		protected get userAgent(): string {
+			return "test-agent";
+		}
+		protected get installHint(): string {
+			return "test hint";
+		}
+		protected async launchBrowser(): Promise<Browser> {
+			const browser = makeBrowser();
+			browsers.push(browser);
+			return browser;
+		}
+	}
+	return { plugin: new TestPlugin(), browsers };
+}
+
+beforeEach(() => {
+	sessionManager.removeAll();
+});
+
+describe("stale-disconnect identity guard", () => {
+	it("a live disconnect marks sessions crashed and nulls the browser", async () => {
+		const { plugin } = makePlugin();
+		const p = plugin as unknown as {
+			getOrCreateContext(taskId: string): Promise<unknown>;
+			_browser: FakeBrowser | null;
+		};
+		sessionManager.createSession("t1", "test-guard");
+		await p.getOrCreateContext("t1");
+		const browser = p._browser!;
+
+		browser.emit("disconnected");
+
+		expect(sessionManager.getSession("t1")?.crashed).toBe(true);
+		expect(p._browser).toBeNull();
+	});
+
+	it("a stale disconnect from a replaced browser leaves the live browser and its sessions untouched", async () => {
+		const { plugin, browsers } = makePlugin();
+		const p = plugin as unknown as {
+			getOrCreateContext(taskId: string): Promise<unknown>;
+			_browser: FakeBrowser | null;
+			_pages: Map<string, unknown>;
+		};
+		sessionManager.createSession("t1", "test-guard");
+		await p.getOrCreateContext("t1");
+		const first = browsers[0]!;
+		// Simulate what cleanupAll / reconnect does: the old browser is
+		// retired and a new one becomes the shared instance before the old
+		// socket's disconnect event is delivered.
+		p._browser = null;
+		sessionManager.createSession("t2", "test-guard");
+		await p.getOrCreateContext("t2");
+		const second = browsers[1]!;
+		expect(p._browser).toBe(second);
+
+		first.emit("disconnected");
+
+		expect(p._browser).toBe(second);
+		expect(sessionManager.getSession("t1")?.crashed).toBe(false);
+		expect(sessionManager.getSession("t2")?.crashed).toBe(false);
+		expect(p._pages.has("t2")).toBe(true);
+	});
+});
