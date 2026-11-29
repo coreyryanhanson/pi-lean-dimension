@@ -6,9 +6,10 @@
 # deliberately want another device to watch.
 services:
   remote-browser-chromium:
+    # Default build: SIDECAR unset → sidecar.cjs (chromium), baked into the
+    # image by the Dockerfile's ENV SIDECAR.
     build:
       context: .
-      dockerfile: Dockerfile.chromium
     image: remote-browser-chromium:latest
     container_name: remote-browser-chromium
     shm_size: "2g"
@@ -56,7 +57,10 @@ services:
   remote-browser-firefox:
     build:
       context: .
-      dockerfile: Dockerfile.firefox
+      args:
+        # Selects the firefox sidecar; the Dockerfile bakes it as ENV SIDECAR,
+        # so the image boots correctly under plain `docker run` too.
+        SIDECAR: sidecar-firefox.cjs
     image: remote-browser-firefox:latest
     container_name: remote-browser-firefox
     # Distinct host ports so both engines can run side by side; both map to
@@ -66,8 +70,8 @@ services:
       - no-new-privileges:true
     environment:
       # Same env knobs as the chromium service minus CHROMIUM_SANDBOX
-      # (Chromium-only). The sidecar selection travels inside the image
-      # (baked SIDECAR env), so no SIDECAR override is needed here.
+      # (Chromium-only). The sidecar selection is baked into the image via
+      # the build arg above, so no SIDECAR override is needed here.
       # Generated and printed at startup when unset (never passwordless).
       # VNC_PASSWORD: "choose-one"
       SCREEN_W: "1600"

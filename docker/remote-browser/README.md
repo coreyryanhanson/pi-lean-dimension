@@ -61,11 +61,12 @@ docker compose up -d remote-browser-chromium   # or: podman compose up -d …
 docker compose up -d remote-browser-firefox
 ```
 
-Direct build: `podman build -f Dockerfile.chromium .` or
-`podman build -f Dockerfile.firefox .` — the base image tag is the playwright
-pin (`ARG PLAYWRIGHT_VERSION`), bumped only in lockstep with the plugin's
-playwright dependency. For firefox that pin is doubly load-bearing, because
-`connect()` hard-fails on major.minor drift where CDP forgave it.
+Direct build: `podman build .` (chromium sidecar, the default) or
+`podman build --build-arg SIDECAR=sidecar-firefox.cjs .` — the base image tag
+is the playwright pin (`ARG PLAYWRIGHT_VERSION`), bumped only in lockstep
+with the plugin's playwright dependency. For firefox that pin is doubly
+load-bearing, because `connect()` hard-fails on major.minor drift where CDP
+forgave it.
 
 Then open noVNC (`http://127.0.0.1:7900/vnc.html` for chromium,
 `http://127.0.0.1:7901/vnc.html` for firefox; password: the `VNC_PASSWORD`
@@ -206,7 +207,7 @@ sidecar selection, so the same `start.sh` serves both.
 | `CDP_PORT` | 9222 | Externally reachable attach port (socat listener) |
 | `CDP_INTERNAL_PORT` | 9300 | The sidecar's internal listener port — inside the container's network namespace only (chromium: DevTools loopback, since headed Chromium ignores `--remote-debugging-address`; firefox: the connect ws listener, bound `0.0.0.0` for the Host-header guard reason above — socat bridges either to `CDP_PORT`) |
 | `NOVNC_PORT` | 7900 | noVNC web port (container-internal) |
-| `SIDECAR` | `sidecar.cjs` | Sidecar script selection — normally baked into the image (`ENV SIDECAR=sidecar-firefox.cjs` in `Dockerfile.firefox`); unset means the chromium sidecar |
+| `SIDECAR` | `sidecar.cjs` | Sidecar script selection — normally baked into the image (build-arg `SIDECAR=sidecar-firefox.cjs` for firefox, frozen as `ENV SIDECAR`); unset means the chromium sidecar |
 | `WS_PATH` | `/firefox` | Firefox connect ws path (firefox sidecar only; keep in sync with the endpoint configured in settings.json) |
 | `CHROMIUM_SANDBOX` | unset (`--no-sandbox`) | Chromium-only: set to `1` to enable Chromium's sandbox (requires a seccomp profile permitting user namespaces) |
 | `TZ` | UTC | set to your locale for honest timezone fingerprinting |
