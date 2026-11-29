@@ -30,6 +30,12 @@ if [ -z "${VNC_PASSWORD:-}" ]; then
 	echo "[start] VNC_PASSWORD not set — generated: ${VNC_PASSWORD}"
 fi
 
+# The password is handed to x11vnc through a read-once file instead of
+# -passwd: a command-line argument is world-readable via /proc/<pid>/cmdline.
+# The rm: prefix makes x11vnc delete the file after its first read.
+VNC_PWFILE="$(mktemp)"
+printf '%s\n' "${VNC_PASSWORD}" > "${VNC_PWFILE}"
+
 DATA_DIR="${DATA_DIR:-/data/profile}"
 mkdir -p "${DATA_DIR}"
 
@@ -61,13 +67,14 @@ node "/opt/sidecar/${SIDECAR}" &
 CHROME_PID=$!
 
 x11vnc -display ":${DISPLAY_NUM}" -rfbport 5900 -localhost \
-	-passwd "${VNC_PASSWORD}" -forever -shared &
+	-passwdfile "rm:${VNC_PWFILE}" -forever -shared &
 VNC_PID=$!
 
 # Invoked only via the trap below — shellcheck cannot trace that call path.
 # shellcheck disable=SC2317,SC2329
 cleanup() {
 	kill "${NOVNC_PID}" "${SOCAT_PID}" "${VNC_PID}" "${CHROME_PID}" "${OPENBOX_PID}" "${TINT2_PID}" "${XVFB_PID}" 2>/dev/null || true
+	rm -f "${VNC_PWFILE}"
 	wait 2>/dev/null || true
 }
 trap cleanup TERM INT

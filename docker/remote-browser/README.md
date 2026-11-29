@@ -108,7 +108,9 @@ builds, starts, or downloads the container for you.
   exposure control for both engines.
 - **noVNC is password-protected** (never passwordless — a password is
   generated and printed when `VNC_PASSWORD` is unset), but it is not
-  end-to-end encrypted; keep it on loopback and tunnel.
+  end-to-end encrypted; keep it on loopback and tunnel. The password is
+  handed to x11vnc through a read-once file, not the command line, so it is
+  not readable from another process's argv.
 - The container runs the browser as a **non-root user** with
   `no-new-privileges`.
 - **Chromium's sandbox is disabled** in this image (Chromium-specific —
