@@ -1,12 +1,23 @@
-# Reference environment for the `chromium-remote` backend: a headed Chromium
-# with its own virtual display, exposed over CDP (for the plugin) and noVNC
-# (for a human to watch and intervene). The backend's contract is any CDP
-# endpoint; this image is a known-good recipe, not a requirement.
-FROM debian:trixie-slim
+# Reference environment for the `chromium-remote` backend: a headed,
+# Playwright-managed Chromium with its own virtual display, exposed over CDP
+# (for the plugin) and noVNC (for a human to watch and intervene). The
+# backend's contract is a CDP endpoint to a browser launched by Playwright;
+# this image is a known-good recipe, not a requirement.
+#
+# The version pin is the base-image tag itself: the ARG feeds FROM, so the
+# tag and the PLAYWRIGHT_VERSION string the pin test greps are the same
+# number by construction. Bump it only in lockstep with the plugin's
+# playwright dependency (enforced by playwright-pin.test.ts).
+ARG PLAYWRIGHT_VERSION=1.65.1
+FROM mcr.microsoft.com/playwright:v${PLAYWRIGHT_VERSION}-noble
 
+# Display stack + VNC + the CDP bridge. Node, the playwright package, and
+# the Playwright-matched browser build come with the base image — the
+# sidecar launches the managed Chromium directly (no executablePath, no apt
+# Chromium, so browser build and Playwright version agree by construction).
 RUN apt-get update \
 	&& apt-get install -y --no-install-recommends \
-		chromium \
+		openbox \
 		xvfb \
 		x11vnc \
 		novnc \
@@ -15,16 +26,17 @@ RUN apt-get update \
 		tini \
 	&& rm -rf /var/lib/apt/lists/*
 
-# Non-root browser user. Chromium runs with its own sandbox disabled by
-# default here (containers block user namespaces under the default seccomp
-# profile); see README.md for the hardened variant that enables it.
+# Non-root browser user. Chromium runs with its sandbox disabled by default
+# here (containers block user namespaces under the default seccomp profile);
+# the sidecar re-enables it when CHROMIUM_SANDBOX=1 — see README.md for the
+# hardened variant that pairs it with a permissive seccomp profile.
 RUN useradd --create-home --shell /usr/sbin/nologin browser \
 	&& mkdir -p /data/profile \
 	&& chown -R browser:browser /data
 
 ENV LANG=en_US.UTF-8
 
-COPY start.sh /usr/local/bin/start.sh
+COPY start.sh sidecar.cjs /usr/local/bin/
 RUN chmod +x /usr/local/bin/start.sh
 
 # 9222: CDP (consumed by the plugin). 7900: noVNC web UI (consumed by the

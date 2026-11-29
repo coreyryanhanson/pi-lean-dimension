@@ -1,8 +1,9 @@
-# Reference environment for the chromium-remote backend. Host-side port
-# bindings control exposure — keep CDP on the narrowest interface that the
-# agent can reach (loopback for host-local agents, the VM-facing IP for a
-# Firecracker VM), and noVNC on loopback unless you deliberately want
-# another device to watch.
+# Reference environment for the chromium-remote backend (design:
+# docs/cdp-attach-remote-browser.md). Host-side port bindings control
+# exposure — keep CDP on the narrowest interface that the agent can reach
+# (loopback for host-local agents, the VM-facing IP for a Firecracker VM),
+# and noVNC on loopback unless you deliberately want another device to
+# watch.
 services:
   remote-browser:
     build:
@@ -21,6 +22,10 @@ services:
       TZ: "UTC"
       # Keep the browser locale honest for fingerprinting purposes.
       LANG: "en_US.UTF-8"
+      # Hardened sandbox variant: requires a seccomp profile permitting user
+      # namespaces (see README.md). Unset by default — the image runs with
+      # Playwright's injected --no-sandbox.
+      # CHROMIUM_SANDBOX: "1"
     ports:
       # noVNC — the human's view. Loopback on the host; reach from another
       # device over SSH (-L), never by widening this binding.
@@ -35,42 +40,20 @@ services:
       # port to the VM's subnet in your host firewall:
       # - "<vm-facing-host-ip>:9222:9222"
 
-  # Firefox variant (Playwright connect protocol, ws:// — NOT CDP; see
-  # docs/decisions/cdp-attach-remote-browser.md). Out of scope until the
-  # firefox-remote backend lands; the port plan is pinned here so a future
-  # activation never changes the chromium service's bindings. Note the
-  # ws port must match the plugin's Playwright version exactly (protocol is
-  # versioned — see the design doc's Firefox section).
-  # remote-browser-firefox:
-  #   image: remote-browser-firefox:latest
-  #   build:
-  #     context: .
-  #     dockerfile: Dockerfile.firefox   # separate file: Node + pinned playwright + managed Firefox
-  #   environment:
-  #     BROWSER: firefox
-  #   shm_size: "2g"
-  #   security_opt:
-  #     - no-new-privileges:true
-  #   environment:
-  #     CDP_PORT: "9223"      # ws endpoint (launchServer), same publish rules as above
-  #     NOVNC_PORT: "7901"    # own display — never share the chromium VNC channel
-  #   volumes:
-  #     - browser-profile-firefox:/data/profile   # own profile volume — never share
-  #   ports:
-  #     - "127.0.0.1:7901:7901"
-  #     - "<vm-facing-host-ip>:9223:9223"  # or loopback for a host-local agent
-    # Stateless by default: the agent-side profile mechanism (storageState,
-    # persisted via the portal's profile machinery) is the primary store, and
-    # a throwaway container keeps cookies off the host at rest. To keep
-    # Chromium-native state (HTTP auth caches, IndexedDB, service workers)
-    # across container restarts, uncomment — that state is not expressible in
-    # storageState, but it also puts session material in a host volume:
+    # Stateless by design: agent contexts are incognito over CDP and never
+    # touch /data/profile — their cookies + localStorage persist agent-side
+    # via the portal's profile machinery (storageState). The only state
+    # /data/profile accumulates is the browser's default context (the
+    # sidecar's about:blank page and whatever the human does in the noVNC
+    # window). Enabling the volume below would persist only that default
+    # context while putting session material at rest in a host volume — keep
+    # it off unless you specifically want the human's default-context
+    # browsing to survive container restarts:
     # volumes:
     #   - browser-profile:/data/profile
     restart: "no"
 
-# To keep Chromium-native state across restarts (see the service's volumes
+# To persist the default context across restarts (see the service's volumes
 # comment), also add:
 # volumes:
 #   browser-profile:
-#   browser-profile-firefox:   # with the firefox service — own profile volume, never shared

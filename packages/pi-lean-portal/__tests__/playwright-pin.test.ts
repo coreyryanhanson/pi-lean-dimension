@@ -17,10 +17,10 @@ describe("playwright pin", () => {
 		expect(version).toMatch(/^\d+\.\d+\.\d+$/);
 	});
 
-	it("when the remote-browser recipe installs playwright, it installs the same exact version", () => {
+	it("the remote-browser recipe pins the same exact playwright version", () => {
 		const pkgVersion = readPlaywrightVersion(join(pkgRoot, "package.json"));
 		const recipeDir = join(pkgRoot, "..", "..", "docker", "remote-browser");
-		const recipeFiles = ["Dockerfile.chromium", "Dockerfile.firefox", "start.sh", "compose.yaml"];
+		const recipeFiles = ["Dockerfile.chromium", "start.sh", "compose.yaml"];
 		const recipeText = recipeFiles
 			.map((f) => {
 				try {
@@ -31,8 +31,24 @@ describe("playwright pin", () => {
 			})
 			.join("\n");
 		const recipeVersion = /PLAYWRIGHT_VERSION[=:]\s*"?(\d+\.\d+\.\d+)"?/.exec(recipeText)?.[1];
-		// The recipe is a reference environment, not a build requirement: it may
-		// not install playwright at all yet, but once it does the versions must agree.
-		if (recipeVersion) expect(recipeVersion).toBe(pkgVersion);
+		// The Dockerfile carries the pin as ARG (feeding FROM), so it is always
+		// present and must equal the package version.
+		expect(recipeVersion).toBe(pkgVersion);
+	});
+
+	it("the recipe's base-image FROM tag resolves to the same pinned version", () => {
+		const pkgVersion = readPlaywrightVersion(join(pkgRoot, "package.json"));
+		const dockerfile = readFileSync(
+			join(pkgRoot, "..", "..", "docker", "remote-browser", "Dockerfile.chromium"),
+			"utf8",
+		);
+		// The version must be carried as ARG and interpolated into FROM, so the
+		// image tag and the grepped PLAYWRIGHT_VERSION string are the same
+		// number by construction — a literal tag beside a stale ARG would drift.
+		const argVersion = /^ARG PLAYWRIGHT_VERSION=(\d+\.\d+\.\d+)$/m.exec(dockerfile)?.[1];
+		expect(argVersion).toBe(pkgVersion);
+		const fromTag = /^FROM mcr\.microsoft\.com\/playwright:(\S+)$/m.exec(dockerfile)?.[1];
+		expect(fromTag).toBeDefined();
+		expect(fromTag).toBe("v${PLAYWRIGHT_VERSION}-noble");
 	});
 });
