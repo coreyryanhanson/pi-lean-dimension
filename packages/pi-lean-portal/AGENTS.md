@@ -56,7 +56,8 @@ External attach does exist as two opt-in backends: `chromium-remote`
 (`backends/chromium-remote/`), which attaches over CDP to a browser someone
 else started, and `firefox-remote` (`backends/firefox-remote/`), which
 attaches over Playwright's connect protocol to a Playwright-launched Firefox
-(CDP is Chromium-only). Both normally target a visual-browsing container under
+(CDP is Chromium-only). Shared attach logic lives in
+`backends/playwright-base/remote-attach.ts`. Both normally target a visual-browsing container under
 `docker/remote-browser/` (repo-only recipes, not shipped). That is the
 reversal note's "real consumer" with the attach direction reversed: there,
 the portal's browser would have served an external client; here, the plugin
