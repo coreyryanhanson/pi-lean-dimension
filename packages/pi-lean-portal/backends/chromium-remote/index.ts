@@ -34,10 +34,6 @@ export class ChromiumRemotePlugin extends RemoteAttachPluginBase {
 	readonly name = "chromium-remote";
 	readonly capabilities = DEFAULT_CAPABILITIES;
 
-	// Grant the Chrome-138+ local network access gate (the base wraps the
-	// grant in try/catch).
-	protected override readonly localNetworkAccess = true;
-
 	protected override readonly connectErrorRe = CONNECT_ERROR_RE;
 
 	protected async connect(endpoint: string): Promise<Browser> {

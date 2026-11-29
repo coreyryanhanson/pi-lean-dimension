@@ -34,11 +34,11 @@ beforeEach(() => {
 });
 
 describe("chromium-remote statics", () => {
-	it("opts out of UA override and opts into local-network-access", () => {
+	it("opts out of UA override and local-network-access", () => {
 		const plugin = new ChromiumRemotePlugin();
 		const p = plugin as unknown as Record<string, unknown>;
 		expect(p["overrideUserAgent"]).toBe(false);
-		expect(p["localNetworkAccess"]).toBe(true);
+		expect(p["localNetworkAccess"]).toBe(false);
 	});
 
 	it("installHint points at the container recipe URL", () => {
