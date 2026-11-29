@@ -558,18 +558,32 @@ pluginry here — for AWS-class sites the honest headed browser suffices; sites
 that need fingerprint management are the existing stealth-backend story
 (Camoufox), and this backend composes with them rather than replacing them.
 
-## Firefox variant: same display half, different attach protocol
+## Firefox variant: landed as `firefox-remote` + `Dockerfile.firefox`
+
+The design below was executed as planned; this section records what the
+approach was and points at the shipped artifacts. See
+[`docs/firefox-remote-browser.md`](firefox-remote-browser.md) for the
+implementation plan and the spike findings that closed the open questions.
+
+**Landed artifacts:** the backend is `packages/pi-lean-portal/backends/firefox-remote/`
+(unit tests `plugin-remote-attach-firefox.test.ts`, integration tests
+`firefox-remote.test.ts` with the `_sharedBrowser` ownership guard), and the
+recipe is `docker/remote-browser/Dockerfile.firefox` +
+`sidecar-firefox.cjs` (compose service `remote-browser-firefox`, host ports
+9223/7901). Engine-neutral recipe documentation lives in
+`docker/remote-browser/README.md`.
 
 The display/intervention stack (Xvfb + openbox + x11vnc + noVNC) is
-browser-agnostic.
-The attach protocol is not: `connectOverCDP` is Chromium-only. A
-`firefox-remote` backend would use Playwright's own connect protocol instead
-— `firefox.launchServer({ wsPath })` in the container, `firefox.connect()` in
-the plugin. Three consequences worth pinning:
+browser-agnostic and was carried over unchanged. The attach protocol is not:
+`connectOverCDP` is Chromium-only. The `firefox-remote` backend uses
+Playwright's own connect protocol — `firefox.launchServer({ wsPath })` in
+the container, `firefox.connect()` in the plugin. The three pinned
+consequences all held:
 
-1. The firefox container must run the Playwright npm package itself (the
-   launchServer owns the browser), not an apt firefox.
-2. The browser must be Playwright's managed Firefox build — apt firefox-esr
+1. The firefox container runs the Playwright npm package itself (the
+   launchServer owns the browser) — the `mcr.microsoft.com/playwright` base
+   image ships both.
+2. The browser is Playwright's managed Firefox build — apt firefox-esr
    cannot speak the protocol.
 3. Version coupling is hard: `connect()` requires the major.minor Playwright
    version on both ends to match and rejects mismatches with a hard
@@ -577,28 +591,33 @@ the plugin. Three consequences worth pinning:
    Repo placement alone guarantees nothing here: the plugin's version comes
    from the lockfile while the image's is fixed at build time, and the two
    drift independently even at the same commit. The pin is exact
-   (`"playwright": "1.65.1"`, no range — see the pin guard test), and the
-   same base-image remedy as chromium applies — a
+   (`"playwright": "1.65.1"`, no range — enforced by `playwright-pin.test.ts`,
+   which asserts each Dockerfile individually), and the same base-image
+   remedy as chromium applies — a
    `mcr.microsoft.com/playwright`-tagged image makes the image's playwright
    the tag itself — with the same ARG/FROM interpolation and pin-test
-   extension as chromium (see the base-image decision in Design); both are
+   coverage as chromium (see the base-image decision in Design); both are
    bumped in lockstep.
 
 With the launch sidecar chosen for chromium (delta 4), both engines
-converge on one container pattern: Playwright launches the browser inside
+converged on one container pattern: Playwright launches the browser inside
 the image, the display stack is untouched, and only the attach protocol
 differs (`connectOverCDP` vs `connect`). For Firefox the sidecar is not
 merely the flag-sync solution — the connect protocol only exists between
 two Playwright instances, so no launch path other than `launchServer` can
 work at all.
 
-Behavioral deltas are small: a `firefox-remote` sets
+The behavioral deltas landed as predicted: `firefox-remote` sets
 `overrideUserAgent = false` (a headed Firefox's UA is honest — same
 reasoning as delta 3) and keeps `localNetworkAccess = false` as the
 Firefox-backend posture; `close()` over `connect()` keeps the same
-clear-contexts-but-survive semantics. The shipped firefox backend's
-capture machinery is untouched. Never bridge the gap with third-party
-Firefox↔CDP shims.
+clear-contexts-but-survive semantics (crash-path parity via the sidecar's
+`_sharedBrowser: true`). One delta the plan did not predict: launchServer's
+bind doubles as a Host-header/DNS-rebinding guard, so the firefox sidecar
+binds `0.0.0.0` (container-internal, never published) instead of the
+chromium sidecar's loopback — see the recipe README's security posture.
+The shipped firefox backend's capture machinery is untouched. Never bridge
+the gap with third-party Firefox↔CDP shims.
 
 ## Alternatives considered
 

@@ -52,10 +52,12 @@ their own page — there is no post-launch hook for third-party subclasses (see
 [`docs/decisions/miniwob-and-host-setup.md`](../../docs/decisions/miniwob-and-host-setup.md)).
 A host-owns-browser path ("Mode B") was considered and dropped as
 YAGNI; either will be re-added alongside a real consumer that needs it.
-External attach does exist as the opt-in `chromium-remote` backend
-(`backends/chromium-remote/`): the plugin attaches over CDP to a browser
-someone else started — normally the visual-browsing container under
-`docker/remote-browser/` (repo-only recipe, not shipped). That is the
+External attach does exist as two opt-in backends: `chromium-remote`
+(`backends/chromium-remote/`), which attaches over CDP to a browser someone
+else started, and `firefox-remote` (`backends/firefox-remote/`), which
+attaches over Playwright's connect protocol to a Playwright-launched Firefox
+(CDP is Chromium-only). Both normally target a visual-browsing container under
+`docker/remote-browser/` (repo-only recipes, not shipped). That is the
 reversal note's "real consumer" with the attach direction reversed: there,
 the portal's browser would have served an external client; here, the plugin
 is the client attaching to someone else's browser. Registration is opt-in

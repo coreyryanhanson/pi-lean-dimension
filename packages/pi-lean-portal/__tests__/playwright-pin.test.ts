@@ -11,44 +11,34 @@ function readPlaywrightVersion(path: string): string | undefined {
 }
 
 describe("playwright pin", () => {
-	it("the playwright dependency is an exact version, not a range — the attach sidecar and a future firefox-remote image pin the same number in lockstep", () => {
+	it("the playwright dependency is an exact version, not a range — the attach sidecars and both remote-browser images pin the same number in lockstep", () => {
 		const version = readPlaywrightVersion(join(pkgRoot, "package.json"));
 		expect(version).toBeDefined();
 		expect(version).toMatch(/^\d+\.\d+\.\d+$/);
 	});
 
-	it("the remote-browser recipe pins the same exact playwright version", () => {
+	// Per-Dockerfile assertions: a joined-text version match would let one
+	// file's drift hide behind its neighbour (first-match wins), so the pin is
+	// checked against each recipe file individually. The firefox pin is doubly
+	// load-bearing: connect() hard-fails on major.minor drift where CDP forgave it.
+	const dockerfiles = ["Dockerfile.chromium", "Dockerfile.firefox"];
+
+	it.each(dockerfiles)("%s pins the same exact playwright version", (dockerfile) => {
 		const pkgVersion = readPlaywrightVersion(join(pkgRoot, "package.json"));
-		const recipeDir = join(pkgRoot, "..", "..", "docker", "remote-browser");
-		const recipeFiles = ["Dockerfile.chromium", "start.sh", "compose.yaml"];
-		const recipeText = recipeFiles
-			.map((f) => {
-				try {
-					return readFileSync(join(recipeDir, f), "utf8");
-				} catch {
-					return "";
-				}
-			})
-			.join("\n");
-		const recipeVersion = /PLAYWRIGHT_VERSION[=:]\s*"?(\d+\.\d+\.\d+)"?/.exec(recipeText)?.[1];
-		// The Dockerfile carries the pin as ARG (feeding FROM), so it is always
-		// present and must equal the package version.
-		expect(recipeVersion).toBe(pkgVersion);
+		const text = readFileSync(join(pkgRoot, "..", "..", "docker", "remote-browser", dockerfile), "utf8");
+		// The version is carried as ARG (feeding FROM), so it is always present
+		// and must equal the package version.
+		const argVersion = /^ARG PLAYWRIGHT_VERSION=(\d+\.\d+\.\d+)$/m.exec(text)?.[1];
+		expect(argVersion, `${dockerfile} must pin PLAYWRIGHT_VERSION as ARG`).toBe(pkgVersion);
 	});
 
-	it("the recipe's base-image FROM tag resolves to the same pinned version", () => {
-		const pkgVersion = readPlaywrightVersion(join(pkgRoot, "package.json"));
-		const dockerfile = readFileSync(
-			join(pkgRoot, "..", "..", "docker", "remote-browser", "Dockerfile.chromium"),
-			"utf8",
-		);
-		// The version must be carried as ARG and interpolated into FROM, so the
-		// image tag and the grepped PLAYWRIGHT_VERSION string are the same
-		// number by construction — a literal tag beside a stale ARG would drift.
-		const argVersion = /^ARG PLAYWRIGHT_VERSION=(\d+\.\d+\.\d+)$/m.exec(dockerfile)?.[1];
-		expect(argVersion).toBe(pkgVersion);
-		const fromTag = /^FROM mcr\.microsoft\.com\/playwright:(\S+)$/m.exec(dockerfile)?.[1];
-		expect(fromTag).toBeDefined();
+	it.each(dockerfiles)("%s's base-image FROM tag resolves to the same pinned version", (dockerfile) => {
+		const text = readFileSync(join(pkgRoot, "..", "..", "docker", "remote-browser", dockerfile), "utf8");
+		// The version must be interpolated into FROM, so the image tag and the
+		// grepped PLAYWRIGHT_VERSION string are the same number by construction —
+		// a literal tag beside a stale ARG would drift.
+		const fromTag = /^FROM mcr\.microsoft\.com\/playwright:(\S+)$/m.exec(text)?.[1];
+		expect(fromTag, `${dockerfile} must FROM the mcr playwright image`).toBeDefined();
 		expect(fromTag).toBe("v${PLAYWRIGHT_VERSION}-noble");
 	});
 });

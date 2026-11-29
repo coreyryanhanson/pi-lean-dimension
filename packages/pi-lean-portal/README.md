@@ -369,6 +369,52 @@ config it needs:
   `chromium ✗ … (run /web install)` — that hint is misleading for this
   backend; a successful attach logs the attached browser version instead.
 
+### `firefox-remote` Backend (connect attach)
+
+The Firefox sibling of `chromium-remote`, attaching over Playwright's connect
+protocol (not CDP — that is Chromium-only) to a Playwright-launched Firefox,
+normally the `remote-browser-firefox` container from the same
+[`docker/remote-browser/`](https://github.com/coreyryanhanson/pi-lean-dimension/tree/main/docker/remote-browser)
+recipe (headed Firefox under the same Xvfb/noVNC display stack). Same
+never-launches-itself posture; the endpoint is the only config — note the
+`ws://` scheme and fixed path, vs the chromium backend's plain `http://` URL:
+
+```jsonc
+{
+  "browser": {
+    "plugins": [
+      {
+        "name": "firefox-remote",
+        "dir": "firefox-remote",
+        "config": { "endpoint": "ws://127.0.0.1:9223/firefox" }
+      },
+      { "name": "chromium", "dir": "chromium", "config": {} }
+    ]
+  }
+}
+```
+
+- The same rules as `chromium-remote` above apply: user-supplied `plugins`
+  replaces the default list, array order decides `auto` (or
+  `strategy: "firefox-remote"` per navigate), no failover, and profile
+  persistence writes `storageState` to host disk unless `profile: "none"`.
+- The contract is any `firefox.launchServer({ wsPath })` endpoint — a user's
+  own local launch is a supported no-container configuration, forgoing
+  isolation and noVNC (mirroring the chromium backend's
+  `--remote-debugging-port` swap path).
+- `connect()` hard-fails when the plugin's playwright major.minor differs
+  from the remote browser's (CDP forgave drift; connect does not) — the error
+  is self-explanatory, but stale plugin installs against a freshly rebuilt
+  image will hit it. Keep the plugin's playwright version in lockstep with
+  the image tag (enforced by `playwright-pin.test.ts`).
+- Registration mechanics: same user-added path as above —
+  [`contributed/CHOOSING.md`](https://github.com/coreyryanhanson/pi-lean-dimension/blob/main/packages/pi-lean-portal/contributed/CHOOSING.md)
+  /
+  [`contributed/README.md`](https://github.com/coreyryanhanson/pi-lean-dimension/blob/main/packages/pi-lean-portal/contributed/README.md).
+- Status-bar note: same as for `chromium-remote` — engine-binary detection
+  says `firefox ✗ … (run /web install)` for a remote-only setup; a successful
+  attach logs the attached browser version instead.
+
 ### `browser.defaultProfile`
 
 The profile mode or named profile used when `browser-navigate` doesn't specify

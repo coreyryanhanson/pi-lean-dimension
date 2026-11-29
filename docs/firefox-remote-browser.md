@@ -1,9 +1,11 @@
 # Plan: `firefox-remote` Backend + Firefox Container Recipe
 
-**Status:** Implementation plan — sibling of
+**Status:** Implemented — backend, tests, and recipe landed; see
+`backends/firefox-remote/`, `__tests__/firefox-remote.test.ts`, and
+`docker/remote-browser/Dockerfile.firefox`. Sibling of
 [`cdp-attach-remote-browser.md`](cdp-attach-remote-browser.md), which owns the
 design this executes. That doc's "Firefox variant" section pre-decided the
-approach; this plan turns it into work items and records the spike results
+approach; this plan turned it into work items and records the spike results
 that close its open questions.
 
 **Spike passed 2026-11-28** (transport-level, headless, pinned playwright
@@ -117,11 +119,19 @@ Firefox fingerprint.
    launchServer surface ("Host to use for the web socket… defaults to
    `localhost`") and is forwarded straight to `server.listen(port, host)`;
    passing `host: "127.0.0.1"` binds IPv4 (verified live: the listener came
-   up on `127.0.0.1:<port>`). Recipe consequence: the sidecar passes
-   `host: "127.0.0.1"`, so the endpoint is IPv4 and the chromium recipe's
+   up on `127.0.0.1:<port>`). Recipe consequence: the sidecar pins the
+   IPv4 family, so the endpoint is IPv4 and the chromium recipe's
    socat target (`TCP4:127.0.0.1:<internal port>`) and
    `/dev/tcp/127.0.0.1` readiness probe carry over unchanged — no IPv6
    handling anywhere in the firefox recipe.
+   **Post-implementation correction (batch 3, live container):** the landed
+   sidecar binds `host: "0.0.0.0"` instead of loopback — `launchServer`'s
+   bind is also its Host-header/DNS-rebinding guard, and a loopback host
+   option makes the server 403 every client whose Host header is not
+   localhost/`127.0.0.1`, which includes an agent connecting via a real
+   host IP. The IPv4-family goal stands (0.0.0.0 is the IPv4 family); see
+   the landed `sidecar-firefox.cjs` comment and the recipe README's
+   security posture for the full reasoning.
 7. **Connect error text carries `ECONNREFUSED`** — the delta-2 reachability
    classification carries over. The connect protocol's own hard-fail is the
    version-mismatch refusal (documented by Playwright, not directly
