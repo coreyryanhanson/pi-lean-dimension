@@ -48,6 +48,7 @@ ENV LANG=en_US.UTF-8
 
 COPY start.sh /usr/local/bin/start.sh
 COPY sidecar.cjs /opt/sidecar/sidecar.cjs
+COPY boot.html /opt/sidecar/boot.html
 RUN chmod +x /usr/local/bin/start.sh
 
 # 9222: CDP (consumed by the plugin). 7900: noVNC web UI (consumed by the

@@ -25,14 +25,17 @@ const screenH = process.env.SCREEN_H || "1000";
 				`--window-size=${screenW},${screenH}`,
 			],
 		});
-		// The persistent context is the browser's default context (its
-		// about:blank page is what the noVNC human sees). Agent contexts are
-		// incognito over CDP and never touch dataDir. When the browser dies,
-		// exit non-zero so start.sh tears the container down with it.
+		// The persistent context is the browser's default context (its boot page
+		// is what the noVNC human sees). Agent contexts are incognito over CDP
+		// and never touch dataDir. When the browser dies, exit non-zero so
+		// start.sh tears the container down with it.
 		context.on("close", () => {
 			console.error("[sidecar] browser exited — shutting down");
 			process.exit(1);
 		});
+		// Replace the blank startup page with the boot notice (non-fatal if it
+		// is missing — a custom sidecar without the file still boots).
+		await context.pages()[0]?.goto("file:///opt/sidecar/boot.html").catch(() => {});
 	} catch (err) {
 		console.error(`[sidecar] launch failed: ${err?.stack || err}`);
 		process.exit(1);

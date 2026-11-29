@@ -44,7 +44,7 @@ services:
     # touch /data/profile — their cookies + localStorage persist agent-side
     # via the portal's profile machinery (storageState). The only state
     # /data/profile accumulates is the browser's default context (the
-    # sidecar's about:blank page and whatever the human does in the noVNC
+    # sidecar's boot.html notice page and whatever the human does in the noVNC
     # window). Enabling the volume below would persist only that default
     # context while putting session material at rest in a host volume — keep
     # it off unless you specifically want the human's default-context

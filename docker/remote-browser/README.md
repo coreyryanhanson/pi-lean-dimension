@@ -81,10 +81,18 @@ builds, starts, or downloads the container for you.
   (storageState: cookies + localStorage) is the primary and inspectable
   store — it covers even human-typed MFA logins performed during an agent
   session. `/data/profile` accumulates only the browser's default context
-  (the sidecar's `about:blank` page and whatever the human does in the noVNC
-  window), which is why the `browser-profile` volume stays off by default:
+  (the sidecar's `boot.html` notice page and whatever the human does in
+  the noVNC window), which is why the `browser-profile` volume stays off by
+  default:
   enabling it persists only that default context while putting session
   material at rest in a host volume.
+- **The boot page is a notice, not a workspace.** The sidecar navigates the
+  default context's startup page to `boot.html` ("Agent not connected —
+  anything you do in this window will be lost"). If the human navigates the
+  window elsewhere, the notice does not come back until the container
+  restarts, and nothing typed in that window ever reaches the agent's
+  storageState — durable human input belongs in the agent's task window
+  (see the stateless bullet above).
 - **Disconnect semantics:** dropping the CDP connection does **not** clear
   the agent's contexts — the plugin's per-task cleanup loop closes each
   task's context explicitly *before* dropping the connection, and the
