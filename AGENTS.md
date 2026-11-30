@@ -117,7 +117,7 @@ Co-activation with `web-search` is **portal-owned**: each `/web on|off|learn` ha
 
 | Category | Location | Files (~) | Tests (~) | Requires browser? |
 |----------|----------|-----------|-----------|-------------------|
-| Portal structural | `pi-lean-portal/__tests__/` + package root (`ship-manifest`) | 34 | ~775 | No |
+| Portal structural | `pi-lean-portal/__tests__/` + package root (`ship-manifest`) | 33 | ~775 | No |
 | Python bridge unit | `pi-lean-portal/backends/python-base/tests/` | 6 | 253 | No (pytest only) |
 | Portal contract/backend | `pi-lean-portal/__tests__/` | 10 | varies | Per-backend (auto-skip) |
 | MiniWoB behavioral | `bench/miniwob/suites/` | 8 | 130 tasks × 4 + user-backends + smoke* | Chromium + Firefox + Python + MiniWoB content |

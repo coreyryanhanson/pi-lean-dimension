@@ -1,57 +1,123 @@
 /**
- * chromium-remote attach boundary — structural unit tests at the
- * `connectOverCDP` call. playwright is mocked; no browser, no container.
+ * Remote-attach structural unit tests at the engine connect call, run for
+ * both attach backends over the shared `RemoteAttachPluginBase`. playwright
+ * is mocked; no browser, no container.
  *
  * File naming matters: the structural CI job excludes test files whose names
- * start with "chromium", so this file must not carry that prefix (the
- * real-CDP integration suite lives in chromium-remote.test.ts, which
- * intentionally does).
+ * start with "chromium" or "firefox" (those prefixes mark the real-browser
+ * suites), so this file must carry neither.
  */
 
-import { beforeEach, describe, expect, it, vi } from "vitest";
+import { beforeEach, describe, expect, it, vi, type Mock } from "vitest";
 import type { Browser } from "playwright";
 
 vi.mock("playwright", () => ({
 	chromium: { connectOverCDP: vi.fn() },
+	firefox: { connect: vi.fn() },
 }));
 
-import { chromium } from "playwright";
+import { chromium, firefox } from "playwright";
 import { PlaywrightPluginBase } from "../backends/playwright-base/playwright-plugin.js";
-import { DEFAULT_CAPABILITIES } from "../core/plugin-api.js";
+import {
+	DEFAULT_CAPABILITIES,
+	type PluginCapabilities,
+} from "../core/plugin-api.js";
 import {
 	CONNECT_TIMEOUT_MS,
+	type RemoteAttachPluginBase,
 	REMOTE_ATTACH_CAPABILITIES,
 	REMOTE_RECIPE_URL,
 } from "../backends/playwright-base/remote-attach.js";
 import { ChromiumRemotePlugin } from "../backends/chromium-remote/index.js";
+import { FirefoxRemotePlugin } from "../backends/firefox-remote/index.js";
 
-const connectOverCDP = vi.mocked(chromium.connectOverCDP);
+interface EngineRow {
+	id: string;
+	Plugin: new () => RemoteAttachPluginBase;
+	connect: Mock;
+	endpoint: string;
+	connectCauses: string[];
+	makeConnectError: (cause: string) => Error;
+	assertCapabilities: (capabilities: PluginCapabilities) => void;
+	version: string;
+}
 
-function makePlugin(initConfig?: Record<string, unknown>) {
-	const plugin = new ChromiumRemotePlugin();
-	plugin.init(initConfig ?? {});
+const rows: EngineRow[] = [
+	{
+		id: "chromium-remote",
+		Plugin: ChromiumRemotePlugin,
+		connect: vi.mocked(chromium.connectOverCDP) as Mock,
+		endpoint: "http://127.0.0.1:9222",
+		connectCauses: [
+			"ECONNREFUSED",
+			"ETIMEDOUT",
+			"ECONNRESET",
+			"DevTools remote debugging",
+			"Timeout 15000ms exceeded.",
+		],
+		makeConnectError: (cause) => new Error(`fetch failed: ${cause}`),
+		assertCapabilities: (capabilities) => {
+			expect(capabilities).toBe(REMOTE_ATTACH_CAPABILITIES);
+		},
+		version: "156.0.8078.114",
+	},
+	{
+		id: "firefox-remote",
+		Plugin: FirefoxRemotePlugin,
+		connect: vi.mocked(firefox.connect) as Mock,
+		endpoint: "ws://127.0.0.1:9223/firefox",
+		connectCauses: [
+			"ECONNREFUSED",
+			"ETIMEDOUT",
+			"ECONNRESET",
+			"Timeout 15000ms exceeded.",
+		],
+		makeConnectError: (cause) => new Error(`connect ${cause}`),
+		assertCapabilities: (capabilities) => {
+			expect(capabilities.engine).toBe("firefox");
+			expect(capabilities.attach).toBe(true);
+			expect(capabilities.supportsFullPageScreenshot).toBe(
+				DEFAULT_CAPABILITIES.supportsFullPageScreenshot,
+			);
+			expect(capabilities.supportsJavaScriptEvaluate).toBe(
+				DEFAULT_CAPABILITIES.supportsJavaScriptEvaluate,
+			);
+		},
+		version: "159.0",
+	},
+];
+
+function makePlugin(row: EngineRow, config: Record<string, unknown>) {
+	const plugin = new row.Plugin();
+	plugin.init(config);
 	return plugin;
 }
 
+function launchBrowser(plugin: RemoteAttachPluginBase): Promise<Browser> {
+	return (plugin as unknown as { launchBrowser(): Promise<Browser> }).launchBrowser();
+}
+
 beforeEach(() => {
-	connectOverCDP.mockReset();
+	for (const row of rows) {
+		row.connect.mockReset();
+	}
 });
 
-describe("chromium-remote statics", () => {
+describe.each(rows)("$id statics", (row) => {
 	it("uses the base's pass-through UA default and opts out of local-network-access", () => {
-		const plugin = new ChromiumRemotePlugin();
+		const plugin = new row.Plugin();
 		const p = plugin as unknown as Record<string, unknown>;
 		expect(p["effectiveUserAgent"]).toBeUndefined();
 		expect(p["localNetworkAccess"]).toBe(false);
 	});
 
-	it("advertises attach capabilities", () => {
-		const { capabilities } = new ChromiumRemotePlugin();
-		expect(capabilities).toBe(REMOTE_ATTACH_CAPABILITIES);
+	it("reports engine capabilities", () => {
+		const { capabilities } = new row.Plugin();
+		row.assertCapabilities(capabilities);
 	});
 
 	it("installHint points at the container recipe URL", () => {
-		const plugin = new ChromiumRemotePlugin();
+		const plugin = new row.Plugin();
 		const hint = (
 			plugin as unknown as { installHint: string }
 		).installHint;
@@ -59,88 +125,85 @@ describe("chromium-remote statics", () => {
 	});
 });
 
-describe("chromium-remote endpoint handling", () => {
-	it("stores the endpoint from init and passes it to connectOverCDP", async () => {
-		connectOverCDP.mockResolvedValue({ version: () => "156.0.8078.114" } as Browser);
-		const plugin = makePlugin({ endpoint: "http://127.0.0.1:9222" });
-		const p = plugin as unknown as {
-			launchBrowser(): Promise<Browser>;
-		};
-		await p.launchBrowser();
-		expect(connectOverCDP).toHaveBeenCalledWith("http://127.0.0.1:9222", {
+describe.each(rows)("$id endpoint handling", (row) => {
+	it("stores the endpoint from init and passes it to the engine connect call", async () => {
+		row.connect.mockResolvedValue({
+			version: () => row.version,
+		} as unknown as Browser);
+		const plugin = makePlugin(row, { endpoint: row.endpoint });
+		await launchBrowser(plugin);
+		expect(row.connect).toHaveBeenCalledWith(row.endpoint, {
 			timeout: CONNECT_TIMEOUT_MS,
 		});
 	});
 
 	it("throws the readable no-endpoint error when config.endpoint is absent", async () => {
-		const plugin = makePlugin({});
-		const p = plugin as unknown as {
-			launchBrowser(): Promise<Browser>;
-		};
-		await expect(p.launchBrowser()).rejects.toThrow(
-			"chromium-remote: no endpoint configured — set browser.plugins[].config.endpoint",
+		const plugin = makePlugin(row, {});
+		await expect(launchBrowser(plugin)).rejects.toThrow(
+			`${row.id}: no endpoint configured — set browser.plugins[].config.endpoint`,
 		);
-		expect(connectOverCDP).not.toHaveBeenCalled();
+		expect(row.connect).not.toHaveBeenCalled();
 	});
 
 	it("non-string endpoint values are treated as absent", async () => {
-		const plugin = makePlugin({ endpoint: 9222 });
-		const p = plugin as unknown as {
-			launchBrowser(): Promise<Browser>;
-		};
-		await expect(p.launchBrowser()).rejects.toThrow("no endpoint configured");
+		const plugin = makePlugin(row, { endpoint: 9222 });
+		await expect(launchBrowser(plugin)).rejects.toThrow("no endpoint configured");
 	});
 });
 
-describe("chromium-remote connect-error classification", () => {
-	it.each([
-		"ECONNREFUSED",
-		"ETIMEDOUT",
-		"ECONNRESET",
-		"DevTools remote debugging",
-		"Timeout 15000ms exceeded.",
-	])(
+describe.each(rows)("$id connect-error classification", (row) => {
+	it.each(row.connectCauses)(
 		"maps %s onto the one start-the-container message family",
 		async (cause) => {
-			connectOverCDP.mockRejectedValue(new Error(`fetch failed: ${cause}`));
-			const plugin = makePlugin({ endpoint: "http://127.0.0.1:9222" });
-			const p = plugin as unknown as {
-				launchBrowser(): Promise<Browser>;
-			};
-			await expect(p.launchBrowser()).rejects.toThrow(
-				`chromium-remote: cannot reach the browser container at http://127.0.0.1:9222 — start the browser container; see ${REMOTE_RECIPE_URL} (or wait a few seconds for it to finish starting)`,
+			row.connect.mockRejectedValue(row.makeConnectError(cause));
+			const plugin = makePlugin(row, { endpoint: row.endpoint });
+			await expect(launchBrowser(plugin)).rejects.toThrow(
+				`${row.id}: cannot reach the browser container at ${row.endpoint} — start the browser container; see ${REMOTE_RECIPE_URL} (or wait a few seconds for it to finish starting)`,
 			);
 		},
 	);
 
 	it("passes unrelated errors through untouched", async () => {
-		connectOverCDP.mockRejectedValue(new Error("TLS handshake failed"));
-		const plugin = makePlugin({ endpoint: "http://127.0.0.1:9222" });
-		const p = plugin as unknown as {
-			launchBrowser(): Promise<Browser>;
-		};
-		await expect(p.launchBrowser()).rejects.toThrow("TLS handshake failed");
+		row.connect.mockRejectedValue(new Error("TLS handshake failed"));
+		const plugin = makePlugin(row, { endpoint: row.endpoint });
+		await expect(launchBrowser(plugin)).rejects.toThrow("TLS handshake failed");
 	});
 });
 
-describe("chromium-remote attach log", () => {
+describe("firefox-remote version-mismatch refusal", () => {
+	// Playwright's server sends an ASCII box naming both versions and the
+	// sync remedy; absorbing it into the reachability family would hand
+	// the user start-the-container advice for a container that is up.
+	const row = rows[1]!;
+
+	it("does not absorb the connect version-mismatch refusal — it propagates raw", async () => {
+		row.connect.mockRejectedValue(
+			new Error("Playwright version mismatch\n+---------------------------+\n…keep your local Playwright version in sync with the remote service version…\n+---------------------------+"),
+		);
+		const plugin = makePlugin(row, { endpoint: row.endpoint });
+		const err = (await launchBrowser(plugin).catch((e: unknown) => e)) as Error;
+		expect(err.message).toMatch(/Playwright version mismatch/);
+		expect(err.message).not.toMatch(/cannot reach the browser container/);
+	});
+});
+
+describe.each(rows)("$id attach log", (row) => {
 	it("records the attached browser version and endpoint", async () => {
-		connectOverCDP.mockResolvedValue({ version: () => "156.0.8078.114" } as Browser);
+		row.connect.mockResolvedValue({
+			version: () => row.version,
+		} as unknown as Browser);
 		const stderr = vi
 			.spyOn(process.stderr, "write")
 			.mockReturnValue(true);
 		vi.stubEnv("BROWSER_DEBUG", "1");
 		try {
-			const plugin = makePlugin({ endpoint: "http://192.168.100.1:9222" });
-			const p = plugin as unknown as {
-				launchBrowser(): Promise<Browser>;
-			};
-			await p.launchBrowser();
+			const plugin = makePlugin(row, { endpoint: row.endpoint });
+			await launchBrowser(plugin);
 			const logged = stderr.mock.calls
 				.map((c) => String(c[0]))
 				.join("");
 			expect(logged).toContain(
-				"[chromium-remote] attached to 156.0.8078.114 at http://192.168.100.1:9222",
+				`[${row.id}] attached to ${row.version} at ${row.endpoint}`,
 			);
 		} finally {
 			stderr.mockRestore();
@@ -152,27 +215,26 @@ describe("chromium-remote attach log", () => {
 		// Stub to empty so the test is deterministic even when the ambient
 		// environment runs with BROWSER_DEBUG=1.
 		vi.stubEnv("BROWSER_DEBUG", "");
-		connectOverCDP.mockResolvedValue({ version: () => "156.0.8078.114" } as Browser);
+		row.connect.mockResolvedValue({
+			version: () => row.version,
+		} as unknown as Browser);
 		const stderr = vi
 			.spyOn(process.stderr, "write")
 			.mockReturnValue(true);
 		try {
-			const plugin = makePlugin({ endpoint: "http://192.168.100.1:9222" });
-			const p = plugin as unknown as {
-				launchBrowser(): Promise<Browser>;
-			};
-			await p.launchBrowser();
+			const plugin = makePlugin(row, { endpoint: row.endpoint });
+			await launchBrowser(plugin);
 			const logged = stderr.mock.calls
 				.map((c) => String(c[0]))
 				.join("");
-			expect(logged).not.toContain("[chromium-remote]");
+			expect(logged).not.toContain(`[${row.id}]`);
 		} finally {
 			stderr.mockRestore();
 		}
 	});
 });
 
-// ─── userAgent contextOptions seam ──────────────────────────
+// ─── userAgent contextOptions seam (base class, engine-agnostic) ────────
 
 function makeProbePlugin(overrideUA: boolean): PlaywrightPluginBase {
 	class ProbePlugin extends PlaywrightPluginBase {

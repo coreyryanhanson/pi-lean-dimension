@@ -21,10 +21,8 @@
 import { existsSync } from "node:fs";
 import { chromium } from "playwright";
 import type { Browser } from "playwright";
-import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
-import { runContractTests } from "./helpers/plugin-contract.js";
-import { runPersistenceSuite } from "./helpers/persistence-suite.js";
-import { startCookiePersistenceServer } from "./helpers/test-server.js";
+import { afterAll, beforeAll, describe } from "vitest";
+import { runRemoteAttachSuites } from "./helpers/remote-attach-suite.js";
 import { ChromiumRemotePlugin } from "../backends/chromium-remote/index.js";
 
 const EXTERNAL_ENDPOINT = process.env.CHROMIUM_REMOTE_ENDPOINT;
@@ -61,82 +59,16 @@ function createPlugin(endpoint: string): ChromiumRemotePlugin {
 	return plugin;
 }
 
-const TIMEOUT = 60_000;
-
-// ─── Contract + persistence suites (local mode only — loopback fixtures) ──
-
-const describeLocal = localBrowserAvailable ? describe : describe.skip;
-
-describeLocal(
-	"ChromiumRemotePlugin contract tests (real CDP)",
-	() => {
-		runContractTests(
-			"chromium-remote",
-			() => createPlugin(LOCAL_ENDPOINT),
-			{
-				realBrowser: true,
-				navigateTimeout: 30_000,
-				navigationSettle: true,
-			},
-		);
-	},
-	TIMEOUT,
-);
-
-// Persistence suite — cookie/localStorage survival across per-navigate
-// context churn, the storageState path this backend relies on.
-let serverUrl: string;
-let stopServer: () => Promise<void>;
-
-beforeAll(async () => {
-	const s = await startCookiePersistenceServer();
-	serverUrl = s.url;
-	stopServer = s.stop;
-});
-afterAll(async () => {
-	await stopServer();
-});
-
-runPersistenceSuite(describeLocal, {
+runRemoteAttachSuites({
 	name: "chromium-remote",
-	getServerUrl: () => serverUrl,
-	createPlugin: async () => createPlugin(LOCAL_ENDPOINT),
+	attachMode: "CDP",
+	describeLocal: localBrowserAvailable ? describe : describe.skip,
+	describeSmoke: localBrowserAvailable || EXTERNAL_ENDPOINT
+		? describe
+		: describe.skip,
+	createPlugin,
+	getContractEndpoint: () => LOCAL_ENDPOINT,
+	// --remote-debugging-port makes the local CDP URL deterministic, so it
+	// is pinned as a constant; connect endpoints are minted at launch.
+	getSmokeEndpoint: () => EXTERNAL_ENDPOINT ?? LOCAL_ENDPOINT,
 });
-
-// ─── Live-attach smoke test (local browser, or container via env) ────────
-
-const smokeEndpoint = EXTERNAL_ENDPOINT ?? LOCAL_ENDPOINT;
-const describeSmoke = localBrowserAvailable || EXTERNAL_ENDPOINT
-	? describe
-	: describe.skip;
-
-describeSmoke(
-	"ChromiumRemotePlugin live attach",
-	() => {
-		it(
-			"navigates over CDP and reports the attached browser version",
-			async () => {
-				const plugin = createPlugin(smokeEndpoint);
-				const stderr = vi
-					.spyOn(process.stderr, "write")
-					.mockReturnValue(true);
-				vi.stubEnv("BROWSER_DEBUG", "1");
-				try {
-					const result = await plugin.navigate("https://example.com/", "t1");
-					expect(result.success).toBe(true);
-					expect(result.title).toContain("Example");
-					const logged = stderr.mock.calls.map((c) => String(c[0])).join("");
-					expect(logged).toMatch(
-						/\[chromium-remote\] attached to .+ at /,
-					);
-				} finally {
-					stderr.mockRestore();
-					vi.unstubAllEnvs();
-					await plugin.cleanupAll();
-				}
-			},
-			TIMEOUT,
-		);
-	},
-	TIMEOUT,
-);
