@@ -21,6 +21,7 @@ import { DEFAULT_CAPABILITIES } from "../core/plugin-api.js";
 import {
 	CONNECT_TIMEOUT_MS,
 	REMOTE_ATTACH_CAPABILITIES,
+	REMOTE_RECIPE_URL,
 } from "../backends/playwright-base/remote-attach.js";
 import { ChromiumRemotePlugin } from "../backends/chromium-remote/index.js";
 
@@ -37,10 +38,10 @@ beforeEach(() => {
 });
 
 describe("chromium-remote statics", () => {
-	it("opts out of UA override and local-network-access", () => {
+	it("uses the base's pass-through UA default and opts out of local-network-access", () => {
 		const plugin = new ChromiumRemotePlugin();
 		const p = plugin as unknown as Record<string, unknown>;
-		expect(p["overrideUserAgent"]).toBe(false);
+		expect(p["effectiveUserAgent"]).toBeUndefined();
 		expect(p["localNetworkAccess"]).toBe(false);
 	});
 
@@ -54,9 +55,7 @@ describe("chromium-remote statics", () => {
 		const hint = (
 			plugin as unknown as { installHint: string }
 		).installHint;
-		expect(hint).toContain(
-			"https://github.com/coreyryanhanson/pi-lean-dimension/tree/main/docker/remote-browser",
-		);
+		expect(hint).toContain(REMOTE_RECIPE_URL);
 	});
 });
 
@@ -109,7 +108,7 @@ describe("chromium-remote connect-error classification", () => {
 				launchBrowser(): Promise<Browser>;
 			};
 			await expect(p.launchBrowser()).rejects.toThrow(
-				/chromium-remote: cannot reach the browser container at http:\/\/127\.0\.0\.1:9222 — start the browser container; see https:\/\/github\.com\/coreyryanhanson\/pi-lean-dimension\/tree\/main\/docker\/remote-browser \(or wait a few seconds for it to finish starting\)/,
+				`chromium-remote: cannot reach the browser container at http://127.0.0.1:9222 — start the browser container; see ${REMOTE_RECIPE_URL} (or wait a few seconds for it to finish starting)`,
 			);
 		},
 	);
@@ -173,15 +172,14 @@ describe("chromium-remote attach log", () => {
 	});
 });
 
-// ─── overrideUserAgent base-class conditional ────────────────────────
+// ─── userAgent contextOptions seam ──────────────────────────
 
-function makeProbePlugin(override: boolean): PlaywrightPluginBase {
+function makeProbePlugin(overrideUA: boolean): PlaywrightPluginBase {
 	class ProbePlugin extends PlaywrightPluginBase {
 		readonly name = "probe";
 		readonly capabilities = DEFAULT_CAPABILITIES;
-		protected readonly overrideUserAgent = override;
-		protected get userAgent(): string {
-			return "probe-agent";
+		protected get userAgent(): string | undefined {
+			return overrideUA ? "probe-agent" : undefined;
 		}
 		protected get installHint(): string {
 			return "probe";
@@ -202,8 +200,8 @@ function makeProbePlugin(override: boolean): PlaywrightPluginBase {
 	return probePlugin;
 }
 
-describe("overrideUserAgent contextOptions conditional", () => {
-	it("default (true) still sets userAgent from the subclass", async () => {
+describe("userAgent contextOptions conditional", () => {
+	it("a subclass override sets userAgent in contextOptions", async () => {
 		const plugin = makeProbePlugin(true);
 		const p = plugin as unknown as {
 			_newBrowserContext(): Promise<unknown>;
@@ -213,7 +211,7 @@ describe("overrideUserAgent contextOptions conditional", () => {
 		expect(p.captured?.["userAgent"]).toBe("probe-agent");
 	});
 
-	it("overrideUserAgent=false omits userAgent entirely", async () => {
+	it("no override omits userAgent entirely", async () => {
 		const plugin = makeProbePlugin(false);
 		const p = plugin as unknown as {
 			_newBrowserContext(): Promise<unknown>;

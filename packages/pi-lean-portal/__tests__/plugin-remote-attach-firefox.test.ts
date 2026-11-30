@@ -17,7 +17,10 @@ vi.mock("playwright", () => ({
 
 import { firefox } from "playwright";
 import { DEFAULT_CAPABILITIES } from "../core/plugin-api.js";
-import { CONNECT_TIMEOUT_MS } from "../backends/playwright-base/remote-attach.js";
+import {
+	CONNECT_TIMEOUT_MS,
+	REMOTE_RECIPE_URL,
+} from "../backends/playwright-base/remote-attach.js";
 import { FirefoxRemotePlugin } from "../backends/firefox-remote/index.js";
 
 const connect = vi.mocked(firefox.connect);
@@ -33,10 +36,10 @@ beforeEach(() => {
 });
 
 describe("firefox-remote statics", () => {
-	it("opts out of UA override and mirrors the firefox local-network-access posture", () => {
+	it("uses the base's pass-through UA default and opts out of local-network-access", () => {
 		const plugin = new FirefoxRemotePlugin();
 		const p = plugin as unknown as Record<string, unknown>;
-		expect(p["overrideUserAgent"]).toBe(false);
+		expect(p["effectiveUserAgent"]).toBeUndefined();
 		expect(p["localNetworkAccess"]).toBe(false);
 	});
 
@@ -106,7 +109,7 @@ describe("firefox-remote connect-error classification", () => {
 				launchBrowser(): Promise<Browser>;
 			};
 			await expect(p.launchBrowser()).rejects.toThrow(
-				/firefox-remote: cannot reach the browser container at ws:\/\/127\.0\.0\.1:9223\/firefox — start the browser container; see https:\/\/github\.com\/coreyryanhanson\/pi-lean-dimension\/tree\/main\/docker\/remote-browser \(or wait a few seconds for it to finish starting\)/,
+				`firefox-remote: cannot reach the browser container at ws://127.0.0.1:9223/firefox — start the browser container; see ${REMOTE_RECIPE_URL} (or wait a few seconds for it to finish starting)`,
 			);
 		},
 	);

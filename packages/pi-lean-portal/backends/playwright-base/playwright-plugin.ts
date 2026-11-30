@@ -79,11 +79,17 @@ export abstract class PlaywrightPluginBase implements BrowserPlugin {
 	abstract readonly capabilities: PluginCapabilities;
 
 	/**
-	 * Hardcoded fallback user-agent string.
-	 * Used when `captureUserAgent` is false (Chromium) or as fallback when
-	 * dynamic capture fails (Firefox).
+	 * User-agent for new contexts. Shipped launch backends override this with
+	 * a hardcoded fallback string (used when `captureUserAgent` is false, or
+	 * as fallback when dynamic capture fails). The default is undefined: the
+	 * browser's own honest user-agent and client hints pass through unchanged
+	 * — forcing any string over them would make navigator.userAgent diverge
+	 * from the same browser's own Sec-CH-UA/userAgentData, a one-request bot
+	 * tell. Attach backends rely on that default.
 	 */
-	protected abstract get userAgent(): string;
+	protected get userAgent(): string | undefined {
+		return undefined;
+	}
 
 	/**
 	 * Launch a Playwright browser instance with engine-specific args.
@@ -105,17 +111,6 @@ export abstract class PlaywrightPluginBase implements BrowserPlugin {
 	 * Chromium keeps this false (uses hardcoded UA).
 	 */
 	protected readonly captureUserAgent: boolean = false;
-
-	/**
-	 * Set to false to omit `userAgent` from new-context options entirely, so
-	 * the browser's own honest user-agent and client hints pass through
-	 * unchanged. Intended for attach backends (e.g. chromium-remote) whose
-	 * headed browser already reports a consistent fingerprint — forcing any
-	 * string over it would make navigator.userAgent diverge from the same
-	 * browser's own Sec-CH-UA/userAgentData, a one-request bot tell. Shipped
-	 * launch backends keep the default (true).
-	 */
-	protected readonly overrideUserAgent: boolean = true;
 
 	/**
 	 * Set to true to grant Chrome's Local Network Access permission on every
@@ -206,9 +201,10 @@ export abstract class PlaywrightPluginBase implements BrowserPlugin {
 	/**
 	 * Effective user-agent for new contexts.
 	 * Returns the cached UA (if captureUserAgent is true and capture succeeded)
-	 * or the subclass's hardcoded fallback.
+	 * or the subclass's override; undefined = omit the option so the browser's
+	 * own user-agent passes through.
 	 */
-	protected get effectiveUserAgent(): string {
+	protected get effectiveUserAgent(): string | undefined {
 		return this._cachedUA ?? this.userAgent;
 	}
 
@@ -378,10 +374,11 @@ export abstract class PlaywrightPluginBase implements BrowserPlugin {
 		const contextOptions: Record<string, unknown> = {
 			viewport: { width: 1280, height: 720 },
 		};
-		// overrideUserAgent=false (attach backends) omits the option entirely:
-		// the browser's own UA + client hints reach the page unmodified.
-		if (this.overrideUserAgent) {
-			contextOptions.userAgent = this.effectiveUserAgent;
+		// undefined (attach backends) omits the option entirely: the browser's
+		// own UA + client hints reach the page unmodified.
+		const ua = this.effectiveUserAgent;
+		if (ua) {
+			contextOptions.userAgent = ua;
 		}
 
 		// Apply storage state (cookies + localStorage) for profile restoration

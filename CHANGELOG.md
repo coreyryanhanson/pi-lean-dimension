@@ -51,6 +51,13 @@
 
 ### Changed
 
+- **`pi-lean-portal` — `chromium-py` / `firefox-py` are no longer registered by default** —
+  fresh installs without a `browser.plugins` array load only `chromium` and
+  `firefox`; the Python parity backends were developer tooling (parity
+  references / authoring templates) and appeared in every default registration
+  despite most users never using them. To use one, name it in
+  `browser.plugins[]` (a supplied array replaces the default list wholesale,
+  so re-list `chromium`/`firefox` alongside it).
 - **`pi-lean-portal` — `/web` subcommand payloads are now case-preserved** —
   the dispatcher lowercased the entire argument string, so mixed-case file
   paths and profile names never reached their handler (`/web profile
@@ -142,7 +149,7 @@
   Contract reversal (supersedes the 0.7.0 note): `/web on|learn` now
   re-enables search even if another surface disabled it. Non-`/web` toggle
   paths co-activate nothing, matching boot restore: search ends up off
-  unless explicitly selected. Search remains independently togglable and
+  unless explicitly selected. Search remains independently toggleable and
   its glyph reflects its own state. Portal-only installs are unaffected.
 
 ## [0.7.0] - 2026-10-05

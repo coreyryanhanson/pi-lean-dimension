@@ -56,7 +56,7 @@ toggles guide-saving mode, and manages browser profiles.
 🌐 Browser tools: ✅ on  |  📖 Learn mode: ❌ off
 ────────────────────────────────────────
 Status: idle
-Plugins: chromium, firefox, chromium-py (disabled), firefox-py (disabled)
+Plugins: chromium, firefox
 Browsers: chromium ✓ firefox ✓
 Use web-fetch for stateless HTTP fetches.
 Active sessions: 1
@@ -237,27 +237,36 @@ backend-agnostic; plugins implement a standard `BrowserPlugin` interface,
 and the router dispatches tool calls to the right plugin based on a
 `strategy` parameter.
 
-### Four Shipped Backends
+### Shipped Backends
 
 | Backend | Engine | Type | Default |
 | ------- | ------ | ---- | ------- |
 | `chromium` | Chromium | Node/Playwright | **Enabled** (auto strategy) |
 | `firefox` | Firefox | Node/Playwright | **Enabled** |
-| `chromium-py` | Chromium | Python/Playwright | Disabled |
-| `firefox-py` | Firefox | Python/Playwright | Disabled |
+| `chromium-remote` | Chromium | Node/CDP attach | Opt-in (needs `config.endpoint`) |
+| `firefox-remote` | Firefox | Node/connect attach | Opt-in (needs `config.endpoint`) |
+| `chromium-py` | Chromium | Python/Playwright | Opt-in (parity reference) |
+| `firefox-py` | Firefox | Python/Playwright | Opt-in (parity reference) |
 
 > **Install Firefox:** run `/web install firefox` inside pi to download the
 > Firefox binary for the Node `firefox` backend. For the Python parity
 > backends, install Playwright inside `backends/python-base/.venv`.
 
-All four shipped backends support screenshots (viewport-sized, not
+All shipped backends support screenshots (viewport-sized, not
 full-page), console capture, JS evaluation, bot detection, and dialog
-auto-dismissal. The one divergence:
-`AbortSignal` is advertised but silently ignored on the Python `-py` backends.
+auto-dismissal. The divergences:
+`AbortSignal` is advertised but silently ignored on the Python `-py` backends,
+and remote-attach backends never override the browser's user-agent — the
+attached browser's honest UA and client hints pass through.
 
-> The `-py` backends are disabled by default, as they ship as parity references
-> for the Python bridge contract and as templates for authoring your own
-> Python-based backends.
+> The `-py` backends are not registered by default — they ship as parity
+> references for the Python bridge contract and as templates for authoring
+> your own Python-based backends. To use one, name it in `browser.plugins[]`
+> and select it with `strategy: "chromium-py"` on `browser-navigate`; the
+> worked registration example lives in
+> [`contributed/README.md`](https://github.com/coreyryanhanson/pi-lean-dimension/blob/main/packages/pi-lean-portal/contributed/README.md)
+> ("Shipped `-py` backends"). They need Playwright installed inside
+> `backends/python-base/.venv`, and no `pythonPath`.
 
 ### How Plugin Selection Works
 

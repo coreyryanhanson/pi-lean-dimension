@@ -14,8 +14,8 @@
  * `npm test` behind the browser-absent skip gate, like chromium.test.ts.
  *
  * The headless test browser reports a HeadlessChrome UA, which passes
- * through unoverridden (overrideUserAgent=false) — this exercises the
- * no-override path, not headed realism.
+ * through unoverridden (attach backends set no user-agent) — this exercises
+ * the no-override path, not headed realism.
  */
 
 import { existsSync } from "node:fs";

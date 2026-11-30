@@ -1,5 +1,5 @@
-# Reference environment for the chromium-remote and firefox-remote backends
-# (design: docs/cdp-attach-remote-browser.md). Host-side port bindings control
+# Reference environment for the chromium-remote and firefox-remote backends.
+# Host-side port bindings control
 # exposure — keep the attach port (CDP / connect ws endpoint) on the narrowest
 # interface that the agent can reach (loopback for host-local agents, the
 # VM-facing IP for a Firecracker VM), and noVNC on loopback unless you

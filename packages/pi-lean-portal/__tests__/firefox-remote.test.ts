@@ -2,7 +2,7 @@
  * firefox-remote integration — real connect-protocol attach, env-gated.
  *
  * The contract + persistence suites always attach to a locally launched
- * headless `firefox.launchServer` (spike-verified pairing, the same
+ * headless `firefox.launchServer` (the same
  * `_sharedBrowser` flag the sidecar passes) — no Docker, no display —
  * because their fixtures are test servers bound to loopback, unreachable
  * from a browser living in a container. Set FIREFOX_REMOTE_ENDPOINT
@@ -15,8 +15,9 @@
  * `npm test` behind the browser-absent skip gate, like firefox.test.ts.
  *
  * Headless reports a normal Firefox UA (no Headless token in Firefox), so
- * the no-override path (overrideUserAgent=false) is exercised realistically,
- * unlike the chromium-remote suite whose HeadlessChrome UA is synthetic.
+ * the no-override path (attach backends set no user-agent) is exercised
+ * realistically, unlike the chromium-remote suite whose HeadlessChrome UA
+ * is synthetic.
  *
  * Teardown is not mechanical: the plugin's `browser.close()` is by design
  * inert over connect (`ignoreStopAndKill` in the server dispatcher — the
@@ -43,7 +44,7 @@ const EXTERNAL_ENDPOINT = process.env.FIREFOX_REMOTE_ENDPOINT;
 const WS_PATH = "/firefox";
 
 // _sharedBrowser is not public API surface on the pinned playwright
-// (underscore option, spike item 3) — hence the cast. This is the same
+// (underscore option) — hence the cast. This is the same
 // flag the sidecar passes; the ownership test below pins its behavior
 // against playwright drift.
 const LAUNCH_OPTS = {

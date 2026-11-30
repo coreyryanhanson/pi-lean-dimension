@@ -204,13 +204,25 @@ describe("loadFullConfig().browser", () => {
 // ─── Default plugin fallback ───────────────────────────────────────
 
 describe("loadFullConfig().plugins default fallback", () => {
-	it("returns the four shipped backends when browser.plugins is absent", () => {
+	it("returns the two launch backends when browser.plugins is absent", () => {
 		// No settings files → default fallback branch in parsePluginConfig fires.
 		mockNoSettings();
 		const { plugins, errors } = loadFullConfig().plugins;
 		expect(errors).toEqual([]);
 		const names = plugins.map((p) => p.name);
-		expect(names).toEqual(["chromium", "firefox", "chromium-py", "firefox-py"]);
+		expect(names).toEqual(["chromium", "firefox"]);
+	});
+
+	it("does NOT include -py or remote backends in the default fallback", () => {
+		// The parity-reference -py backends and the remote-attach backends are
+		// opt-in: users name them in browser.plugins[].
+		mockNoSettings();
+		const { plugins } = loadFullConfig().plugins;
+		const names = plugins.map((p) => p.name);
+		expect(names).not.toContain("chromium-py");
+		expect(names).not.toContain("firefox-py");
+		expect(names).not.toContain("chromium-remote");
+		expect(names).not.toContain("firefox-remote");
 	});
 
 	it("does NOT include stealth backends (camoufox-py / stealth-py) in the default fallback", () => {
@@ -299,7 +311,7 @@ describe("loadPluginConfigFromFile()", () => {
 		);
 		expect(errors).toEqual([]);
 		const names = plugins.map((p) => p.name);
-		expect(names).toEqual(["chromium", "firefox", "chromium-py", "firefox-py"]);
+		expect(names).toEqual(["chromium", "firefox"]);
 	});
 
 	it("falls back to default plugins when settings file is empty", () => {
@@ -313,7 +325,7 @@ describe("loadPluginConfigFromFile()", () => {
 		const { plugins, errors } = loadPluginConfigFromFile("/tmp/empty.json");
 		expect(errors).toEqual([]);
 		const names = plugins.map((p) => p.name);
-		expect(names).toEqual(["chromium", "firefox", "chromium-py", "firefox-py"]);
+		expect(names).toEqual(["chromium", "firefox"]);
 	});
 
 	it("is one-shot with no caching (consecutive calls read the file each time)", () => {

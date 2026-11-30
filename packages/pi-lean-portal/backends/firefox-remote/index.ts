@@ -16,15 +16,6 @@
  * A sidecar without that flag would wipe the agent's contexts (pages
  * included) the moment the connection drops.
  *
- * Profile isolation: every agent context is a fresh `newContext` carrying
- * per-profile `storageState` — the plugin's first-class persistence layer is
- * the sole cookie authority, and the container keeps no cookie store of its
- * own.
- *
- * Swap path: the contract is any `firefox.launchServer({ wsPath })` endpoint,
- * so a user's own local launch is a supported no-container configuration —
- * forgoing isolation and noVNC.
- *
  * No default context: nothing is ever exposed as a browser context at boot —
  * the noVNC "Agent not connected" notice is the sidecar's own page on the
  * sidecar's own connection, not a browser context, so it survives every

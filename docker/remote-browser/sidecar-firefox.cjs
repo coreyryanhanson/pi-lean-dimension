@@ -52,9 +52,8 @@ const wsPath = process.env.WS_PATH || "/firefox";
 			// With it, contexts survive disconnect exactly as over CDP,
 			// while browser.close() stays connection-only (ignoreStopAndKill
 			// holds in both modes). Underscore option = pinned-1.65.1
-			// internal surface, verified at build time and pinned by the
-			// integration suite; the connect version-gate fences drift
-			// regardless.
+			// internal surface, pinned by the integration suite; the connect
+			// version-gate fences drift regardless.
 			_sharedBrowser: true,
 		});
 		// launchServer emits "close" when the browser process dies — exit

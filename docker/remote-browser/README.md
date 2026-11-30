@@ -51,8 +51,8 @@ no-container swap paths: a user's own
 needs no container at all — forgoing isolation and noVNC while keeping the
 curated launch by construction.
 
-This recipe exists because the flag and isolation details below are easy to
-get wrong and expensive to re-derive.
+These recipes are exercised manually; CI covers only the Playwright version
+lockstep (`playwright-pin.test.ts`), not image builds or container boot.
 
 ## Run it
 

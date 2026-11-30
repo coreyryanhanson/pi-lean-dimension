@@ -8,6 +8,16 @@
  * Registration is opt-in via `browser.plugins[]` with `config.endpoint`;
  * attach backends are never in the default fallback list, so a user without
  * a running container never registers one.
+ *
+ * Profile isolation: every agent context is a fresh `newContext` carrying
+ * per-profile `storageState` — the plugin's first-class persistence layer is
+ * the sole cookie authority, and the container keeps no cookie store of its
+ * own.
+ *
+ * Swap path: the contract is any endpoint the engine's attach call accepts
+ * (CDP `--remote-debugging-port` for chromium, `firefox.launchServer({ wsPath })`
+ * for firefox), so a user's own local launch is a supported no-container
+ * configuration — forgoing isolation and noVNC.
  */
 
 import type { Browser } from "playwright";
@@ -34,22 +44,11 @@ export const CONNECT_TIMEOUT_MS = 15_000;
 // Repo URL, not a repo-relative path: the backend ships in the npm tarball
 // while the recipe stays repo-only, so a relative path would be a broken
 // pointer for npm users.
-const REMOTE_RECIPE_URL =
+export const REMOTE_RECIPE_URL =
 	"https://github.com/coreyryanhanson/pi-lean-dimension/tree/main/docker/remote-browser";
 
 export abstract class RemoteAttachPluginBase extends PlaywrightPluginBase {
-	// The attached headed browser has an honest UA with matching client
-	// hints; forcing any string over it is a bot tell (navigator.userAgent
-	// would diverge from the same browser's own Sec-CH-UA/userAgentData).
-	protected readonly overrideUserAgent = false;
-
 	protected _endpoint: string | undefined;
-
-	// Compiler-required abstract member; dead code for this family — the
-	// base never consults it while overrideUserAgent is false.
-	protected get userAgent(): string {
-		return "";
-	}
 
 	// The InstallError path is unreachable for attach (connect failures do
 	// not match the base's launch-error regex), so this hint is dead weight —

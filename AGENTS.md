@@ -76,7 +76,7 @@ pi-lean-dimension/                       (monorepo root)
 
 Portal dispatches through a `PluginRegistry` + typed `BrowserPlugin` interface; `web-fetch` is stateless. All backends implement the same 18-method interface, so the 12 browser tools are backend-agnostic.
 
-**Shipped backends (config-driven):** `chromium` (Node, enabled), `firefox` (Node, enabled), `chromium-py` (Python, disabled), `firefox-py` (Python, disabled). User-installed stealth backends (e.g. Camoufox) are never shipped, never auto-downloaded, and loaded only when explicitly listed with an absolute `pythonPath` — see `packages/pi-lean-portal/AGENTS.md` ("Stealth backends") and `packages/pi-lean-portal/contributed/README.md`.
+**Shipped backends (config-driven):** `chromium` (Node, enabled), `firefox` (Node, enabled), `chromium-py` (Python, opt-in), `firefox-py` (Python, opt-in) — the `-py` parity backends and the remote-attach backends are never registered by default; users name them in `browser.plugins[]`. User-installed stealth backends (e.g. Camoufox) are never shipped, never auto-downloaded, and loaded only when explicitly listed with an absolute `pythonPath` — see `packages/pi-lean-portal/AGENTS.md` ("Stealth backends") and `packages/pi-lean-portal/contributed/README.md`.
 
 > For the `BrowserPlugin` method list, router dispatch, the status bar `browser` slot, profile/cookie persistence, guides, key-tools table, engine parity, snapshot cache, nav-settle, bot-detection tiers, `browser-inspect` internals, the `backends/` vs `core/` boundary, and the full constraints & debt list, see [`packages/pi-lean-portal/AGENTS.md`](packages/pi-lean-portal/AGENTS.md). The search-owned `search` status bar slot is documented in [`packages/pi-lean-search/AGENTS.md`](packages/pi-lean-search/AGENTS.md).
 
@@ -117,9 +117,9 @@ Co-activation with `web-search` is **portal-owned**: each `/web on|off|learn` ha
 
 | Category | Location | Files (~) | Tests (~) | Requires browser? |
 |----------|----------|-----------|-----------|-------------------|
-| Portal structural | `pi-lean-portal/__tests__/` + package root (`ship-manifest`) | 30 | ~721 | No |
+| Portal structural | `pi-lean-portal/__tests__/` + package root (`ship-manifest`) | 34 | ~775 | No |
 | Python bridge unit | `pi-lean-portal/backends/python-base/tests/` | 6 | 253 | No (pytest only) |
-| Portal contract/backend | `pi-lean-portal/__tests__/` | 8 | varies | Per-backend (auto-skip) |
+| Portal contract/backend | `pi-lean-portal/__tests__/` | 10 | varies | Per-backend (auto-skip) |
 | MiniWoB behavioral | `bench/miniwob/suites/` | 8 | 130 tasks × 4 + user-backends + smoke* | Chromium + Firefox + Python + MiniWoB content |
 | Search | `pi-lean-search/` | 2 | 35 | No |
 | Host structural | `pi-lean-host/__tests__/` | 43 | ~1060 | No |
