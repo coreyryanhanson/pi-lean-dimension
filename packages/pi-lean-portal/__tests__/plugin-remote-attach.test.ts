@@ -38,6 +38,7 @@ interface EngineRow {
 	connectCauses: string[];
 	makeConnectError: (cause: string) => Error;
 	assertCapabilities: (capabilities: PluginCapabilities) => void;
+	expectLocalNetworkAccess: boolean;
 	version: string;
 }
 
@@ -59,6 +60,7 @@ const rows: EngineRow[] = [
 			expect(capabilities.engine).toBe("chromium");
 			expect(capabilities.attach).toBe(true);
 		},
+		expectLocalNetworkAccess: true,
 		version: "156.0.8078.114",
 	},
 	{
@@ -77,6 +79,7 @@ const rows: EngineRow[] = [
 			expect(capabilities.engine).toBe("firefox");
 			expect(capabilities.attach).toBe(true);
 		},
+		expectLocalNetworkAccess: false,
 		version: "159.0",
 	},
 ];
@@ -98,11 +101,11 @@ beforeEach(() => {
 });
 
 describe.each(rows)("$id statics", (row) => {
-	it("uses the base's pass-through UA default and opts out of local-network-access", () => {
+	it("uses the base's pass-through UA default and per-engine local-network-access", () => {
 		const plugin = new row.Plugin();
 		const p = plugin as unknown as Record<string, unknown>;
 		expect(p["effectiveUserAgent"]).toBeUndefined();
-		expect(p["localNetworkAccess"]).toBe(false);
+		expect(p["localNetworkAccess"]).toBe(row.expectLocalNetworkAccess);
 	});
 
 	it("reports engine capabilities", () => {

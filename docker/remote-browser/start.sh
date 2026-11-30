@@ -109,6 +109,6 @@ NOVNC_PID=$!
 
 echo "[start] ready — attach endpoint on ${ATTACH_PORT}, noVNC on ${NOVNC_PORT}"
 
-wait -n "${CHROME_PID}"
+wait -n "${CHROME_PID}" || true
 echo "[start] browser exited — shutting down" >&2
 exit 1

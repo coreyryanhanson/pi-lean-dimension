@@ -101,7 +101,9 @@
   and the remote-browser image must agree on major.minor, while patch drift is
   harmless by protocol. The image's `PLAYWRIGHT_VERSION` ARG stays patch-exact
   for reproducible builds; `playwright-pin.test.ts` enforces the major.minor
-  lockstep.
+  lockstep. Upgrading an existing checkout requires re-running `/web install`
+  once (browser binaries are revision-keyed and `.npmrc` skips downloads
+  during install).
 
 ### Fixed
 

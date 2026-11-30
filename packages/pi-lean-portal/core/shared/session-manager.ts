@@ -130,6 +130,10 @@ class SessionManager {
 				return "PW";
 			case "firefox":
 				return "FF";
+			case "chromium-remote":
+				return "CR";
+			case "firefox-remote":
+				return "FR";
 			default:
 				// Return up to 3 uppercase chars for custom plugins
 				return pluginName.slice(0, 3).toUpperCase();

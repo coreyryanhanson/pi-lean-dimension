@@ -34,6 +34,9 @@ export class ChromiumRemotePlugin extends RemoteAttachPluginBase {
 	readonly name = "chromium-remote";
 	readonly capabilities = REMOTE_ATTACH_CAPABILITIES;
 
+	/** Chrome 138+ gates public -> localhost fetches; same grant as local chromium. */
+	protected readonly localNetworkAccess = true;
+
 	protected override readonly connectErrorRe = CONNECT_ERROR_RE;
 
 	protected async connect(endpoint: string): Promise<Browser> {
