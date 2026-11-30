@@ -13,13 +13,6 @@
  * per-profile `storageState` — the plugin's first-class persistence layer is
  * the sole cookie authority, and the container keeps no cookie store of its
  * own.
- *
- * Swap path: the contract is any endpoint the engine's attach call accepts
- * (CDP `--remote-debugging-port` for chromium; for firefox, a user's own
- * `firefox.launchServer({ wsPath })` with `_sharedBrowser: true` — without
- * that flag the launchServer wipes agent contexts when the connection
- * drops), so a user's own local launch is a supported no-container
- * configuration — forgoing isolation and noVNC.
  */
 
 import type { Browser } from "playwright";
@@ -51,13 +44,6 @@ export const REMOTE_RECIPE_URL =
 
 export abstract class RemoteAttachPluginBase extends PlaywrightPluginBase {
 	protected _endpoint: string | undefined;
-
-	// The InstallError path is unreachable for attach (connect failures do
-	// not match the base's launch-error regex), so this hint is dead weight —
-	// kept honest with a container-specific string in case it ever surfaces.
-	protected get installHint(): string {
-		return `Start the browser container; see ${REMOTE_RECIPE_URL}`;
-	}
 
 	/**
 	 * Connect failures classify themselves on the socket-error family.

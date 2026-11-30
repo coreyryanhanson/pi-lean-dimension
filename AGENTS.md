@@ -156,17 +156,21 @@ run only hits structural; push/PR always runs both
   is toggled on.
 
 1. **Checkout** + **Setup Node.js 22** + `npm ci`
-2. **Install Playwright Chromium** (drives Node chromium +
-   chromium-py suites)
-3. **Install Playwright Firefox** (drives Node firefox +
-   firefox-py suites)
-4. **Setup Python 3.12 + venv** with `playwright` pip package
+2. **Install Playwright Chromium** (drives Node chromium,
+   chromium-py, and chromium-remote suites)
+3. **Install Playwright Firefox** (drives Node firefox,
+   firefox-py, and firefox-remote suites)
+4. **Run remote-attach contract suites** via `npx vitest run`
+   (`chromium-remote.test.ts` + `firefox-remote.test.ts` —
+   excluded from `test:ci` by their engine prefixes; attach to
+   locally launched browsers, no Docker required)
+5. **Setup Python 3.12 + venv** with `playwright` pip package
    (drives chromium-py + firefox-py suites)
-5. **Clone MiniWoB++ content** via `npm run setup:miniwob`
-6. **Run all MiniWoB browser tests** via `npm run test:miniwob`
+6. **Clone MiniWoB++ content** via `npm run setup:miniwob`
+7. **Run all MiniWoB browser tests** via `npm run test:miniwob`
    (runs `bench/miniwob/suites/`, covering all 8 suite
    files)
-7. **Upload test artifacts on failure** (vitest output, Playwright
+8. **Upload test artifacts on failure** (vitest output, Playwright
    traces)
 
 **Auto-skip gates:** each suite file auto-skips when its browser prereqs are absent — see [`bench/AGENTS.md`](bench/AGENTS.md). This keeps `npm test` / `npm run test:ci` green in bare CI without path-filtering logic.

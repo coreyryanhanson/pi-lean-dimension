@@ -43,7 +43,7 @@ on:
   workflow_dispatch:
     inputs:
       miniwob:
-        description: "Run MiniWoB baseline browser tests (chromium, firefox, python bridges)"
+        description: "Run MiniWoB browser tests (chromium, firefox, python)"
         type: boolean
         default: false
       contributed:
@@ -106,7 +106,9 @@ jobs:
     needs: structural
     # On push/PR always run (existing behaviour).  On workflow_dispatch only
     # when the "miniwob" input is toggled on.
-    if: github.event_name != 'workflow_dispatch' || github.event.inputs.miniwob == 'true'
+    if: >-
+      ${{ github.event_name != 'workflow_dispatch' ||
+      github.event.inputs.miniwob == 'true' }}
 
     # Auto-skips individual backends when their prerequisites are absent.
 
@@ -129,6 +131,16 @@ jobs:
       - name: Install Playwright browsers (firefox)
         run: npx playwright install --with-deps firefox
 
+      # The remote-attach contract suites are excluded from test:ci by
+      # their chromium*/firefox* prefixes; run them explicitly here where
+      # the browser binaries above already exist (local launchServer/CDP
+      # attach — no Docker required).
+      - name: Run remote-attach contract suites
+        run: |
+          npx vitest run \
+            packages/pi-lean-portal/__tests__/chromium-remote.test.ts \
+            packages/pi-lean-portal/__tests__/firefox-remote.test.ts
+
       - name: Setup Python 3.12
         uses: actions/setup-python@v5
         with:
@@ -137,8 +149,10 @@ jobs:
       - name: Setup Python venv for bridge backends
         run: |
           python3 -m venv packages/pi-lean-portal/backends/python-base/.venv
-          packages/pi-lean-portal/backends/python-base/.venv/bin/pip install --quiet playwright
-          packages/pi-lean-portal/backends/python-base/.venv/bin/python -m playwright install chromium firefox
+          packages/pi-lean-portal/backends/python-base/.venv/bin/pip install \
+            --quiet playwright
+          packages/pi-lean-portal/backends/python-base/.venv/bin/python -m \
+            playwright install chromium firefox
 
       - name: Setup MiniWoB++ content
         run: npm run setup:miniwob
@@ -168,7 +182,9 @@ jobs:
   contributed:
     name: Contributed backends (Camoufox)
     runs-on: ubuntu-latest
-    if: github.event_name == 'workflow_dispatch' && github.event.inputs.contributed == 'true'
+    if: >-
+      ${{ github.event_name == 'workflow_dispatch' &&
+      github.event.inputs.contributed == 'true' }}
     needs: structural
 
     steps:
@@ -216,12 +232,13 @@ jobs:
       - name: Create user-backends hierarchy and install Camoufox
         run: |
           mkdir -p ~/.pi/agent/pi-lean-portal/user-backends/camoufox-py
-          python3 -m venv ~/.pi/agent/pi-lean-portal/user-backends/camoufox-py/.venv
+          VENV=~/.pi/agent/pi-lean-portal/user-backends/camoufox-py/.venv
+          python3 -m venv "$VENV"
           PIN_JSON="packages/pi-lean-portal/contributed/camoufox-py/pin.json"
           PACKAGE_SPEC="$(jq -r '.package' "$PIN_JSON")"
           BINARY_REF="$(jq -r '.binary' "$PIN_JSON")"
-          ~/.pi/agent/pi-lean-portal/user-backends/camoufox-py/.venv/bin/pip install --quiet "$PACKAGE_SPEC"
-          ~/.pi/agent/pi-lean-portal/user-backends/camoufox-py/.venv/bin/python -m camoufox fetch "$BINARY_REF"
+          "$VENV/bin/pip" install --quiet "$PACKAGE_SPEC"
+          "$VENV/bin/python" -m camoufox fetch "$BINARY_REF"
 
       - name: Copy Camoufox bridge template to user-backends
         run: |

@@ -15,8 +15,7 @@ ATTACH_PORT="${ATTACH_PORT:-9222}"
 # Host-header guard would refuse VM-facing clients — see sidecar-firefox.cjs.)
 ATTACH_INTERNAL_PORT="${ATTACH_INTERNAL_PORT:-9300}"
 # Sidecar selection: each image bakes its own SIDECAR env (sidecar-firefox.cjs
-# in the firefox image); unset means the chromium sidecar, so the landed
-# chromium container behaves exactly as before.
+# in the firefox image); unset means the chromium sidecar.
 SIDECAR="${SIDECAR:-sidecar.cjs}"
 NOVNC_PORT="${NOVNC_PORT:-7900}"
 TZ="${TZ:-UTC}"

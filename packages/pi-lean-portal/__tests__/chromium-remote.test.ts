@@ -11,7 +11,8 @@
  *
  * Naming: the "chromium" prefix keeps this file out of the structural CI job
  * (test:ci excludes chromium*-prefixed test files); it runs under the full
- * `npm test` behind the browser-absent skip gate, like chromium.test.ts.
+ * `npm test` behind the browser-absent skip gate, like chromium.test.ts, and
+ * the miniwob CI job runs it explicitly after installing browser binaries.
  *
  * The headless test browser reports a HeadlessChrome UA, which passes
  * through unoverridden (attach backends set no user-agent) — this exercises

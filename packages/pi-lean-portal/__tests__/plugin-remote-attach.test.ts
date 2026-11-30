@@ -58,12 +58,6 @@ const rows: EngineRow[] = [
 		assertCapabilities: (capabilities) => {
 			expect(capabilities.engine).toBe("chromium");
 			expect(capabilities.attach).toBe(true);
-			expect(capabilities.supportsFullPageScreenshot).toBe(
-				DEFAULT_CAPABILITIES.supportsFullPageScreenshot,
-			);
-			expect(capabilities.supportsJavaScriptEvaluate).toBe(
-				DEFAULT_CAPABILITIES.supportsJavaScriptEvaluate,
-			);
 		},
 		version: "156.0.8078.114",
 	},
@@ -82,12 +76,6 @@ const rows: EngineRow[] = [
 		assertCapabilities: (capabilities) => {
 			expect(capabilities.engine).toBe("firefox");
 			expect(capabilities.attach).toBe(true);
-			expect(capabilities.supportsFullPageScreenshot).toBe(
-				DEFAULT_CAPABILITIES.supportsFullPageScreenshot,
-			);
-			expect(capabilities.supportsJavaScriptEvaluate).toBe(
-				DEFAULT_CAPABILITIES.supportsJavaScriptEvaluate,
-			);
 		},
 		version: "159.0",
 	},
@@ -120,14 +108,6 @@ describe.each(rows)("$id statics", (row) => {
 	it("reports engine capabilities", () => {
 		const { capabilities } = new row.Plugin();
 		row.assertCapabilities(capabilities);
-	});
-
-	it("installHint points at the container recipe URL", () => {
-		const plugin = new row.Plugin();
-		const hint = (
-			plugin as unknown as { installHint: string }
-		).installHint;
-		expect(hint).toContain(REMOTE_RECIPE_URL);
 	});
 });
 

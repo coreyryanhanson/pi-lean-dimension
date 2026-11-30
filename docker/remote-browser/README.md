@@ -1,7 +1,7 @@
 # remote-browser — reference environments for the remote backends
 
 A headed browser (Chromium or Firefox) with its own virtual display, exposing
-two channels:
+three channels:
 
 - **The attach endpoint** — what the plugin's `chromium-remote` (CDP, port
   9222) or `firefox-remote` (Playwright connect ws, port 9223) backend

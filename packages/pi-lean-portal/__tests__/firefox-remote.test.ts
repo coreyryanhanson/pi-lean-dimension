@@ -12,7 +12,8 @@
  *
  * Naming: the "firefox" prefix keeps this file out of the structural CI job
  * (test:ci excludes firefox*-prefixed test files); it runs under the full
- * `npm test` behind the browser-absent skip gate, like firefox.test.ts.
+ * `npm test` behind the browser-absent skip gate, like firefox.test.ts, and
+ * the miniwob CI job runs it explicitly after installing browser binaries.
  *
  * Headless reports a normal Firefox UA (no Headless token in Firefox), so
  * the no-override path (attach backends set no user-agent) is exercised
