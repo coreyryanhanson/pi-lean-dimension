@@ -157,9 +157,10 @@ export abstract class PlaywrightPluginBase implements BrowserPlugin {
 	/**
 	 * In-flight lazy init, memoised so concurrent first navigates share one
 	 * launch instead of racing duplicate launches (the loser would be an
-	 * orphaned browser/connection that cleanupAll never closes).
+	 * orphaned browser/connection that cleanupAll never closes). Resolves
+	 * to the launched browser.
 	 */
-	private _browserInit: Promise<void> | null = null;
+	private _browserInit: Promise<Browser> | null = null;
 
 	/** Cached user-agent string after dynamic capture (Firefox) */
 	private _cachedUA: string | null = null;
@@ -191,9 +192,8 @@ export abstract class PlaywrightPluginBase implements BrowserPlugin {
 			} catch {
 				/* browser may already be closed */
 			}
-			this._browser = null;
 		}
-		this._browserInit = null;
+		this._clearBrowser();
 	}
 
 	// ── Internal helpers ───────────────────────────────────────
@@ -228,11 +228,27 @@ export abstract class PlaywrightPluginBase implements BrowserPlugin {
 	}
 
 	/**
-	 * Launch the shared browser and attach its disconnect recovery.
-	 * Runs at most once at a time via the `_browserInit` memo; a failure
-	 * clears the memo so the next navigate can retry.
+	 * Drop the shared browser and the init memo together — the two fields
+	 * are one invariant, so they are only ever cleared here.
 	 */
-	private async _launchAndAttach(): Promise<void> {
+	private _clearBrowser(): void {
+		this._browser = null;
+		this._browserInit = null;
+	}
+
+	/**
+	 * Get the shared browser, launching it at most once (single-flight via
+	 * the `_browserInit` memo).
+	 */
+	private _ensureBrowser(): Promise<Browser> {
+		return (this._browserInit ??= this._launchAndAttach());
+	}
+
+	/**
+	 * Launch the shared browser, store it, and attach its disconnect
+	 * recovery. A failure clears the memo so the next navigate can retry.
+	 */
+	private async _launchAndAttach(): Promise<Browser> {
 		try {
 			const browser = await this._launchWithHint();
 			this._browser = browser;
@@ -254,18 +270,17 @@ export abstract class PlaywrightPluginBase implements BrowserPlugin {
 					this._elementCache.delete(tid);
 				}
 				this._pages.clear();
-				this._browser = null;
-				this._browserInit = null;
+				this._clearBrowser();
 			};
 			browser.on("disconnected", onDisconnected);
 
 			// UA capture at first launch (Firefox opt-in)
 			if (this.captureUserAgent) {
-				await this._captureUA();
+				await this._captureUA(browser);
 			}
+			return browser;
 		} catch (err: unknown) {
-			this._browser = null;
-			this._browserInit = null;
+			this._clearBrowser();
 			throw err;
 		}
 	}
@@ -275,11 +290,11 @@ export abstract class PlaywrightPluginBase implements BrowserPlugin {
 	 * Called once at lazy browser init when `captureUserAgent` is true.
 	 * Silently falls back to `this.userAgent` on failure.
 	 */
-	private async _captureUA(): Promise<void> {
+	private async _captureUA(browser: Browser): Promise<void> {
 		if (this._cachedUA) return;
 		let page: Page | undefined;
 		try {
-			page = await this._browser!.newPage();
+			page = await browser.newPage();
 			this._cachedUA = (await page.evaluate(() => navigator.userAgent)) as string;
 		} catch {
 			// Swallow — fallback to this.userAgent
@@ -366,10 +381,7 @@ export abstract class PlaywrightPluginBase implements BrowserPlugin {
 	): Promise<BrowserContext> {
 		// Lazy-init the shared browser (single-flight: concurrent callers
 		// await the same memoised init instead of launching twice)
-		if (!this._browser) {
-			this._browserInit ??= this._launchAndAttach();
-			await this._browserInit;
-		}
+		const browser = await this._ensureBrowser();
 
 		const contextOptions: Record<string, unknown> = {
 			viewport: { width: 1280, height: 720 },
@@ -386,8 +398,6 @@ export abstract class PlaywrightPluginBase implements BrowserPlugin {
 			contextOptions.storageState = storageState;
 		}
 
-		// Local alias: the await above invalidates `this._browser` narrowing
-		const browser = this._browser!;
 		const context = await browser.newContext(contextOptions);
 
 		// Grant LNA context-wide so pages can reach local helper servers

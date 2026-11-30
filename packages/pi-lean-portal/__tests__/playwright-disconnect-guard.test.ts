@@ -22,7 +22,8 @@ type FakeBrowser = Browser & EventEmitter;
 type PluginInternals = {
 	getOrCreateContext(taskId: string): Promise<unknown>;
 	_browser: FakeBrowser | null;
-	_browserInit: Promise<void> | null;
+	_browserInit: Promise<Browser> | null;
+	_clearBrowser(): void;
 	_pages: Map<string, unknown>;
 };
 
@@ -79,6 +80,8 @@ describe("stale-disconnect identity guard", () => {
 
 		expect(sessionManager.getSession("t1")?.crashed).toBe(true);
 		expect(p._browser).toBeNull();
+		// The init memo clears with the browser — one helper owns that pair.
+		expect(p._browserInit).toBeNull();
 	});
 
 	it("a stale disconnect from a replaced browser leaves the live browser and its sessions untouched", async () => {
@@ -89,10 +92,8 @@ describe("stale-disconnect identity guard", () => {
 		const first = browsers[0]!;
 		// Simulate what cleanupAll / reconnect does: the old browser is
 		// retired and a new one becomes the shared instance before the old
-		// socket's disconnect event is delivered. Both fields must clear —
-		// `_browser === null` must imply the init memo is gone too.
-		p._browser = null;
-		p._browserInit = null;
+		// socket's disconnect event is delivered.
+		p._clearBrowser();
 		sessionManager.createSession("t2", "test-guard");
 		await p.getOrCreateContext("t2");
 		const second = browsers[1]!;
