@@ -177,13 +177,13 @@ export class PluginRegistry {
 		enabled: boolean;
 		capabilities: PluginCapabilities;
 	}> {
-		return this.orderedNames.map((name) => {
-			const entry = this.entries.get(name)!;
-			return {
-				name,
-				enabled: entry.enabled,
-				capabilities: entry.plugin.capabilities,
-			};
+		// Seeded names may never register (failed async import), so skip
+		// entry-less names instead of crashing /web status.
+		return this.orderedNames.flatMap((name) => {
+			const entry = this.entries.get(name);
+			return entry
+				? [{ name, enabled: entry.enabled, capabilities: entry.plugin.capabilities }]
+				: [];
 		});
 	}
 

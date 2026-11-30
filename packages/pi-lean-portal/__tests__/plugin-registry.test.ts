@@ -271,6 +271,15 @@ describe("PluginRegistry.availableAll", () => {
 			{ name: "firefox", enabled: false, capabilities: p2.capabilities },
 		]);
 	});
+
+	it("skips seeded names that never registered", () => {
+		registry.seedOrder(["chromium", "ghost"]);
+		const p1 = new MockPlugin("chromium");
+		registry.register(p1, makeConfig({ name: "chromium" }));
+		expect(registry.availableAll()).toEqual([
+			{ name: "chromium", enabled: true, capabilities: p1.capabilities },
+		]);
+	});
 });
 
 // ─── PluginRegistry.resolveStrategy ──────────────────────────────
