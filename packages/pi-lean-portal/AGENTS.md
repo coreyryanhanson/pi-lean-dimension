@@ -58,12 +58,11 @@ else started, and `firefox-remote` (`backends/firefox-remote/`), which
 attaches over Playwright's connect protocol to a Playwright-launched Firefox
 (CDP is Chromium-only). Shared attach logic lives in
 `backends/playwright-base/remote-attach.ts`. Both normally target a visual-browsing container under
-`docker/remote-browser/` (repo-only recipes, not shipped). That is the
-reversal note's "real consumer" with the attach direction reversed: there,
-the portal's browser would have served an external client; here, the plugin
-is the client attaching to someone else's browser. Registration is opt-in
-via `browser.plugins[]` with `config.endpoint` — see the portal README's
-configuration section.
+`docker/remote-browser/` (repo-only recipes, not shipped). The plugin is
+always the client here: it attaches to a browser someone else started; the
+portal never serves its own browser to an external client. Registration is
+opt-in via `browser.plugins[]` with `config.endpoint` — see the portal
+README's configuration section.
 
 ## Stealth backends (user-managed)
 

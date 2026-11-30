@@ -18,10 +18,10 @@ const { firefox } = require("playwright");
 // human's target is the agent's task window, created at the agent's first
 // navigate; until then the human sees the boot notice this sidecar opens on
 // its own connection below.
-// CDP_INTERNAL_PORT is start.sh's existing name — one name for the
-// internal ws port across both engines, so the socat bridge target and
-// this listener can never drift apart.
-const wsPort = Number(process.env.CDP_INTERNAL_PORT || "9300");
+// ATTACH_INTERNAL_PORT is the shared internal-ws-port name across both
+// engines, so the socat bridge target and this listener can never drift
+// apart.
+const wsPort = Number(process.env.ATTACH_INTERNAL_PORT || "9300");
 const wsPath = process.env.WS_PATH || "/firefox";
 
 (async () => {

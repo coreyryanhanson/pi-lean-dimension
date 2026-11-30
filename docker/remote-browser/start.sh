@@ -8,12 +8,12 @@ set -euo pipefail
 
 SCREEN_W="${SCREEN_W:-1600}"
 SCREEN_H="${SCREEN_H:-1000}"
-CDP_PORT="${CDP_PORT:-9222}"
+ATTACH_PORT="${ATTACH_PORT:-9222}"
 # The internal listener is unreachable from outside the container's netns —
-# socat exposes it on CDP_PORT. (chromium: Playwright's DevTools
+# socat exposes it on ATTACH_PORT. (chromium: Playwright's DevTools
 # binds 127.0.0.1; firefox: launchServer binds 0.0.0.0, because its loopback
 # Host-header guard would refuse VM-facing clients — see sidecar-firefox.cjs.)
-CDP_INTERNAL_PORT="${CDP_INTERNAL_PORT:-9300}"
+ATTACH_INTERNAL_PORT="${ATTACH_INTERNAL_PORT:-9300}"
 # Sidecar selection: each image bakes its own SIDECAR env (sidecar-firefox.cjs
 # in the firefox image); unset means the chromium sidecar, so the landed
 # chromium container behaves exactly as before.
@@ -77,34 +77,38 @@ cleanup() {
 	rm -f "${VNC_PWFILE}"
 	wait 2>/dev/null || true
 }
+# SOCAT_PID/NOVNC_PID are assigned only after the readiness loop below; init
+# them so a TERM during boot cannot hit set -u inside the trap.
+SOCAT_PID=""
+NOVNC_PID=""
 trap cleanup TERM INT
 
 # Ready means the sidecar's browser answers on its internal port (the ws
 # connect endpoint for firefox, CDP for chromium). socat starts only after
 # this wait: before the browser is up, the published port stays a clean
 # ECONNREFUSED instead of masquerading as a broken endpoint.
-CDP_READY=0
+ATTACH_READY=0
 for _ in $(seq 1 30); do
-	if exec 3<>/dev/tcp/127.0.0.1/"${CDP_INTERNAL_PORT}" 2>/dev/null; then
+	if exec 3<>/dev/tcp/127.0.0.1/"${ATTACH_INTERNAL_PORT}" 2>/dev/null; then
 		exec 3>&- 3<&- || true
-		CDP_READY=1
+		ATTACH_READY=1
 		break
 	fi
 	sleep 1
 done
-if [ "${CDP_READY}" -ne 1 ]; then
-	echo "[start] the sidecar's attach endpoint did not come up on ${CDP_INTERNAL_PORT} — the browser likely failed to launch; check sidecar output above" >&2
+if [ "${ATTACH_READY}" -ne 1 ]; then
+	echo "[start] the sidecar's attach endpoint did not come up on ${ATTACH_INTERNAL_PORT} — the browser likely failed to launch; check sidecar output above" >&2
 	exit 1
 fi
 
-socat TCP-LISTEN:"${CDP_PORT}",fork,reuseaddr,bind=0.0.0.0 \
-	TCP4:127.0.0.1:"${CDP_INTERNAL_PORT}" &
+socat TCP-LISTEN:"${ATTACH_PORT}",fork,reuseaddr,bind=0.0.0.0 \
+	TCP4:127.0.0.1:"${ATTACH_INTERNAL_PORT}" &
 SOCAT_PID=$!
 
 websockify --web /usr/share/novnc "${NOVNC_PORT}" localhost:5900 &
 NOVNC_PID=$!
 
-echo "[start] ready — attach endpoint on ${CDP_PORT}, noVNC on ${NOVNC_PORT}"
+echo "[start] ready — attach endpoint on ${ATTACH_PORT}, noVNC on ${NOVNC_PORT}"
 
 wait -n "${CHROME_PID}"
 echo "[start] browser exited — shutting down" >&2

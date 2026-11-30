@@ -328,16 +328,19 @@ A user-installed stealth backend additionally puts an **absolute** `pythonPath`
 and a `launch` object into `config` — see
 [`contributed/README.md`](https://github.com/coreyryanhanson/pi-lean-dimension/blob/main/packages/pi-lean-portal/contributed/README.md#6-register-in-settingsjson).
 
-### `chromium-remote` Backend (CDP attach)
+### Remote-Attach Backends (`chromium-remote` / `firefox-remote`)
 
-An opt-in backend that attaches over CDP to a browser someone else started —
-normally the visual-browsing container from
+Two opt-in backends that attach to a browser someone else started — normally
+the visual-browsing container from
 [`docker/remote-browser/`](https://github.com/coreyryanhanson/pi-lean-dimension/tree/main/docker/remote-browser)
-(headed Chromium under Xvfb/noVNC, so a human can watch the agent's screen
-live and take over the mouse/keyboard mid-run). It never launches a browser
-itself: a running container — or any Playwright-launched Chromium exposing
-`--remote-debugging-port` — is a prerequisite, and the endpoint is the only
-config it needs:
+(headed browser under Xvfb/noVNC, so a human can watch the agent's screen
+live and take over the mouse/keyboard mid-run). Neither ever launches a
+browser itself; the endpoint is the only config:
+
+| Backend | Protocol | Endpoint shape |
+| --- | --- | --- |
+| `chromium-remote` | CDP (`connectOverCDP`) | `http://<host>:9222` |
+| `firefox-remote` | Playwright connect (`connect`) | `ws://<host>:9223/firefox` (fixed path) |
 
 ```jsonc
 {
@@ -348,46 +351,6 @@ config it needs:
         "dir": "chromium-remote",
         "config": { "endpoint": "http://127.0.0.1:9222" }
       },
-      { "name": "chromium", "dir": "chromium", "config": {} }
-    ]
-  }
-}
-```
-
-- A user-supplied `plugins` array **replaces** the default list wholesale —
-  list any shipped backends you still want alongside it (as above).
-- Array order decides `auto`: put the entry first to make it the default, or
-  reach it per navigate via `strategy: "chromium-remote"` on `browser-navigate`
-  (interaction tools follow the session created at navigate time). An enabled
-  but unreachable backend fails loudly at navigate time — there is no
-  failover.
-- Isolation: the container keeps the browser process and live session state
-  off the host, but profile persistence still writes `storageState` (cookies
-  + localStorage) to host disk whenever a profile is active
-  (`defaultProfile` defaults to `"session"`). At-rest isolation holds exactly
-  when the backend runs with `profile: "none"` (per navigate, or
-  `browser.defaultProfile: "none"`).
-- The registration mechanics are the same user-added path stealth backends
-  ride on — see
-  [`contributed/CHOOSING.md`](https://github.com/coreyryanhanson/pi-lean-dimension/blob/main/packages/pi-lean-portal/contributed/CHOOSING.md)
-  and
-  [`contributed/README.md`](https://github.com/coreyryanhanson/pi-lean-dimension/blob/main/packages/pi-lean-portal/contributed/README.md)
-  for when and how to add backends yourself.
-
-### `firefox-remote` Backend (connect attach)
-
-The Firefox sibling of `chromium-remote`, attaching over Playwright's connect
-protocol (not CDP — that is Chromium-only) to a Playwright-launched Firefox,
-normally the `remote-browser-firefox` container from the same
-[`docker/remote-browser/`](https://github.com/coreyryanhanson/pi-lean-dimension/tree/main/docker/remote-browser)
-recipe (headed Firefox under the same Xvfb/noVNC display stack). Same
-never-launches-itself posture; the endpoint is the only config — note the
-`ws://` scheme and fixed path, vs the chromium backend's plain `http://` URL:
-
-```jsonc
-{
-  "browser": {
-    "plugins": [
       {
         "name": "firefox-remote",
         "dir": "firefox-remote",
@@ -399,23 +362,41 @@ never-launches-itself posture; the endpoint is the only config — note the
 }
 ```
 
-- The same rules as `chromium-remote` above apply: user-supplied `plugins`
-  replaces the default list, array order decides `auto` (or
-  `strategy: "firefox-remote"` per navigate), no failover, and profile
-  persistence writes `storageState` to host disk unless `profile: "none"`.
-- The contract is any `firefox.launchServer({ wsPath })` endpoint — a user's
-  own local launch is a supported no-container configuration, forgoing
-  isolation and noVNC (mirroring the chromium backend's
-  `--remote-debugging-port` swap path).
-- `connect()` hard-fails when the plugin's playwright major.minor differs
-  from the remote browser's (CDP forgave drift; connect does not) — the error
-  is self-explanatory, but stale plugin installs against a freshly rebuilt
-  image will hit it. Keep the plugin's playwright version in lockstep with
-  the image tag (enforced by `playwright-pin.test.ts`).
-- Registration mechanics: same user-added path as above —
+Shared rules:
+
+- A user-supplied `plugins` array **replaces** the default list wholesale —
+  list any shipped backends you still want alongside it (as above).
+- Array order decides `auto`: put an entry first to make it the default, or
+  reach it per navigate via `strategy: "chromium-remote"` /
+  `strategy: "firefox-remote"` on `browser-navigate` (interaction tools
+  follow the session created at navigate time). An enabled but unreachable
+  backend fails loudly at navigate time — there is no failover.
+- Isolation: the container keeps the browser process and live session state
+  off the host, but profile persistence still writes `storageState` (cookies
+  + localStorage) to host disk whenever a profile is active
+  (`defaultProfile` defaults to `"session"`). At-rest isolation holds exactly
+  when the backend runs with `profile: "none"` (per navigate, or
+  `browser.defaultProfile: "none"`).
+- Registration mechanics are the same user-added path stealth backends ride
+  on — see
   [`contributed/CHOOSING.md`](https://github.com/coreyryanhanson/pi-lean-dimension/blob/main/packages/pi-lean-portal/contributed/CHOOSING.md)
-  /
-  [`contributed/README.md`](https://github.com/coreyryanhanson/pi-lean-dimension/blob/main/packages/pi-lean-portal/contributed/README.md).
+  and
+  [`contributed/README.md`](https://github.com/coreyryanhanson/pi-lean-dimension/blob/main/packages/pi-lean-portal/contributed/README.md)
+  for when and how to add backends yourself.
+
+Per-engine notes:
+
+- **chromium-remote:** the swap path is any Playwright-launched Chromium
+  exposing `--remote-debugging-port` — a user's own local launch is a
+  supported no-container configuration, forgoing isolation and noVNC.
+- **firefox-remote:** the swap path is a user's own
+  `firefox.launchServer({ wsPath })` with **`_sharedBrowser: true`** —
+  without that flag, agent contexts (pages included) are wiped the moment
+  the connection drops. CDP does not exist for Firefox, and `connect()`
+  hard-fails when the plugin's playwright major.minor differs from the
+  remote browser's (CDP forgave drift; connect does not) — keep the
+  plugin's playwright version in lockstep with the image tag (enforced by
+  `playwright-pin.test.ts`).
 
 ### `browser.defaultProfile`
 

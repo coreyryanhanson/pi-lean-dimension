@@ -213,18 +213,6 @@ describe("loadFullConfig().plugins default fallback", () => {
 		expect(names).toEqual(["chromium", "firefox"]);
 	});
 
-	it("does NOT include -py or remote backends in the default fallback", () => {
-		// The parity-reference -py backends and the remote-attach backends are
-		// opt-in: users name them in browser.plugins[].
-		mockNoSettings();
-		const { plugins } = loadFullConfig().plugins;
-		const names = plugins.map((p) => p.name);
-		expect(names).not.toContain("chromium-py");
-		expect(names).not.toContain("firefox-py");
-		expect(names).not.toContain("chromium-remote");
-		expect(names).not.toContain("firefox-remote");
-	});
-
 	it("does NOT include stealth backends (camoufox-py / stealth-py) in the default fallback", () => {
 		mockNoSettings();
 		const { plugins } = loadFullConfig().plugins;

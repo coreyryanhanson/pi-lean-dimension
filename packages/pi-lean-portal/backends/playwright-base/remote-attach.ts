@@ -15,8 +15,10 @@
  * own.
  *
  * Swap path: the contract is any endpoint the engine's attach call accepts
- * (CDP `--remote-debugging-port` for chromium, `firefox.launchServer({ wsPath })`
- * for firefox), so a user's own local launch is a supported no-container
+ * (CDP `--remote-debugging-port` for chromium; for firefox, a user's own
+ * `firefox.launchServer({ wsPath })` with `_sharedBrowser: true` — without
+ * that flag the launchServer wipes agent contexts when the connection
+ * drops), so a user's own local launch is a supported no-container
  * configuration — forgoing isolation and noVNC.
  */
 

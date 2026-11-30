@@ -25,7 +25,6 @@ import {
 import {
 	CONNECT_TIMEOUT_MS,
 	type RemoteAttachPluginBase,
-	REMOTE_ATTACH_CAPABILITIES,
 	REMOTE_RECIPE_URL,
 } from "../backends/playwright-base/remote-attach.js";
 import { ChromiumRemotePlugin } from "../backends/chromium-remote/index.js";
@@ -57,7 +56,14 @@ const rows: EngineRow[] = [
 		],
 		makeConnectError: (cause) => new Error(`fetch failed: ${cause}`),
 		assertCapabilities: (capabilities) => {
-			expect(capabilities).toBe(REMOTE_ATTACH_CAPABILITIES);
+			expect(capabilities.engine).toBe("chromium");
+			expect(capabilities.attach).toBe(true);
+			expect(capabilities.supportsFullPageScreenshot).toBe(
+				DEFAULT_CAPABILITIES.supportsFullPageScreenshot,
+			);
+			expect(capabilities.supportsJavaScriptEvaluate).toBe(
+				DEFAULT_CAPABILITIES.supportsJavaScriptEvaluate,
+			);
 		},
 		version: "156.0.8078.114",
 	},

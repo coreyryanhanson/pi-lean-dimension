@@ -17,7 +17,6 @@ import type { Browser } from "playwright";
 import { PlaywrightPluginBase } from "../playwright-base/playwright-plugin.js";
 import {
 	DEFAULT_CAPABILITIES,
-	INSTALL_HINT,
 	type PluginCapabilities,
 } from "../../core/plugin-api.js";
 
@@ -52,10 +51,6 @@ export class FirefoxPlugin extends PlaywrightPluginBase {
 
 	protected async launchBrowser(): Promise<Browser> {
 		return firefox.launch({ headless: true });
-	}
-
-	protected get installHint(): string {
-		return INSTALL_HINT;
 	}
 }
 

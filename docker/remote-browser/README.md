@@ -47,9 +47,11 @@ set and is unsupported); for firefox, a `firefox.launchServer({ wsPath })`
 endpoint specifically — connect does not speak to anything else. The
 no-container swap paths: a user's own
 `chromium.launch({ args: ["--remote-debugging-port=…"] })` or own
-`firefox.launchServer({ wsPath: … })` pointed at the configured endpoint
-needs no container at all — forgoing isolation and noVNC while keeping the
-curated launch by construction.
+`firefox.launchServer({ wsPath: …, _sharedBrowser: true })` pointed at the
+configured endpoint needs no container at all — forgoing isolation and noVNC
+while keeping the curated launch by construction. (Firefox's swap path must
+pass `_sharedBrowser: true`: without it, launchServer wipes agent contexts
+when the connection drops.)
 
 These recipes are exercised manually; CI covers only the Playwright version
 lockstep (`playwright-pin.test.ts`), not image builds or container boot.
@@ -206,8 +208,8 @@ sidecar selection, so the same `start.sh` serves both.
 | --- | --- | --- |
 | `VNC_PASSWORD` | generated + printed | x11vnc/noVNC password |
 | `SCREEN_W` / `SCREEN_H` | 1600×1000 | virtual display + initial window size (the floor that matters is ≥ ~1290×855 — a Chromium-derived inset figure, Chromium-only; Playwright resizes task windows to viewport + chrome insets itself, and Firefox's own chrome insets differ) |
-| `CDP_PORT` | 9222 | Externally reachable attach port (socat listener) |
-| `CDP_INTERNAL_PORT` | 9300 | The sidecar's internal listener port — inside the container's network namespace only (chromium: DevTools loopback, since headed Chromium ignores `--remote-debugging-address`; firefox: the connect ws listener, bound `0.0.0.0` for the Host-header guard reason above — socat bridges either to `CDP_PORT`) |
+| `ATTACH_PORT` | 9222 | Externally reachable attach port (socat listener) |
+| `ATTACH_INTERNAL_PORT` | 9300 | The sidecar's internal listener port — inside the container's network namespace only (chromium: DevTools loopback, since headed Chromium ignores `--remote-debugging-address`; firefox: the connect ws listener, bound `0.0.0.0` for the Host-header guard reason above — socat bridges either to `ATTACH_PORT`) |
 | `NOVNC_PORT` | 7900 | noVNC web port (container-internal) |
 | `SIDECAR` | `sidecar.cjs` | Sidecar script selection — normally baked into the image (build-arg `SIDECAR=sidecar-firefox.cjs` for firefox, frozen as `ENV SIDECAR`); unset means the chromium sidecar |
 | `WS_PATH` | `/firefox` | Firefox connect ws path (firefox sidecar only; keep in sync with the endpoint configured in settings.json) |

@@ -2,12 +2,12 @@
  * Playwright Plugin Base — shared abstract base for Playwright-based browser backends.
  *
  * Implements the full BrowserPlugin interface using Playwright. Subclasses
- * parameterize engine, user-agent, launch args, capabilities, and install hints.
+ * parameterize engine, user-agent, launch args, and capabilities.
  *
  * Architecture:
  * - All interaction logic (navigate, snapshot, click, type, scroll, etc.) lives here.
  * - Subclasses are thin: ~30 lines overriding name, capabilities, userAgent,
- *   launchBrowser(), and installHint.
+ *   and launchBrowser().
  * - UA capture (probe-then-cache at lazy browser init) is opt-in via captureUserAgent.
  * - Launch errors are wrapped with engine-specific install hints.
  */
@@ -33,6 +33,7 @@ import { join } from "node:path";
 import { mkdirSync } from "node:fs";
 import { persistSessionState } from "../../core/shared/storage-state.js";
 import { loadFullConfig } from "../../core/plugin-config.js";
+import { INSTALL_HINT } from "../../core/plugin-api.js";
 import type {
 	BrowserPlugin,
 	PluginCapabilities,
@@ -99,10 +100,13 @@ export abstract class PlaywrightPluginBase implements BrowserPlugin {
 	protected abstract launchBrowser(): Promise<Browser>;
 
 	/**
-	 * Engine-specific install hint, shown when the browser executable
-	 * is not installed. Shipped backends return `INSTALL_HINT`.
+	 * Install hint, shown when the browser executable is not installed.
+	 * Defaults to the shared `INSTALL_HINT`; override for a backend-specific
+	 * message.
 	 */
-	protected abstract get installHint(): string;
+	protected get installHint(): string {
+		return INSTALL_HINT;
+	}
 
 	/**
 	 * Set to true to enable UA probe-then-cache at lazy browser init.

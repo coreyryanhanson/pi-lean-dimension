@@ -8,7 +8,7 @@
 const { chromium } = require("playwright");
 
 const dataDir = process.env.DATA_DIR || "/data/profile";
-const cdpPort = process.env.CDP_INTERNAL_PORT || "9300";
+const attachPort = process.env.ATTACH_INTERNAL_PORT || "9300";
 const screenW = process.env.SCREEN_W || "1600";
 const screenH = process.env.SCREEN_H || "1000";
 
@@ -21,7 +21,7 @@ const screenH = process.env.SCREEN_H || "1000";
 			// option, not flags (see README.md for the hardened variant).
 			chromiumSandbox: process.env.CHROMIUM_SANDBOX === "1",
 			args: [
-				`--remote-debugging-port=${cdpPort}`,
+				`--remote-debugging-port=${attachPort}`,
 				`--window-size=${screenW},${screenH}`,
 			],
 		});
