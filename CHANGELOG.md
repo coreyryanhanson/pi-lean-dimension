@@ -28,9 +28,8 @@
   else started instead of launching one: `chromium-remote` over CDP
   (`endpoint: "http://…"`), `firefox-remote` over Playwright's connect protocol
   (`endpoint: "ws://…/firefox"`). The companion container recipe runs each engine
-  headed under Xvfb + openbox + x11vnc + noVNC (tint2 taskbar, forced centered
-  windows, a boot notice page) so a human can watch the agent's screen live and
-  take over the mouse/keyboard mid-run. Both backends are opt-in
+  headed under Xvfb + x11vnc + noVNC so a human can watch the agent's screen
+  live and take over the mouse/keyboard mid-run. Both backends are opt-in
   (`browser.plugins[]`), never launch a browser themselves, keep profile
   persistence plugin-owned (`storageState` on host disk; agent contexts never
   touch the container's own profile), and accept a user's own local CDP/`launchServer` endpoint as a
@@ -38,10 +37,8 @@
   left honest (no override), the container's server launches with
   `_sharedBrowser: true` so agent windows survive a dropped client connection,
   and `connect()` hard-fails on a Playwright major.minor mismatch between plugin
-  and image — keep them in sync (the image side is pinned and pin-test-guarded).
-  Connects are bounded by a 15s deadline (Playwright's own defaults are 30s for
-  CDP and none for the connect protocol), and a failed or timed-out connect
-  surfaces in one start-the-container message family.
+  and image — keep them in sync. Connects are bounded by a 15s deadline, and a
+  failed or timed-out connect surfaces in one start-the-container message family.
 - **`pi-lean-portal` — `/web status` recognizes attach-only setups** — an
   optional `attach` flag on `PluginCapabilities` (set by the remote-attach
   base) lets the `Browsers:` line report `remote attach (no local binaries
@@ -96,17 +93,19 @@
   now show the complete URL as text; the OSC 8 hyperlink remains as a
   self-targeting bonus, and the wrap warning now applies everywhere.
 - **`pi-lean-portal` — playwright requirement is now `~1.65.1`** — raised from
-  `^1.60.0` because the remote-attach backends need the 1.65 connect surface,
-  and the connect-protocol version gate compares major.minor only: the plugin
-  and the remote-browser image must agree on major.minor, while patch drift is
-  harmless by protocol. The image's `PLAYWRIGHT_VERSION` ARG stays patch-exact
-  for reproducible builds; `playwright-pin.test.ts` enforces the major.minor
-  lockstep. Upgrading an existing checkout requires re-running `/web install`
-  once (browser binaries are revision-keyed and `.npmrc` skips downloads
-  during install).
+  `^1.60.0` so the plugin shares a major.minor with the remote-browser image:
+  the connect-protocol version gate compares major.minor only (patch drift is
+  harmless by protocol) but hard-fails on a mismatch. Upgrading an existing
+  checkout requires re-running `/web install` once (browser binaries are
+  revision-keyed).
 
 ### Fixed
 
+- **`pi-lean-portal` — concurrent first navigates can no longer launch duplicate
+  browsers** — lazy browser init is single-flight (the launch is memoised), a
+  launch superseded by a cleanup is disposed instead of orphaned (previously an
+  unclosable browser process leaked), and a stale `disconnected` event from a
+  previous browser can't crash a freshly attached one.
 - **`pi-lean-portal` — cross-backend profile switches no longer lose the old
   profile's cookies** — when a navigate changes the backend strategy mid-session,
   the router retires the *previous* plugin's context (captured before the session
