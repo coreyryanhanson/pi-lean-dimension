@@ -268,6 +268,10 @@ attached browser's honest UA and client hints pass through.
 > ("Shipped `-py` backends"). They need Playwright installed inside
 > `backends/python-base/.venv`, and no `pythonPath`.
 
+The remote-attach backends are configured under
+[Remote-Attach Backends](#remote-attach-backends-chromium-remote--firefox-remote)
+below.
+
 ### How Plugin Selection Works
 
 - The **order** of plugins in the config array determines priority; the
@@ -379,10 +383,8 @@ Shared rules:
   `browser.defaultProfile: "none"`).
 - Registration mechanics are the same user-added path stealth backends ride
   on — see
-  [`contributed/CHOOSING.md`](https://github.com/coreyryanhanson/pi-lean-dimension/blob/main/packages/pi-lean-portal/contributed/CHOOSING.md)
-  and
   [`contributed/README.md`](https://github.com/coreyryanhanson/pi-lean-dimension/blob/main/packages/pi-lean-portal/contributed/README.md)
-  for when and how to add backends yourself.
+  for how to add backends yourself.
 
 Per-engine notes:
 
@@ -395,8 +397,7 @@ Per-engine notes:
   the connection drops. CDP does not exist for Firefox, and `connect()`
   hard-fails when the plugin's playwright major.minor differs from the
   remote browser's (CDP forgave drift; connect does not) — keep the
-  plugin's playwright version in lockstep with the image tag (enforced by
-  `playwright-pin.test.ts`).
+  plugin's playwright version in lockstep with the image tag.
 
 ### `browser.defaultProfile`
 
