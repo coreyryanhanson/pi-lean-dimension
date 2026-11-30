@@ -56,7 +56,7 @@ toggles guide-saving mode, and manages browser profiles.
 🌐 Browser tools: ✅ on  |  📖 Learn mode: ❌ off
 ────────────────────────────────────────
 Status: idle
-Plugins: chromium, firefox, chromium-py (disabled), firefox-py (disabled)
+Plugins: chromium, firefox
 Browsers: chromium ✓ firefox ✓
 Use web-fetch for stateless HTTP fetches.
 Active sessions: 1
@@ -237,27 +237,40 @@ backend-agnostic; plugins implement a standard `BrowserPlugin` interface,
 and the router dispatches tool calls to the right plugin based on a
 `strategy` parameter.
 
-### Four Shipped Backends
+### Shipped Backends
 
 | Backend | Engine | Type | Default |
 | ------- | ------ | ---- | ------- |
 | `chromium` | Chromium | Node/Playwright | **Enabled** (auto strategy) |
 | `firefox` | Firefox | Node/Playwright | **Enabled** |
-| `chromium-py` | Chromium | Python/Playwright | Disabled |
-| `firefox-py` | Firefox | Python/Playwright | Disabled |
+| `chromium-remote` | Chromium | Node/CDP attach | Opt-in (needs `config.endpoint`) |
+| `firefox-remote` | Firefox | Node/connect attach | Opt-in (needs `config.endpoint`) |
+| `chromium-py` | Chromium | Python/Playwright | Opt-in (parity reference) |
+| `firefox-py` | Firefox | Python/Playwright | Opt-in (parity reference) |
 
 > **Install Firefox:** run `/web install firefox` inside pi to download the
 > Firefox binary for the Node `firefox` backend. For the Python parity
 > backends, install Playwright inside `backends/python-base/.venv`.
 
-All four shipped backends support screenshots (viewport-sized, not
+All shipped backends support screenshots (viewport-sized, not
 full-page), console capture, JS evaluation, bot detection, and dialog
-auto-dismissal. The one divergence:
-`AbortSignal` is advertised but silently ignored on the Python `-py` backends.
+auto-dismissal. The divergences:
+`AbortSignal` is advertised but silently ignored on the Python `-py` backends,
+and remote-attach backends never override the browser's user-agent — the
+attached browser's honest UA and client hints pass through.
 
-> The `-py` backends are disabled by default, as they ship as parity references
-> for the Python bridge contract and as templates for authoring your own
-> Python-based backends.
+> The `-py` backends are not registered by default — they ship as parity
+> references for the Python bridge contract and as templates for authoring
+> your own Python-based backends. To use one, name it in `browser.plugins[]`
+> and select it with `strategy: "chromium-py"` on `browser-navigate`; the
+> worked registration example lives in
+> [`contributed/README.md`](https://github.com/coreyryanhanson/pi-lean-dimension/blob/main/packages/pi-lean-portal/contributed/README.md)
+> ("Shipped `-py` backends"). They need Playwright installed inside
+> `backends/python-base/.venv`, and no `pythonPath`.
+
+The remote-attach backends are configured under
+[Remote-Attach Backends](#remote-attach-backends-chromium-remote--firefox-remote)
+below.
 
 ### How Plugin Selection Works
 
@@ -318,6 +331,73 @@ Controls which browser backends are loaded. Entries are processed in order
 A user-installed stealth backend additionally puts an **absolute** `pythonPath`
 and a `launch` object into `config` — see
 [`contributed/README.md`](https://github.com/coreyryanhanson/pi-lean-dimension/blob/main/packages/pi-lean-portal/contributed/README.md#6-register-in-settingsjson).
+
+### Remote-Attach Backends (`chromium-remote` / `firefox-remote`)
+
+Two opt-in backends that attach to a browser someone else started — normally
+the visual-browsing container from
+[`docker/remote-browser/`](https://github.com/coreyryanhanson/pi-lean-dimension/tree/main/docker/remote-browser)
+(headed browser under Xvfb/noVNC, so a human can watch the agent's screen
+live and take over the mouse/keyboard mid-run). Neither ever launches a
+browser itself; the endpoint is the only config:
+
+| Backend | Protocol | Endpoint shape |
+| --- | --- | --- |
+| `chromium-remote` | CDP (`connectOverCDP`) | `http://<host>:9222` |
+| `firefox-remote` | Playwright connect (`connect`) | `ws://<host>:9223/firefox` (fixed path) |
+
+```jsonc
+{
+  "browser": {
+    "plugins": [
+      {
+        "name": "chromium-remote",
+        "dir": "chromium-remote",
+        "config": { "endpoint": "http://127.0.0.1:9222" }
+      },
+      {
+        "name": "firefox-remote",
+        "dir": "firefox-remote",
+        "config": { "endpoint": "ws://127.0.0.1:9223/firefox" }
+      },
+      { "name": "chromium", "dir": "chromium", "config": {} }
+    ]
+  }
+}
+```
+
+Shared rules:
+
+- A user-supplied `plugins` array **replaces** the default list wholesale —
+  list any shipped backends you still want alongside it (as above).
+- Array order decides `auto`: put an entry first to make it the default, or
+  reach it per navigate via `strategy: "chromium-remote"` /
+  `strategy: "firefox-remote"` on `browser-navigate` (interaction tools
+  follow the session created at navigate time). An enabled but unreachable
+  backend fails loudly at navigate time — there is no failover.
+- Isolation: the container keeps the browser process and live session state
+  off the host, but profile persistence still writes `storageState` (cookies
+  + localStorage) to host disk whenever a profile is active
+  (`defaultProfile` defaults to `"session"`). At-rest isolation holds exactly
+  when the backend runs with `profile: "none"` (per navigate, or
+  `browser.defaultProfile: "none"`).
+- Registration mechanics are the same user-added path stealth backends ride
+  on — see
+  [`contributed/README.md`](https://github.com/coreyryanhanson/pi-lean-dimension/blob/main/packages/pi-lean-portal/contributed/README.md)
+  for how to add backends yourself.
+
+Per-engine notes:
+
+- **chromium-remote:** the swap path is any Playwright-launched Chromium
+  exposing `--remote-debugging-port` — a user's own local launch is a
+  supported no-container configuration, forgoing isolation and noVNC.
+- **firefox-remote:** the swap path is a user's own
+  `firefox.launchServer({ wsPath })` with **`_sharedBrowser: true`** —
+  without that flag, agent contexts (pages included) are wiped the moment
+  the connection drops. CDP does not exist for Firefox, and `connect()`
+  hard-fails when the plugin's playwright major.minor differs from the
+  remote browser's (CDP forgave drift; connect does not) — keep the
+  plugin's playwright version in lockstep with the image tag.
 
 ### `browser.defaultProfile`
 

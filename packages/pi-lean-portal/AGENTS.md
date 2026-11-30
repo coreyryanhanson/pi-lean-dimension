@@ -47,12 +47,19 @@ Portal manages the `browser` status bar slot via a single renderer, `updateFoote
 
 ## Browser launch hook
 
-The portal's own backends launch their browser directly and drive
-their own page — there is **no external-attach path** and no
-post-launch hook for third-party subclasses (see
+The shipped backends launch their browser directly and drive
+their own page — there is no post-launch hook for third-party subclasses (see
 [`docs/decisions/miniwob-and-host-setup.md`](../../docs/decisions/miniwob-and-host-setup.md)).
-A host-owns-browser path ("Mode B") was considered and dropped as
-YAGNI; either will be re-added alongside a real consumer that needs it.
+External attach exists as two opt-in backends: `chromium-remote`
+(`backends/chromium-remote/`, CDP) and `firefox-remote`
+(`backends/firefox-remote/`, Playwright connect — CDP is Chromium-only),
+sharing attach logic in `backends/playwright-base/remote-attach.ts`; they
+normally target the visual-browsing container under `docker/remote-browser/`
+(repo-only recipes, not shipped). The plugin is always the client — it
+attaches to a browser someone else started; the portal never serves its own
+browser to an external client. Registration is opt-in via
+`browser.plugins[]` with `config.endpoint` (see the portal README's
+configuration section).
 
 ## Stealth backends (user-managed)
 
@@ -88,14 +95,15 @@ harness). The `~/.pi/agent/pi-lean-portal/user-backends/` tree is what
 the pi agent's production `detectPluginType` reads at runtime.
 
 Stealth backends are **never in the default fallback list**. When
-`browser.plugins` is absent, only the four shipped backends
-(`chromium`, `firefox`, `chromium-py`, `firefox-py`) are loaded. A
+`browser.plugins` is absent, only the two launch backends
+(`chromium`, `firefox`) are loaded — the `-py` parity backends and the
+remote-attach backends are opt-in via `browser.plugins[]`. A
 fresh install must not emit validation errors for plugins the user
 never asked for. Tested in `__tests__/plugin-config-browser.test.ts`.
 
 ### Plugin config entries
 
-`browser.plugins` (in `~/.pi/agent/settings.json`, merged with `.pi/settings.json`) is an array of `{name, dir, enabled, config}`. `dir` maps to `backends/<dir>/`; the entry point is auto-detected (`index.ts` = Node, `bridge.py` = Python). Default config: chromium + firefox enabled, chromium-py + firefox-py disabled.
+`browser.plugins` (in `~/.pi/agent/settings.json`, merged with `.pi/settings.json`) is an array of `{name, dir, enabled, config}`. `dir` maps to `backends/<dir>/`; the entry point is auto-detected (`index.ts` = Node, `bridge.py` = Python). Default config: chromium + firefox enabled; everything else (`-py` parity, remote-attach, stealth) is opt-in.
 
 ### Discovery: multi-root, absolute short-circuit
 
@@ -247,11 +255,11 @@ Playwright Firefox (Juggler) and Playwright Chromium (CDP) serialize ARIA trees 
 
 The monorepo root owns the test split principle and the summary counts table; this section is the per-file detail for tests that live in this package.
 
-**Portal structural (30 files; `ship-manifest` lives at the package root, the rest in `__tests__/`):** router-dispatch, browser-toggle, browser-toggle-profile, browser-install, browser-navigate, install-error-tag, browser-status, session-manager, browser-data, plugin-registry, plugin-contract, plugin-config-browser, python-adapter, fetch-backend, accessibility-tree, plugin-loading, snapshot-cache, browser-inspect, web-guides, guide-providers, router-session, settings-reader, storage-state, nav-settle, probe-user-backend, profile-refusal-format, profile-resolution, cookie-import, cookies-command, ship-manifest
+**Portal structural (33 files; `ship-manifest` lives at the package root, the rest in `__tests__/`):** router-dispatch, browser-toggle, browser-toggle-profile, browser-install, browser-navigate, install-error-tag, browser-status, session-manager, browser-data, plugin-registry, plugin-contract, plugin-config-browser, python-adapter, fetch-backend, accessibility-tree, plugin-loading, snapshot-cache, browser-inspect, web-guides, guide-providers, router-session, settings-reader, storage-state, nav-settle, probe-user-backend, profile-refusal-format, profile-resolution, cookie-import, cookies-command, ship-manifest, playwright-pin, playwright-disconnect-guard, plugin-remote-attach
 
 **Python bridge unit tests (6 files, pytest):** test_accessibility, test_bot_detection, test_transport, test_browser_data, test_py_bridges, test_playwright_base_quirks (the stealth-quirk flags: `_fingerprint_managed_context`, `_skip_default_viewport`, `_scroll_via_wheel`, `_eval_prefix`)
 
-**Portal per-backend contract tests (8 files):** chromium (auto-skip), chromium-py (auto-skip), chromium-py-persistence (auto-skip), cookie-persistence (auto-skip), firefox (auto-skip), firefox-py (auto-skip), firefox-py-persistence (auto-skip), run-contributed-suites (auto-skip; discovers every user-managed stealth backend under `user-backends/` and runs the shared contract + persistence + parity + quirks suites against each, gated by `CONTRIB_RUN=1`)
+**Portal per-backend contract tests (10 files):** chromium (auto-skip), chromium-py (auto-skip), chromium-py-persistence (auto-skip), chromium-remote (auto-skip; real CDP attach to a locally launched browser), cookie-persistence (auto-skip), firefox (auto-skip), firefox-py (auto-skip), firefox-py-persistence (auto-skip), firefox-remote (auto-skip; real connect attach to a locally launched `firefox.launchServer`, with a live-container smoke test gated by `FIREFOX_REMOTE_ENDPOINT`), run-contributed-suites (auto-skip; discovers every user-managed stealth backend under `user-backends/` and runs the shared contract + persistence + parity + quirks suites against each, gated by `CONTRIB_RUN=1`)
 
 **Shared test utilities** (`__tests__/helpers/`):
 

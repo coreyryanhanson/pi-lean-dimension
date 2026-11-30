@@ -2,12 +2,12 @@
  * Playwright Plugin Base — shared abstract base for Playwright-based browser backends.
  *
  * Implements the full BrowserPlugin interface using Playwright. Subclasses
- * parameterize engine, user-agent, launch args, capabilities, and install hints.
+ * parameterize engine, user-agent, launch args, and capabilities.
  *
  * Architecture:
  * - All interaction logic (navigate, snapshot, click, type, scroll, etc.) lives here.
  * - Subclasses are thin: ~30 lines overriding name, capabilities, userAgent,
- *   launchBrowser(), and installHint.
+ *   and launchBrowser().
  * - UA capture (probe-then-cache at lazy browser init) is opt-in via captureUserAgent.
  * - Launch errors are wrapped with engine-specific install hints.
  */
@@ -33,6 +33,7 @@ import { join } from "node:path";
 import { mkdirSync } from "node:fs";
 import { persistSessionState } from "../../core/shared/storage-state.js";
 import { loadFullConfig } from "../../core/plugin-config.js";
+import { INSTALL_HINT } from "../../core/plugin-api.js";
 import type {
 	BrowserPlugin,
 	PluginCapabilities,
@@ -79,11 +80,17 @@ export abstract class PlaywrightPluginBase implements BrowserPlugin {
 	abstract readonly capabilities: PluginCapabilities;
 
 	/**
-	 * Hardcoded fallback user-agent string.
-	 * Used when `captureUserAgent` is false (Chromium) or as fallback when
-	 * dynamic capture fails (Firefox).
+	 * User-agent for new contexts. Shipped launch backends override this with
+	 * a hardcoded fallback string (used when `captureUserAgent` is false, or
+	 * as fallback when dynamic capture fails). The default is undefined: the
+	 * browser's own honest user-agent and client hints pass through unchanged
+	 * — forcing any string over them would make navigator.userAgent diverge
+	 * from the same browser's own Sec-CH-UA/userAgentData, a one-request bot
+	 * tell. Attach backends rely on that default.
 	 */
-	protected abstract get userAgent(): string;
+	protected get userAgent(): string | undefined {
+		return undefined;
+	}
 
 	/**
 	 * Launch a Playwright browser instance with engine-specific args.
@@ -93,10 +100,13 @@ export abstract class PlaywrightPluginBase implements BrowserPlugin {
 	protected abstract launchBrowser(): Promise<Browser>;
 
 	/**
-	 * Engine-specific install hint, shown when the browser executable
-	 * is not installed. Shipped backends return `INSTALL_HINT`.
+	 * Install hint, shown when the browser executable is not installed.
+	 * Defaults to the shared `INSTALL_HINT`; override for a backend-specific
+	 * message.
 	 */
-	protected abstract get installHint(): string;
+	protected get installHint(): string {
+		return INSTALL_HINT;
+	}
 
 	/**
 	 * Set to true to enable UA probe-then-cache at lazy browser init.
@@ -148,6 +158,14 @@ export abstract class PlaywrightPluginBase implements BrowserPlugin {
 	/** Shared browser instance (lazy-initialised) */
 	private _browser: Browser | null = null;
 
+	/**
+	 * In-flight lazy init, memoised so concurrent first navigates share one
+	 * launch instead of racing duplicate launches (the loser would be an
+	 * orphaned browser/connection that cleanupAll never closes). Resolves
+	 * to the launched browser.
+	 */
+	private _browserInit: Promise<Browser> | null = null;
+
 	/** Cached user-agent string after dynamic capture (Firefox) */
 	private _cachedUA: string | null = null;
 
@@ -178,8 +196,8 @@ export abstract class PlaywrightPluginBase implements BrowserPlugin {
 			} catch {
 				/* browser may already be closed */
 			}
-			this._browser = null;
 		}
+		this._clearBrowser();
 	}
 
 	// ── Internal helpers ───────────────────────────────────────
@@ -187,9 +205,10 @@ export abstract class PlaywrightPluginBase implements BrowserPlugin {
 	/**
 	 * Effective user-agent for new contexts.
 	 * Returns the cached UA (if captureUserAgent is true and capture succeeded)
-	 * or the subclass's hardcoded fallback.
+	 * or the subclass's override; undefined = omit the option so the browser's
+	 * own user-agent passes through.
 	 */
-	protected get effectiveUserAgent(): string {
+	protected get effectiveUserAgent(): string | undefined {
 		return this._cachedUA ?? this.userAgent;
 	}
 
@@ -213,15 +232,84 @@ export abstract class PlaywrightPluginBase implements BrowserPlugin {
 	}
 
 	/**
+	 * Drop the shared browser and the init memo together — the two fields
+	 * are one invariant, so they are only ever cleared here.
+	 */
+	private _clearBrowser(): void {
+		this._browser = null;
+		this._browserInit = null;
+	}
+
+	/**
+	 * Get the shared browser, launching it at most once (single-flight via
+	 * the `_browserInit` memo). Publishing to `_browser` happens here, not
+	 * in `_launchAndAttach`, so a launch that a cleanup superseded mid-flight
+	 * (memo cleared) is disposed instead of becoming an orphan.
+	 */
+	private _ensureBrowser(): Promise<Browser> {
+		const init = (this._browserInit ??= this._launchAndAttach());
+		return init.then((browser) => {
+			if (this._browserInit !== init) {
+				browser.close().catch(() => {});
+				throw new Error("browser launch superseded by cleanup");
+			}
+			this._browser = browser;
+			return browser;
+		});
+	}
+
+	/**
+	 * Launch the shared browser and attach its disconnect recovery.
+	 * Publishing to `_browser` is the caller's job (`_ensureBrowser`),
+	 * which validates the launch was not superseded by a cleanup. A
+	 * failure clears the memo so the next navigate can retry.
+	 */
+	private async _launchAndAttach(): Promise<Browser> {
+		try {
+			const browser = await this._launchWithHint();
+
+			// Auto-recover from browser crash/disconnect. On disconnect:
+			// mark all sessions crashed, clear caches, and null `_browser`
+			// so the next navigate() relaunches via lazy-init (which attaches
+			// a fresh handler to the new browser).
+			const onDisconnected = () => {
+				// Identity guard: a stale disconnect event from a previous browser
+				// (possible for attach backends that reconnected to a restarted
+				// container before the old socket's error processing ran) must not
+				// null the live browser or crash its fresh sessions.
+				if (this._browser !== browser) return;
+				// All Page/Context objects are dead once the Browser
+				// disconnects — mark sessions crashed and clear caches.
+				for (const tid of this._pages.keys()) {
+					sessionManager.updateSession(tid, { crashed: true });
+					this._elementCache.delete(tid);
+				}
+				this._pages.clear();
+				this._clearBrowser();
+			};
+			browser.on("disconnected", onDisconnected);
+
+			// UA capture at first launch (Firefox opt-in)
+			if (this.captureUserAgent) {
+				await this._captureUA(browser);
+			}
+			return browser;
+		} catch (err: unknown) {
+			this._clearBrowser();
+			throw err;
+		}
+	}
+
+	/**
 	 * Probe the user-agent from a throwaway about:blank page.
 	 * Called once at lazy browser init when `captureUserAgent` is true.
 	 * Silently falls back to `this.userAgent` on failure.
 	 */
-	private async _captureUA(): Promise<void> {
+	private async _captureUA(browser: Browser): Promise<void> {
 		if (this._cachedUA) return;
 		let page: Page | undefined;
 		try {
-			page = await this._browser!.newPage();
+			page = await browser.newPage();
 			this._cachedUA = (await page.evaluate(() => navigator.userAgent)) as string;
 		} catch {
 			// Swallow — fallback to this.userAgent
@@ -306,44 +394,26 @@ export abstract class PlaywrightPluginBase implements BrowserPlugin {
 	private async _newBrowserContext(
 		storageState?: unknown,
 	): Promise<BrowserContext> {
-		// Lazy-init the shared browser
-		if (!this._browser) {
-			this._browser = await this._launchWithHint();
-
-			// Auto-recover from browser crash/disconnect.
-			// Extracted as a named function for readability. On disconnect:
-			// mark all sessions crashed, clear caches, and null `_browser`
-			// so the next navigate() relaunches via lazy-init (which attaches
-			// a fresh handler to the new browser).
-			const onDisconnected = () => {
-				// All Page/Context objects are dead once the Browser
-				// disconnects — mark sessions crashed and clear caches.
-				for (const tid of this._pages.keys()) {
-					sessionManager.updateSession(tid, { crashed: true });
-					this._elementCache.delete(tid);
-				}
-				this._pages.clear();
-				this._browser = null;
-			};
-			this._browser.on("disconnected", onDisconnected);
-
-			// UA capture at first launch (Firefox opt-in)
-			if (this.captureUserAgent) {
-				await this._captureUA();
-			}
-		}
+		// Lazy-init the shared browser (single-flight: concurrent callers
+		// await the same memoised init instead of launching twice)
+		const browser = await this._ensureBrowser();
 
 		const contextOptions: Record<string, unknown> = {
 			viewport: { width: 1280, height: 720 },
-			userAgent: this.effectiveUserAgent,
 		};
+		// undefined (attach backends) omits the option entirely: the browser's
+		// own UA + client hints reach the page unmodified.
+		const ua = this.effectiveUserAgent;
+		if (ua) {
+			contextOptions.userAgent = ua;
+		}
 
 		// Apply storage state (cookies + localStorage) for profile restoration
 		if (storageState !== undefined) {
 			contextOptions.storageState = storageState;
 		}
 
-		const context = await this._browser.newContext(contextOptions);
+		const context = await browser.newContext(contextOptions);
 
 		// Grant LNA context-wide so pages can reach local helper servers
 		// (flag-gated: Firefox does not gate localhost fetches today).

@@ -174,9 +174,11 @@ export function parsePluginConfig(
 	// Extract plugins from the raw browser config section
 	const rawPlugins = raw?.["plugins"];
 
-	// Default fallback: chromium + firefox enabled, python backends disabled.
-	// Entry points are constructed directly (not via detectPluginType) — the
-	// shipped backends live deterministically under roots[0], and the fs mock
+	// Default fallback: chromium + firefox, both enabled. The -py parity
+	// backends and the remote-attach backends are opt-in: a user who wants
+	// them names them in browser.plugins[]. Entry points are constructed
+	// directly (not via detectPluginType) — the shipped backends live
+	// deterministically under roots[0], and the fs mock
 	// in plugin-config-browser.test.ts keeps existsSync false, so no fs probes
 	// here. If a shipped dir is genuinely missing, the Node import in index.ts
 	// fails with its own error handling.
@@ -202,26 +204,6 @@ export function parsePluginConfig(
 					detection: {
 						type: "node",
 						entryPoint: join(shippedRoot, "firefox", "index.ts"),
-					},
-				},
-				{
-					name: "chromium-py",
-					dir: "chromium-py",
-					enabled: false,
-					config: {},
-					detection: {
-						type: "python",
-						entryPoint: join(shippedRoot, "chromium-py", "bridge.py"),
-					},
-				},
-				{
-					name: "firefox-py",
-					dir: "firefox-py",
-					enabled: false,
-					config: {},
-					detection: {
-						type: "python",
-						entryPoint: join(shippedRoot, "firefox-py", "bridge.py"),
 					},
 				},
 			],

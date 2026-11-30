@@ -93,6 +93,30 @@ The `~/.pi/agent/pi-lean-portal/user-backends/` tree is what the pi
 agent's production `detectPluginType` reads at runtime. The two concerns
 are deliberately separate.
 
+## Shipped `-py` backends (opt-in, no `pythonPath` needed)
+
+The shipped `chromium-py` / `firefox-py` parity backends are not
+registered by default. Registering one is the same shape as a stealth
+backend but without the stealth-specific keys — no `pythonPath` (the
+adapter falls back to `python3` on PATH) and no `launch` object:
+
+```jsonc
+{
+  "browser": {
+    "plugins": [
+      { "name": "chromium", "dir": "chromium", "config": {} },
+      { "name": "chromium-py", "dir": "chromium-py", "config": {} }
+    ]
+  }
+}
+```
+
+A supplied array replaces the default list wholesale, so re-list any
+defaults you still want (as above). Select the backend with
+`strategy: "chromium-py"` on `browser-navigate`. The Python runtime needs
+Playwright installed inside `backends/python-base/.venv` — no binary
+fetch, no separate venv per engine.
+
 ## Install flow (Camoufox)
 
 ### 1. Pick a location
@@ -222,10 +246,9 @@ Notes:
   if you omit them: `headless=true`, `os="windows"`, `geoip=true`,
   `humanize=true`, `enableCache=true`, `mainWorldEval=true`.
 - **Stealth backends are never in the default fallback list.** When
-  `browser.plugins` is absent, only the four shipped backends
-  (`chromium`, `firefox`, `chromium-py`, `firefox-py`) are loaded. A
-  fresh install must not emit validation errors for plugins the user
-  never asked for.
+  `browser.plugins` is absent, only the two launch backends
+  (`chromium`, `firefox`) are loaded. A fresh install must not emit
+  validation errors for plugins the user never asked for.
 
 ### 7. Verify
 

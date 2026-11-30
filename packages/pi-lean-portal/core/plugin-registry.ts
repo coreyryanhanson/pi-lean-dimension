@@ -9,7 +9,7 @@
  * - `available()` → list of registered plugin names
  */
 
-import type { BrowserPlugin } from "./plugin-api.js";
+import type { BrowserPlugin, PluginCapabilities } from "./plugin-api.js";
 import type { PluginConfig } from "./plugin-config.js";
 
 // ─── Validation ───────────────────────────────────────────────────
@@ -168,12 +168,22 @@ export class PluginRegistry {
 	}
 
 	/**
-	 * List all registered plugin names (including disabled).
+	 * List all registered plugins (including disabled), with their advertised
+	 * capabilities so callers like /web status can react to backend type
+	 * without resolving each plugin.
 	 */
-	availableAll(): Array<{ name: string; enabled: boolean }> {
-		return this.orderedNames.map((name) => {
-			const entry = this.entries.get(name)!;
-			return { name, enabled: entry.enabled };
+	availableAll(): Array<{
+		name: string;
+		enabled: boolean;
+		capabilities: PluginCapabilities;
+	}> {
+		// Seeded names may never register (failed async import), so skip
+		// entry-less names instead of crashing /web status.
+		return this.orderedNames.flatMap((name) => {
+			const entry = this.entries.get(name);
+			return entry
+				? [{ name, enabled: entry.enabled, capabilities: entry.plugin.capabilities }]
+				: [];
 		});
 	}
 

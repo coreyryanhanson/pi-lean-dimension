@@ -23,8 +23,38 @@
   large payloads to disk (download blob, no truncation) from a live session; retrieve
   via `web-guide guide="raw-capture"`.
 
+- **`pi-lean-portal` — remote browser backends (`chromium-remote`, `firefox-remote`)
+  plus `docker/remote-browser/` container recipes** — attach to a browser someone
+  else started instead of launching one: `chromium-remote` over CDP
+  (`endpoint: "http://…"`), `firefox-remote` over Playwright's connect protocol
+  (`endpoint: "ws://…/firefox"`). The companion container recipe runs each engine
+  headed under Xvfb + x11vnc + noVNC so a human can watch the agent's screen
+  live and take over the mouse/keyboard mid-run. Both backends are opt-in
+  (`browser.plugins[]`), never launch a browser themselves, keep profile
+  persistence plugin-owned (`storageState` on host disk; agent contexts never
+  touch the container's own profile), and accept a user's own local CDP/`launchServer` endpoint as a
+  no-container swap (forgoing isolation and noVNC). Firefox-specific: the UA is
+  left honest (no override), the container's server launches with
+  `_sharedBrowser: true` so agent windows survive a dropped client connection,
+  and `connect()` hard-fails on a Playwright major.minor mismatch between plugin
+  and image — keep them in sync. Connects are bounded by a 15s deadline, and a
+  failed or timed-out connect surfaces in one start-the-container message family.
+- **`pi-lean-portal` — `/web status` recognizes attach-only setups** — an
+  optional `attach` flag on `PluginCapabilities` (set by the remote-attach
+  base) lets the `Browsers:` line report `remote attach (no local binaries
+  needed)` when every enabled backend attaches to an external browser,
+  instead of a false `✗ (run /web install)`; mixed setups keep the local
+  detection line.
+
 ### Changed
 
+- **`pi-lean-portal` — `chromium-py` / `firefox-py` are no longer registered by default** —
+  fresh installs without a `browser.plugins` array load only `chromium` and
+  `firefox`; the Python parity backends were developer tooling (parity
+  references / authoring templates) and appeared in every default registration
+  despite most users never using them. To use one, name it in
+  `browser.plugins[]` (a supplied array replaces the default list wholesale,
+  so re-list `chromium`/`firefox` alongside it).
 - **`pi-lean-portal` — `/web` subcommand payloads are now case-preserved** —
   the dispatcher lowercased the entire argument string, so mixed-case file
   paths and profile names never reached their handler (`/web profile
@@ -62,9 +92,20 @@
   the target) can't surface. Both the notify banner and paste-dialog title
   now show the complete URL as text; the OSC 8 hyperlink remains as a
   self-targeting bonus, and the wrap warning now applies everywhere.
+- **`pi-lean-portal` — playwright requirement is now `~1.65.1`** — raised from
+  `^1.60.0` so the plugin shares a major.minor with the remote-browser image:
+  the connect-protocol version gate compares major.minor only (patch drift is
+  harmless by protocol) but hard-fails on a mismatch. Upgrading an existing
+  checkout requires re-running `/web install` once (browser binaries are
+  revision-keyed).
 
 ### Fixed
 
+- **`pi-lean-portal` — concurrent first navigates can no longer launch duplicate
+  browsers** — lazy browser init is single-flight (the launch is memoised), a
+  launch superseded by a cleanup is disposed instead of orphaned (previously an
+  unclosable browser process leaked), and a stale `disconnected` event from a
+  previous browser can't crash a freshly attached one.
 - **`pi-lean-portal` — cross-backend profile switches no longer lose the old
   profile's cookies** — when a navigate changes the backend strategy mid-session,
   the router retires the *previous* plugin's context (captured before the session
@@ -109,7 +150,7 @@
   Contract reversal (supersedes the 0.7.0 note): `/web on|learn` now
   re-enables search even if another surface disabled it. Non-`/web` toggle
   paths co-activate nothing, matching boot restore: search ends up off
-  unless explicitly selected. Search remains independently togglable and
+  unless explicitly selected. Search remains independently toggleable and
   its glyph reflects its own state. Portal-only installs are unaffected.
 
 ## [0.7.0] - 2026-10-05

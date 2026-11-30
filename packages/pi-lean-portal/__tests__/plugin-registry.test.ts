@@ -267,8 +267,17 @@ describe("PluginRegistry.availableAll", () => {
 		registry.register(p1, makeConfig({ name: "chromium" }));
 		registry.register(p2, makeConfig({ name: "firefox", enabled: false }));
 		expect(registry.availableAll()).toEqual([
-			{ name: "chromium", enabled: true },
-			{ name: "firefox", enabled: false },
+			{ name: "chromium", enabled: true, capabilities: p1.capabilities },
+			{ name: "firefox", enabled: false, capabilities: p2.capabilities },
+		]);
+	});
+
+	it("skips seeded names that never registered", () => {
+		registry.seedOrder(["chromium", "ghost"]);
+		const p1 = new MockPlugin("chromium");
+		registry.register(p1, makeConfig({ name: "chromium" }));
+		expect(registry.availableAll()).toEqual([
+			{ name: "chromium", enabled: true, capabilities: p1.capabilities },
 		]);
 	});
 });

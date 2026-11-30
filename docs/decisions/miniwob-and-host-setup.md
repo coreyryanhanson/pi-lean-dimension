@@ -82,7 +82,8 @@ external client that attaches to the portal's running browser:
 - **Node and Python Playwright versions must match exactly** for Firefox ws
   attach, or the server rejects with `428 Precondition Required`. A
   browsing tool that must stay current cannot pin its Playwright to match
-  a foreign Python venv.
+  a foreign Python venv. (Superseded correction: the server's gate compares
+  major.minor only, not exact — see the reversal note below.)
 - **The `ss -tlnp` CDP port scan races under parallel suite execution.**
   Multiple backends launching simultaneously produced flaky/unreliable
   endpoint discovery.
@@ -102,7 +103,10 @@ external client that attaches to the portal's running browser:
   identified later (out-of-process observer, screenshot tool, third-party
   CDP rider), reintroduce attach against that consumer rather than reviving
   the orphaned framework — and design it around the Firefox/Python pitfalls
-  above from day one.
+  above from day one. Superseded: external attach now exists as the opt-in
+  `chromium-remote`/`firefox-remote` backends, which attach to a browser
+  someone else started instead of serving one (see
+  `docker/remote-browser/README.md`).
 - **Cross-process-attach testing.** The harness no longer verifies a
   separately-spawned Playwright client can attach to a running portal
   browser. Never a portal feature; if it becomes one, it needs its own
