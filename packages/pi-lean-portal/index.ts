@@ -1,6 +1,4 @@
 import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
-import * as router from "./core/router.js";
-
 import { cleanupFetchTempFiles } from "./core/fetch-backend.js";
 import { pluginRegistry } from "./core/plugin-registry.js";
 import {
@@ -41,6 +39,18 @@ import {
 // ============================================================
 // Extension entry point
 // ============================================================
+
+// Completion signal for the factory's serialized plugin-registration IIFE
+// (rationale at the registration site below). session_start awaits it so the
+// startup notification never observes a half-registered registry; exposed
+// as a getter (not a mutable export) so tests can await it too.
+let registrationPromise: Promise<void> = Promise.resolve();
+
+/** The factory's latest plugin-registration completion signal. */
+export function registrationDone(): Promise<void> {
+	return registrationPromise;
+}
+
 export default function (pi: ExtensionAPI) {
 	// --- Ensure idempotent re-invocation ----------------------------
 	// pi reuses the cached extension factory on /resume (same cwd),
@@ -101,10 +111,19 @@ export default function (pi: ExtensionAPI) {
 	// Python plugins register synchronously here.
 	// The pre-seeded ordering ensures all plugins keep their configured
 	// position regardless of when register() is called.
-	for (const { detection, ...config } of validConfigs) {
-		if (detection.type === "node") {
-			// Node-based backend — dynamically import the detected plugin
-			(async () => {
+	//
+	// Registration runs inside one async IIFE: node-plugin imports are
+	// awaited sequentially because concurrent dynamic imports of backends
+	// that share a module (e.g. both remote-attach backends importing
+	// playwright-base/remote-attach) race in the TS loader — the later
+	// caller can receive a partially-initialized module record and fail
+	// with "Class extends value undefined". The factory stays synchronous
+	// (pi invokes it that way); the IIFE serializes without changing its
+	// signature.
+	registrationPromise = (async () => {
+		for (const { detection, ...config } of validConfigs) {
+			if (detection.type === "node") {
+				// Node-based backend — dynamically import the detected plugin.
 				try {
 					const mod: any = await import(detection.entryPoint);
 					const PluginClass: new () => import("./core/plugin-api.js").BrowserPlugin =
@@ -127,45 +146,45 @@ export default function (pi: ExtensionAPI) {
 						`[pi-lean-portal] Failed to load Node plugin '${config.name}' (dir: '${config.dir}'): ${err instanceof Error ? err.message : String(err)}`,
 					);
 				}
-			})();
-		} else if (detection.type === "python") {
-			// Python-based backend via JSON-RPC bridge
-			const bridgeConfig: PythonBridgeConfig = {
-				bridgeScript: detection.entryPoint,
-			};
-			// Merge any user-provided config overrides
-			if (config.config) {
-				const userConfig = config.config as Partial<PythonBridgeConfig>;
-				if (userConfig.pythonPath) bridgeConfig.pythonPath = userConfig.pythonPath;
-				if (userConfig.pythonArgs) bridgeConfig.pythonArgs = userConfig.pythonArgs;
-				if (userConfig.capabilities)
-					bridgeConfig.capabilities = userConfig.capabilities;
-				if (userConfig.transportTimeoutMs)
-					bridgeConfig.transportTimeoutMs = userConfig.transportTimeoutMs;
-			}
-			const adapter = new PythonPluginAdapter(config.name, bridgeConfig);
-			try {
-				pluginRegistry.register(adapter, config);
-			} catch (err) {
-				console.error(
-					`[pi-lean-portal] Failed to register Python plugin '${config.name}':`,
-					err,
+			} else if (detection.type === "python") {
+				// Python-based backend via JSON-RPC bridge
+				const bridgeConfig: PythonBridgeConfig = {
+					bridgeScript: detection.entryPoint,
+				};
+				// Merge any user-provided config overrides
+				if (config.config) {
+					const userConfig = config.config as Partial<PythonBridgeConfig>;
+					if (userConfig.pythonPath) bridgeConfig.pythonPath = userConfig.pythonPath;
+					if (userConfig.pythonArgs) bridgeConfig.pythonArgs = userConfig.pythonArgs;
+					if (userConfig.capabilities)
+						bridgeConfig.capabilities = userConfig.capabilities;
+					if (userConfig.transportTimeoutMs)
+						bridgeConfig.transportTimeoutMs = userConfig.transportTimeoutMs;
+				}
+				const adapter = new PythonPluginAdapter(config.name, bridgeConfig);
+				try {
+					pluginRegistry.register(adapter, config);
+				} catch (err) {
+					console.error(
+						`[pi-lean-portal] Failed to register Python plugin '${config.name}':`,
+						err,
+					);
+				}
+				adapter.init(config.config).catch((err: unknown) => {
+					console.error(
+						`[pi-lean-portal] Failed to init Python plugin '${config.name}':`,
+						err,
+					);
+				});
+			} else {
+				// Exhaustiveness guard — PluginType is currently "node" | "python"
+				const _exhaustive: never = detection.type;
+				console.warn(
+					`[pi-lean-portal] Plugin '${config.name}' has unknown type '${_exhaustive as string}'.`,
 				);
 			}
-			adapter.init(config.config).catch((err: unknown) => {
-				console.error(
-					`[pi-lean-portal] Failed to init Python plugin '${config.name}':`,
-					err,
-				);
-			});
-		} else {
-			// Exhaustiveness guard — PluginType is currently "node" | "python"
-			const _exhaustive: never = detection.type;
-			console.warn(
-				`[pi-lean-portal] Plugin '${config.name}' has unknown type '${_exhaustive as string}'.`,
-			);
 		}
-	}
+	})();
 
 	// --- Register tools ---------------------------------------------
 	// Patch the browser-navigate strategy description with the actually
@@ -216,6 +235,9 @@ export default function (pi: ExtensionAPI) {
 
 	// --- Startup ----------------------------------------------------
 	pi.on("session_start", async (_event, ctx) => {
+		// Registration is asynchronous (serialized dynamic imports); wait for
+		// it so the notification lists the complete plugin set.
+		await registrationPromise;
 		const pluginNames = pluginRegistry.available().join(", ");
 		ctx.ui.notify(
 			`🌐 Browser extension loaded (plugins: ${pluginNames}). Try: web-fetch for static pages or browser-navigate for interactive browsing.`,
