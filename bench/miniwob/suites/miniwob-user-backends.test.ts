@@ -27,7 +27,7 @@
  *   venv is missing, or a run without MiniWoB++ content, auto-skips at
  *   the describe level rather than failing.
  *
- * No stealth engine is **named** in this file. Discovery is purely
+ * No stealth engine is hard-coded in this file. Discovery is purely
  * runtime — whatever the user has installed under `user-backends/` is
  * what runs. The shipped `PythonPluginAdapter` defaults
  * `capabilities.engine` (chromium) when no override is supplied, which
@@ -139,7 +139,9 @@ if (discovered.length > 0) {
 						supportsJavaScriptEvaluate: true,
 					},
 				});
-				await plugin.init({ launch: { humanize: false } });
+				// Pass {} — the bridge's own launch defaults apply (a stealth
+				// backend configures its own humanize and similar options).
+				await plugin.init({});
 				return plugin;
 			},
 		};

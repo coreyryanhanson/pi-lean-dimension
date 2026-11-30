@@ -162,17 +162,21 @@ const DUPLICATE_HTML = `<!DOCTYPE html>
 </body></html>`;
 
 /**
- * Slow-nav page: clicking the link triggers navigation after 280ms via
- * setTimeout + location.href.  This is long enough to exceed the initial
- * detection window (150ms) but comfortably inside the late-arrival gate
- * window (150ms detect + 200ms settle = 350ms), testing that
- * waitForNavigationSettle catches late-arriving navigations.
+ * Slow-nav page: the link navigates to /slow-nav-redirect, which holds
+ * the HTTP response for 280ms before 302-ing to the destination. The
+ * delay is server-side, so engines that throttle or humanize JS timers
+ * (stealth browsers) cannot postpone the "late" navigation past the
+ * settle window — from the bridge's viewpoint the lateness it must
+ * detect (click → commit gap) is the same shape as a JS-timer redirect.
+ * 280ms exceeds the initial detection window (150ms) but stays inside
+ * the late-arrival gate, testing that waitForNavigationSettle catches
+ * late-arriving navigations.
  */
 const SLOW_NAV_HTML = `<!DOCTYPE html>
 <html><head><title>Slow Nav Source</title></head>
 <body>
   <h1>Slow Nav Source</h1>
-  <a href="/slow-nav-destination" onclick="event.preventDefault(); setTimeout(() => location.href='/slow-nav-destination', 280)">Go to Destination</a>
+  <a href="/slow-nav-redirect">Go to Destination</a>
 </body></html>`;
 
 const SLOW_NAV_TARGET_HTML = `<!DOCTYPE html>
@@ -216,6 +220,20 @@ function contractTestHandler(
 			"Content-Type": "text/html; charset=utf-8",
 		});
 		res.end(html);
+		return;
+	}
+
+	// Server-side delayed redirect: holds the response 280ms so the
+	// navigation commits late regardless of the engine's timer behavior.
+	if (url.pathname === "/slow-nav-redirect") {
+		const timer = setTimeout(() => {
+			res.writeHead(302, { Location: "/slow-nav-destination" });
+			res.end();
+		}, 280);
+		// Clear on client abort so the timer never writes to a destroyed
+		// response at teardown. Fires after end() too — clearTimeout is a
+		// no-op then.
+		res.on("close", () => clearTimeout(timer));
 		return;
 	}
 
@@ -847,9 +865,9 @@ export function runContractTests(
 				const result = await plugin.click(TASK_ID, ref);
 				expect(result.success).toBe(true);
 
-				// The navigation completes after 280ms; the settle helper
-				// must detect the late-arriving nav and wait for page readiness.
-				// URL and snapshot should be consistent.
+				// The redirect commits after a 280ms server-side delay; the
+				// settle helper must detect the late-arriving nav and wait for
+				// page readiness. URL and snapshot should be consistent.
 				expect(result.newUrl).toContain("/slow-nav-destination");
 				expect(result.newTitle).toBe("Slow Nav Destination");
 				if (result.snapshot) {

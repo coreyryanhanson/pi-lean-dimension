@@ -43,20 +43,13 @@ def bridge_factory(request):
 
 # ── Shared constants ──────────────────────────────────────────
 
-METHOD_NAMES = [
-    "browser.navigate",
-    "browser.snapshot",
-    "browser.click",
-    "browser.type",
-    "browser.scroll",
-    "browser.goBack",
-    "browser.press",
-    "browser.screenshot",
-    "browser.getConsoleMessages",
-    "browser.clearConsole",
-    "browser.evaluate",
-    "browser.cleanup",
-]
+# Derived from the bridge's dispatch table so the session-less call loop
+# always covers every routed method except ``browser.init`` (which needs
+# real launch config).  Methods that return a result without a session
+# are classified in the test's ``no_session_ok`` set.
+METHOD_NAMES = sorted(
+    set(_load_bridge_class("chromium-py")._DISPATCH) - {"browser.init"}
+)
 
 
 # ── Mock objects ──────────────────────────────────────────────

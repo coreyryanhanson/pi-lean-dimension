@@ -461,6 +461,66 @@ describeIntegration("integration with mock Python bridge", () => {
 });
 
 // ═════════════════════════════════════════════════════════════════════
+//  describeQuirks normalization (Python not required — _rpcCall stubbed)
+// ═════════════════════════════════════════════════════════════════════
+
+describe("describeQuirks", () => {
+	// Mirrors the bridge's _QUIRK_FLAGS registry: when the descriptor
+	// contract changes on the Python side, update this payload and the
+	// QuirksDescriptor normalizer together — toEqual asserts the exact
+	// normalized shape, so a dropped or miscoerced key fails here.
+	const FULL_QUIRKS_PAYLOAD = {
+		fingerprint_managed_context: 1,
+		eval_prefix: "mw:",
+		scroll_via_wheel: 1,
+		skip_default_viewport: 1,
+		skip_networkidle: 1,
+		wrap_mw_eval_in_eval: 1,
+		retry_context_destroyed: 1,
+		csp_safe_readonly_via_init_script: 1,
+	};
+
+	function stubRpc(adapter: PythonPluginAdapter, impl: () => unknown): void {
+		(adapter as unknown as Record<string, unknown>)["_rpcCall"] = impl;
+	}
+
+	it("normalizes every QuirksDescriptor key from the bridge response", async () => {
+		const adapter = createAdapter();
+		stubRpc(adapter, () => FULL_QUIRKS_PAYLOAD);
+		await expect(adapter.describeQuirks()).resolves.toEqual({
+			success: true,
+			fingerprint_managed_context: true,
+			eval_prefix: "mw:",
+			scroll_via_wheel: true,
+			skip_default_viewport: true,
+			skip_networkidle: true,
+			wrap_mw_eval_in_eval: true,
+			retry_context_destroyed: true,
+			csp_safe_readonly_via_init_script: true,
+		});
+	});
+
+	it("returns the all-defaults descriptor on bridge errors", async () => {
+		const adapter = createAdapter();
+		stubRpc(adapter, () => {
+			throw new Error("bridge died");
+		});
+		await expect(adapter.describeQuirks()).resolves.toEqual({
+			success: false,
+			fingerprint_managed_context: false,
+			eval_prefix: "",
+			scroll_via_wheel: false,
+			skip_default_viewport: false,
+			skip_networkidle: false,
+			wrap_mw_eval_in_eval: false,
+			retry_context_destroyed: false,
+			csp_safe_readonly_via_init_script: false,
+			error: "bridge died",
+		});
+	});
+});
+
+// ═════════════════════════════════════════════════════════════════════
 //  Error handling (Python not required — tests that run regardless)
 // ═════════════════════════════════════════════════════════════════════
 

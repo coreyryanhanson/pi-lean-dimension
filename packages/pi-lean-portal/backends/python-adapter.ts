@@ -141,6 +141,8 @@ export interface QuirksDescriptor extends ResultBase {
 	skip_networkidle: boolean;
 	/** ``do_evaluate`` wraps the script in ``eval(<json>)`` to survive main-world wrapper. */
 	wrap_mw_eval_in_eval: boolean;
+	/** ``do_evaluate`` retries once on transient context-destruction (challenge pages). */
+	retry_context_destroyed: boolean;
 	/** CSP-safe read-only ``do_evaluate`` via init-script (patched Firefox stealth). */
 	csp_safe_readonly_via_init_script: boolean;
 }
@@ -954,6 +956,7 @@ export class PythonPluginAdapter implements BrowserPlugin {
 				skip_default_viewport: Boolean(raw.skip_default_viewport),
 				skip_networkidle: Boolean(raw.skip_networkidle),
 				wrap_mw_eval_in_eval: Boolean(raw.wrap_mw_eval_in_eval),
+				retry_context_destroyed: Boolean(raw.retry_context_destroyed),
 				csp_safe_readonly_via_init_script: Boolean(
 					raw.csp_safe_readonly_via_init_script,
 				),
@@ -966,6 +969,7 @@ export class PythonPluginAdapter implements BrowserPlugin {
 				skip_default_viewport: false,
 				skip_networkidle: false,
 				wrap_mw_eval_in_eval: false,
+				retry_context_destroyed: false,
 				csp_safe_readonly_via_init_script: false,
 				error,
 			}),

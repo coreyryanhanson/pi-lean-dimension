@@ -82,7 +82,7 @@ jobs:
       #
       # The shared `pi_browser_bridge` library under
       # `packages/pi-lean-portal/backends/python-base/` ships a pytest
-      # suite (248 tests: accessibility, bot-detection, transport, the
+      # suite (accessibility, bot-detection, transport, the
       # chromium-py/firefox-py routing layers, and the PlaywrightBridge
       # stealth-quirk flags). The tests use fakes/mocks — the `playwright`
       # import is lazily guarded (`HAS_PLAYWRIGHT`) — so they need only
@@ -210,25 +210,14 @@ jobs:
 
       # ── Camoufox stack is PINNED for reproducibility ───────────────
       #
-      # The pinned versions live in
-      # `contributed/camoufox-py/pin.json` (sidecar manifest).
-      # The PyPI package has not drifted (``0.6.0`` is current);
-      # the *binary* is the moving target.  ``152.0.4-beta.27``
-      # broke the stealth quirks (wheel scroll no-ops,
-      # humanized-click ``locator.click`` flaked past the 5 s
-      # timeout and blew MiniWoB task budgets) — the quirks
-      # were adapted to the new binary
-      # (``_scroll_via_wheel`` off; ``launch.humanize=false`` in the
-      # contributed test suites), so the pin now tracks
-      # ``152.0.4-beta.28``.
-      #
-      # To upgrade: reproduce locally (BROWSER_DEBUG=1), adapt the
-      # affected quirks in contributed/camoufox-py/bridge.py and
+      # Pinned values (PyPI package, patched binary, Playwright driver)
+      # live in `contributed/camoufox-py/pin.json`. The binary is the
+      # moving target: adapt the affected quirks in
+      # contributed/camoufox-py/bridge.py and
       # backends/python-base/pi_browser_bridge/playwright_base.py,
-      # then bump the binary field in pin.json and re-run the
-      # contributed job via workflow_dispatch to confirm green.
-      # See contributed/README.md ("Pinned CI stack") for the
-      # full upgrade procedure.
+      # bump the pins, then re-run this job via workflow_dispatch.
+      # See contributed/README.md ("Pinned CI stack") for the full
+      # upgrade procedure.
       - name: Create user-backends hierarchy and install Camoufox
         run: |
           mkdir -p ~/.pi/agent/pi-lean-portal/user-backends/camoufox-py
@@ -237,13 +226,21 @@ jobs:
           PIN_JSON="packages/pi-lean-portal/contributed/camoufox-py/pin.json"
           PACKAGE_SPEC="$(jq -r '.package' "$PIN_JSON")"
           BINARY_REF="$(jq -r '.binary' "$PIN_JSON")"
-          "$VENV/bin/pip" install --quiet "$PACKAGE_SPEC"
+          PLAYWRIGHT_PIN="$(jq -r '.playwright' "$PIN_JSON")"
+          # playwright is a transitive dep of cloverlabs-camoufox with no
+          # upper bound — unpinned, a new playwright release can send
+          # protocol fields the pinned binary rejects (this happened with
+          # Browser.setDownloadOptions legacyInterceptor on 1.65.x).
+          "$VENV/bin/pip" install --quiet \
+            "$PACKAGE_SPEC" "playwright==$PLAYWRIGHT_PIN"
           "$VENV/bin/python" -m camoufox fetch "$BINARY_REF"
 
       - name: Copy Camoufox bridge template to user-backends
         run: |
           cp packages/pi-lean-portal/contributed/camoufox-py/bridge.py \
             ~/.pi/agent/pi-lean-portal/user-backends/camoufox-py/bridge.py
+          cp packages/pi-lean-portal/contributed/camoufox-py/pin.json \
+            ~/.pi/agent/pi-lean-portal/user-backends/camoufox-py/pin.json
 
       - name: Setup MiniWoB++ content
         run: npm run setup:miniwob

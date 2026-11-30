@@ -28,29 +28,45 @@ discovery, `browser.init` RPC, `PYTHONPATH` injection), see the
 
 ## Pinned CI stack
 
-The `contributed` GitHub Actions job pins both pieces of the Camoufox
-stack for reproducibility — the patched-Firefox **binary** and the
-**`cloverlabs-camoufox`** PyPI package. The canonical pin values live in
-the sidecar manifest `contributed/camoufox-py/pin.json` (the CI workflow
-reads them from there via `jq`). Unpinned, `camoufox fetch` pulls the
-latest stable binary on every run, and a new release silently changed
-wheel-scroll and humanized-click semantics — the quirks in
-`playwright_base.py` were written against the older binary and the
-`contributed` job went red.
+The `contributed` GitHub Actions job pins the stack for
+reproducibility — the three values below all come from the sidecar
+manifest `contributed/camoufox-py/pin.json` (the CI workflow reads them
+from there via `jq`). Unpinned, `camoufox fetch` pulls the
+latest stable binary on every run, so wheel-scroll and click semantics
+can change under a fixed bridge — the pin keeps the quirk flags in
+`playwright_base.py` and the `contributed` job's contract stable.
 
 | Pin | Value | Pinned since | Source |
 |-----|-------|--------------|--------|
-| PyPI package | `cloverlabs-camoufox==0.6.0` | Jul 14 2026 | `pin.json` `.package` |
-| Patched binary | `official/152.0.4-beta.28` | Jul 16 2026 | `pin.json` `.binary` |
+| PyPI package | `cloverlabs-camoufox[geoip]==0.6.0` | Jul 14 2026 | `pin.json` `.package` |
+| Patched binary | `official/159.0-beta.43` | Nov 30 2026 | `pin.json` `.binary` |
+| Playwright driver | `playwright==1.64.1` | Nov 30 2026 | `pin.json` `.playwright` |
 
-`152.0.4-beta.27` shipped on Jul 16 2026 and broke the unpinned job:
-`page.mouse.wheel` became a no-op and `humanize=True`'s bezier motion
-made `locator.click(timeout=5s)` flake/timeout and blew MiniWoB task
-budgets. The quirks were adapted to the new binary —
-`_scroll_via_wheel` flipped off (eval `window.scrollBy` works again)
-and the contributed test suites force `launch.humanize=false` (they
-exercise the backend contract, not human-emulation stealth). The pin
-now tracks `152.0.4-beta.28`.
+`playwright` is a transitive dependency of `cloverlabs-camoufox` with no
+upper bound, so it gets its own pin row: playwright 1.65.x sends a
+`legacyInterceptor` field in `Browser.setDownloadOptions` that the
+binary's vendored Juggler scheme rejects (every `new_context` fails).
+1.64.1 is the newest version verified against the pinned binary. The
+bridge's
+`_check_pinned_version` advisory check warns when the installed driver
+diverges.
+
+On the pinned stack (`159.0-beta.43` + playwright 1.64.1), the bridge
+drops two workarounds that older binaries needed —
+`_skip_default_viewport` (the `isMobile` rejection in
+`Browser.setDefaultViewport` is fixed) and `_skip_networkidle`
+(`networkidle` fires reliably again). It keeps
+`_wrap_mw_eval_in_eval` as insurance: the wrap is a no-op where the
+binary evaluates `mw:` scripts verbatim (as the pinned binary does),
+but it keeps multi-statement scripts working on stealth binaries whose
+main-world wrapper only accepts a single expression. It keeps
+`_retry_context_destroyed` (challenge-page settle-navigates still
+destroy the `mw:` eval context) and the widened `_settle_budget_ms`
++ `_url_stability_settle` (Juggler event latency is still higher than
+a standard browser). The dropped flags remain in `playwright_base.py`
+as opt-in quirk mechanisms for other contributed stealth backends —
+only the Camoufox bridge stopped setting them. Per-flag semantics and
+binary provenance: see the quirk table below.
 
 ### Upgrade procedure
 
@@ -69,7 +85,7 @@ now tracks `152.0.4-beta.28`.
    — no separate CI edit is needed.
 
 The `camoufox fetch` version format is `<repo>/<version>` (e.g.
-`official/152.0.4-beta.28`); run `camoufox sync` then `camoufox list` to
+`official/159.0-beta.43`); run `camoufox sync` then `camoufox list` to
 discover available versions.
 
 ## Where things live
@@ -161,8 +177,11 @@ will spawn as a subprocess.
 cd ~/.pi/agent/pi-lean-portal/user-backends/camoufox-py
 python3 -m venv .venv
 . .venv/bin/activate
-pip install "cloverlabs-camoufox[geoip]" playwright
+pip install "cloverlabs-camoufox[geoip]==0.6.0" "playwright==1.64.1"
 ```
+
+Pin values come from `contributed/camoufox-py/pin.json` — update this
+command together with that file when the pin moves.
 
 You do **not** need to `pip install` the shared `pi_browser_bridge`
 library — the `PythonPluginAdapter` injects the package's
@@ -170,13 +189,6 @@ library — the `PythonPluginAdapter` injects the package's
 (see `python-adapter.ts` `_buildPythonPath()`), so
 `from pi_browser_bridge.playwright_base import PlaywrightBridge` works
 from your venv without a PyPI package.
-
-Note: on first import the bridge runs `patch_playwright()` (from the
-shared `pi_browser_bridge` lib on `PYTHONPATH`), which makes a small,
-idempotent, one-time edit to Playwright's `coreBundle.js` inside this
-venv — it guards a Juggler crash path and is required for the bridge
-to work. It warns on failure and can be applied manually with
-`python -m pi_browser_bridge.patch_playwright`.
 
 ### 4. Fetch the patched binary
 
@@ -272,12 +284,6 @@ binary. Audit anything you copy from elsewhere before pointing the
 agent at it; the bridge runs as a subprocess with whatever network and
 filesystem access your user account has.
 
-One side effect to know about: at import the bridge self-patches the
-Playwright install in the venv (`pi_browser_bridge.patch_playwright`)
-— a guarded, idempotent fix to `coreBundle.js`. You can read it at
-`backends/python-base/pi_browser_bridge/patch_playwright.py` as part
-of your audit.
-
 ### 9. Benchmarking (optional)
 
 To run the full 130-task [MiniWoB++](https://miniwob.farama.org/) suite
@@ -320,10 +326,11 @@ as class attributes on your subclass:
 |------|---------|-----------------|
 | `_fingerprint_managed_context` | `False` | `create_browser_context()` skips hardcoded `viewport`/`user_agent`; lets the fingerprint package set them. |
 | `_eval_prefix` | `""` | Prepended to every `page.evaluate` expression in `do_evaluate` (e.g. Camoufox's `"mw:"` routes writes to the main world). |
-| `_scroll_via_wheel` | `False` | `do_scroll` uses `page.mouse.wheel` instead of `page.evaluate("window.scrollBy")`. Legacy Camoufox (``135.0.1-beta.24``) needed this — eval-write scrollBy no-op'd under the isolated world. Current binary (``152.0.4-beta.28``) is the reverse: wheel no-ops, eval scrollBy works, so Camoufox now leaves the default `False`. |
-| `_skip_default_viewport` | `False` | Skips Playwright's `Browser.setDefaultViewport` CDP call (Camoufox binary rejects its `isMobile` prop). |
-| `_skip_networkidle` | `False` | Nav-settle uses `load` instead of `networkidle` (patched binaries don't fire `networkidle` reliably). |
-| `_wrap_mw_eval_in_eval` | `False` | `do_evaluate` rewrites the expression as `eval(<JSON-string of expression>)` before prepending `_eval_prefix`, so multi-statement scripts survive Camoufox's `let _s = (${script})` main-world wrapper (which only accepts a single expression). Camoufox-only; flip back to `False` when a future driver fixes the wrapper. |
+| `_scroll_via_wheel` | `False` | `do_scroll` uses `page.mouse.wheel` instead of `page.evaluate("window.scrollBy")`. Binary-dependent: legacy Camoufox (``135.0.1-beta.24``) needed `True` — eval-write scrollBy no-op'd under the isolated world; ``152.0.4-beta.27``/``.28`` needed `False` — the wheel path no-op'd; on ``159.0-beta.43`` both paths scroll, so it is a preference. |
+| `_skip_default_viewport` | `False` | Skips Playwright's `Browser.setDefaultViewport` CDP call. Camoufox binaries up to ``152.0.4-beta.28`` rejected the `isMobile` prop; fixed in ``159.0-beta.43``. |
+| `_skip_networkidle` | `False` | Nav-settle uses `load` instead of `networkidle` (older patched binaries didn't fire `networkidle` reliably / could deadlock the Juggler driver). |
+| `_wrap_mw_eval_in_eval` | `False` | `do_evaluate` rewrites the expression as `eval(<JSON-string of expression>)` before prepending `_eval_prefix`, so multi-statement scripts survive main-world wrappers that only accept a single expression (legacy Camoufox binaries up to ``152.0.4-beta.28``). A harmless no-op where `mw:` scripts evaluate verbatim, so the Camoufox bridge keeps it set defensively. |
+| `_retry_context_destroyed` | `False` | `do_evaluate` recovers one transient ``Execution context was destroyed`` error — a challenge-page settle-navigate that destroys the eval context between snapshot and the next eval — with `wait_for_load_state("load")` + a 100 ms settle beat + one retry. Camoufox sets it (the race still exists on ``159.0-beta.43``). |
 | `_settle_budget_ms` | `400` | Poll budget (ms) for `_wait_for_navigation_settle` when no `framenavigated` event fires. Stealth backends whose patched Juggler fires events with higher latency (e.g. Camoufox) set a larger value (2000) to avoid settling before the navigation commit is observable. |
 | `_url_stability_settle` | `False` | When True, the no-nav poll waits for the URL to stabilise at a new value for 150 ms before exiting, instead of a fixed budget. Complements a wider `_settle_budget_ms` by confirming the URL has finished changing. |
 | `_csp_safe_readonly_via_init_script` | `False` | `create_browser_context` registers an init script (isolated world, CSP-free) that wraps the EXTRACTOR_SCRIPT in a `DOMContentLoaded`-deferred IIFE writing JSON to `<meta id="__pi-extract">`. `do_evaluate(read_only=True)` reads from that meta via `query_selector` + `get_attribute` instead of `page.evaluate` (which is CSP-blocked on some patched-Firefox stealth binaries). The adapter plumbs the script via the `browser.init` config key `readOnlyExtractorScript` — re-implementations of the adapter side must send it the same way. |

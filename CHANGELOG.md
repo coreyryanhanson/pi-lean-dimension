@@ -48,6 +48,16 @@
 
 ### Changed
 
+- **`pi-lean-portal` — Camoufox stack re-pinned (`159.0-beta.43` + playwright `1.64.1`)** —
+  `contributed/camoufox-py/pin.json` moves past the playwright 1.65.x
+  drift (protocol fields the pinned binary rejects). On the new binary,
+  two workarounds are no longer needed and the contributed template
+  stops setting them: `_skip_default_viewport` and `_skip_networkidle`.
+  `_wrap_mw_eval_in_eval` stays set defensively — a no-op where the
+  binary evaluates `mw:` scripts verbatim, and what keeps
+  multi-statement evals working on engines with a legacy main-world
+  wrapper. The dropped flags remain in `playwright_base.py` as opt-in
+  quirk mechanisms for other stealth backends.
 - **`pi-lean-portal` — `chromium-py` / `firefox-py` are no longer registered by default** —
   fresh installs without a `browser.plugins` array load only `chromium` and
   `firefox`; the Python parity backends were developer tooling (parity
@@ -99,8 +109,25 @@
   checkout requires re-running `/web install` once (browser binaries are
   revision-keyed).
 
+### Removed
+
+- **`pi-lean-portal` — `pi_browser_bridge.patch_playwright` module removed** —
+  the `coreBundle.js` pageError guard it applied at import was needed
+  only by the legacy Camoufox binary `135.0.1-beta.24`; with the stack
+  pinned past it, the module is gone and the bridge ships no Playwright
+  patches. Copies of the `camoufox-py` `bridge.py` template that predate
+  this change import the module at startup and will fail with
+  `ImportError` — update to the current template.
+
 ### Fixed
 
+- **`pi-lean-portal` — Camoufox evals no longer fail after a challenge-page
+  settle** — a challenge page can settle-navigate between a snapshot and
+  the next eval, destroying the `mw:` context (`Execution context was
+  destroyed`). The one-retry recovery previously re-fired instantly on
+  fast navigations and hit the same error; a 100 ms settle beat after
+  the load-wait now covers the context swap. The retry now lives on its
+  own `_retry_context_destroyed` flag, which the template still sets.
 - **`pi-lean-portal` — concurrent first navigates can no longer launch duplicate
   browsers** — lazy browser init is single-flight (the launch is memoised), a
   launch superseded by a cleanup is disposed instead of orphaned (previously an

@@ -21,9 +21,9 @@ backend only when:
   (named profiles) are not enough to get past the challenge.
 
 Most sites do not need it. The cost is real: a ~100 MB binary fetch, a
-dedicated venv, slower humanized input, and more moving parts to keep
-working across engine version bumps. Treat stealth as a last resort,
-not a default.
+dedicated venv, slower humanized input (engine- and version-dependent;
+see Trade-offs below), and more moving parts to keep working across
+engine version bumps. Treat stealth as a last resort, not a default.
 
 ## When to use Camoufox specifically
 
@@ -46,8 +46,9 @@ parity + quirks introspection suites against it. Properties:
   `main_world_eval=True` in the `NewBrowser` kwargs.
 - **Eval-based scroll** — leaves the base default
   (`_scroll_via_wheel = False`): scroll goes through a
-  `window.scrollBy` eval, not `page.mouse.wheel` (the wheel path
-  no-ops on Camoufox binaries `152.0.4-beta.27+`).
+  `window.scrollBy` eval. (On the current `159.0-beta.43` binary both
+  the wheel path and the eval path scroll; older binaries forced one
+  or the other.)
 
 If you want a stealth backend and you do not have a strong reason to
 pick something else, use Camoufox via the template in
@@ -95,18 +96,21 @@ rather than failing opaquely.
 - **~100 MB binary fetch** per engine, plus the engine's pip package.
 - **Per-engine venv** at `user-backends/<name>-py/.venv/` — each
   stealth backend maintains its own dependencies.
-- **Slower humanized input** — `humanize=True` (Camoufox default) uses
-  bezier-curved mouse motion; fine for bot-detection sites, slower for
+- **Humanized input** — `humanize=True` (Camoufox default) adds
+  human-like bezier mouse motion. On the current pinned binary it is
+  timing-neutral (clicks and moves measure the same as `humanize=false`);
+  older binaries slowed clicks (~1.5s each), which matters only for
   bulk automation.
 - **`xvfb` on Linux** for `headless='virtual'` modes; true headless
   (`headless=True`) works without it.
 - **Back-navigation may be limited on patched binaries.** Camoufox
-  needs `enable_cache=True` (the template's default) to restore session
-  history so `do_go_back()` works. Some patched Firefox binaries have a
-  binary-level back-navigation bug that requires a `document.referrer`
-  workaround; Camoufox does not need it with `enable_cache=True`. If
-  your engine disables the bfcache and `do_go_back` misbehaves, fall
-  back to navigating to the `document.referrer`.
+  keeps session history by default, so `do_go_back()` works without a
+  workaround; `enable_cache=True` (the template's default) only adds
+  page/request caches that speed it up. Some patched Firefox binaries
+  have a binary-level back-navigation bug that requires a
+  `document.referrer` workaround; Camoufox does not. If your engine
+  disables the bfcache and `do_go_back` misbehaves, fall back to
+  navigating to the `document.referrer`.
 - **Version drift** — patched binaries are pinned to specific engine
   releases. A binary version bump can change which quirks are needed
   (e.g. an `isMobile` rejection gets fixed, or a `NewContext` path

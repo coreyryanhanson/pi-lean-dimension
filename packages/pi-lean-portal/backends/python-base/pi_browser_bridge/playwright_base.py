@@ -202,77 +202,67 @@ class PlaywrightBridge:
     _eval_prefix: str = ""
 
     #: When True, ``do_scroll`` uses ``page.mouse.wheel`` instead of
-    #: ``page.evaluate("window.scrollBy")``.  On older Camoufox binaries
-    #: (``135.0.1-beta.24`` and earlier) the eval-based scroll was a write
-    #: that silently no-op'd under the isolated world, so the wheel event
-    #: was the only path that moved the page.  On ``152.0.4-beta.27+`` the
-    #: wheel event itself no-ops (the ``wheel`` listener never fires) while
-    #: the eval-based ``window.scrollBy`` now works — so the flag must be
-    #: ``False`` on the current binary.  Default ``False`` (eval scroll);
-    #: only set ``True`` for the legacy Camoufox binary.
+    #: ``page.evaluate("window.scrollBy")``.  Binary-dependent: patched-Firefox
+    #: stealth binaries have shipped where only one of the two paths moves
+    #: the page, so a backend may need to flip this to find the working
+    #: path.  Default ``False`` (eval scroll).
     _scroll_via_wheel: bool = False
 
     #: When True, ``create_browser_context`` passes ``no_viewport=True`` to
     #: ``browser.new_context()``, telling Playwright to skip the
-    #: ``Browser.setDefaultViewport`` CDP call.  The Camoufox patched Firefox
-    #: binary does not accept the ``isMobile`` property that Playwright Firefox
-    #: includes in ``setDefaultViewport``, which would otherwise cause a
-    #: ``Protocol error`` on context creation.  Other backends that patch
-    #: ``new_context`` do not need this flag;
-    #: only set it when the binary rejects the default viewport call.
-    #: Default ``False`` so the shipped bridges stay bit-identical.
+    #: ``Browser.setDefaultViewport`` CDP call.  Set this for stealth engines
+    #: whose binaries reject the ``isMobile`` property Playwright Firefox
+    #: includes in that call.  Default ``False`` so the shipped bridges
+    #: stay bit-identical.
     _skip_default_viewport: bool = False
 
-    #: When True, navigation-settle waits skip the ``networkidle`` load state.
-    #: The patched Firefox binaries used by some stealth backends
-    #: do not fire ``networkidle`` reliably, so waiting for it either
-    #: times out (``do_go_back``'s 30s default) or loiters in the Playwright sync
-    #: greenlet's event loop long enough to deadlock the Juggler driver when a
-    #: subsequent BrowserContext's ``new_page()`` is created.  When True,
+    #: When True, navigation-settle waits skip the ``networkidle`` load state:
     #: ``do_go_back`` uses ``wait_until="load"`` and ``_wait_for_page_ready``
-    #: skips its ``networkidle`` wait — matching ``do_navigate``'s load-based
-    #: settle, which works reliably on the patched binaries.  Default ``False``
-    #: so the shipped chromium-py / firefox-py bridges keep their networkidle
-    #: settle behaviour bit-identical.
+    #: skips its ``networkidle`` wait.  Set this for stealth engines whose
+    #: binaries don't fire ``networkidle`` reliably — waiting for it either
+    #: times out (``do_go_back``'s 30s default) or can deadlock the patched
+    #: driver.  Default ``False`` so the shipped chromium-py / firefox-py
+    #: bridges keep their networkidle settle behaviour bit-identical.
     _skip_networkidle: bool = False
 
     #: When True, ``do_evaluate`` wraps the expression in ``eval(<json>)``
-    #: before prepending :attr:`_eval_prefix` **and** enables a one-retry
-    #: recovery on genuine ``Execution context was destroyed`` errors.
+    #: before prepending :attr:`_eval_prefix`.  Set this for stealth engines
+    #: whose main-world eval path wraps scripts in a single-expression
+    #: template (``let _s = (${script})``): any *statement* there is a
+    #: ``SyntaxError`` that Playwright surfaces as
+    #: ``"Execution context was destroyed, most likely because of a
+    #: navigation."`` — an uncatchable-looking error that is not a
+    #: navigation race.  ``eval(<JSON-string of script>)`` makes the script
+    #: a single expression while ``eval`` itself handles both expressions
+    #: and multi-statement scripts, returning the completion value of the
+    #: last statement; where the binary evaluates scripts verbatim the wrap
+    #: is a harmless no-op, so a backend can keep it set defensively.
+    #:
+    #: For the one-retry recovery on genuine ``Execution context was
+    #: destroyed`` errors see :attr:`_retry_context_destroyed`.
     #: Default ``False`` so the shipped ``chromium-py`` / ``firefox-py``
     #: bridges (which have ``_eval_prefix = ""``) stay bit-identical.
-    #:
-    #: **Layer 1 — SyntaxError class (``eval(<json>)`` wrap).**  Camoufox's
-    #: patched Juggler main-world eval path
-    #: (``MainWorldContext.executeInGlobal`` in the binary's ``omni.ja``)
-    #: wraps every ``mw:``-prefixed script as
-    #: ``(() => { let _s = (${script}); ... })()``.  That wrapper requires
-    #: ``${script}`` to be a single *expression*; any *statement* (``let`` /
-    #: ``var`` / multiple ``;``-separated statements) is a ``SyntaxError``
-    #: (``missing ) in parenthetical``) that surfaces through Playwright as
-    #: ``"Execution context was destroyed, most likely because of a
-    #: navigation."`` — an uncatchable-looking error that is NOT a navigation
-    #: race at all.  Rewriting the script as ``eval(<JSON-string of script>)``
-    #: makes it a single expression (valid inside ``let _s = (...)``) while
-    #: ``eval`` itself correctly handles both expressions and multi-statement
-    #: scripts, returning the completion value of the last statement.
-    #: This class is **terminal** — a SyntaxError after the wrap means the
-    #: wrap itself is broken and there is no retry.
-    #:
-    #: **Layer 2 — Genuine context-destruction class (retry).**  On a
-    #: bot-detection challenge page the page may settle-navigate after
-    #: ``browser.navigate`` returns, destroying the ``mw:`` eval context
-    #: between the snapshot and a subsequent ``browser.inspect`` or
-    #: ``browser-console`` call.  The error string is identical to Layer 1
-    #: (both produce ``"Execution context was destroyed…"`` through
-    #: Playwright) but the class is **transient** — a single
-    #: ``wait_for_load_state("load")`` + one ``page.evaluate`` retry
-    #: succeeds once the challenge settles.  ``do_evaluate`` distinguishes
-    #: the two classes in its ``except`` handler: a retry is attempted
-    #: only when ``_wrap_mw_eval_in_eval`` is True (Camoufox-only; shipped
-    #: bridges never hit the ``mw:`` path) and only for the transient class.
-    #: See ``do_evaluate`` for the implementation.
     _wrap_mw_eval_in_eval: bool = False
+
+    #: When True, ``do_evaluate`` recovers one genuine
+    #: ``Execution context was destroyed`` error with a single
+    #: ``wait_for_load_state("load")`` + a 100 ms settle beat + one
+    #: ``page.evaluate`` retry (the settle beat covers the window where
+    #: the new execution context isn't yet propagated on fast
+    #: navigations).
+    #:
+    #: On a bot-detection challenge page the page may settle-navigate
+    #: after ``browser.navigate`` returns, destroying the ``mw:`` eval
+    #: context between the snapshot and a subsequent ``browser.inspect``
+    #: or ``browser-console`` call.  This is a real transient navigation
+    #: race, distinct from the misreported-SyntaxError class that
+    #: :attr:`_wrap_mw_eval_in_eval` addresses (on some binaries both
+    #: surfaced as the same string through Playwright's callFunction error
+    #: rewrite).  The retry applies only to the transient class; any other
+    #: error is terminal.
+    #: Shipped bridges never hit the ``mw:`` path, so the default keeps
+    #: them bit-identical.  See ``do_evaluate`` for the implementation.
+    _retry_context_destroyed: bool = False
 
     #: When True, read-only evals (``do_evaluate(read_only=True)``, used
     #: only for the EXTRACTOR_SCRIPT) bypass ``page.evaluate`` entirely and
@@ -327,6 +317,26 @@ class PlaywrightBridge:
     #: occurred.  Default ``False`` so shipped chromium-py / firefox-py keep
     #: the current tight settle behaviour.
     _url_stability_settle: bool = False
+
+    #: Quirk flags reported by ``browser.describeQuirks`` as
+    #: ``(class attribute, fallback default)`` pairs; the descriptor key is
+    #: the attribute name minus its leading underscore.  The fallbacks stay
+    #: on the ``getattr`` lookups so an older user-installed bridge template
+    #: subclassing a newer installed base still answers the RPC.  A new
+    #: descriptor-visible quirk is added here and to the TypeScript
+    #: ``QuirksDescriptor`` normalizer; internal tunables without a
+    #: behavioural test hook (``_settle_budget_ms``,
+    #: ``_url_stability_settle``) stay out of the descriptor.
+    _QUIRK_FLAGS: tuple[tuple[str, Any], ...] = (
+        ("_fingerprint_managed_context", False),
+        ("_eval_prefix", ""),
+        ("_scroll_via_wheel", False),
+        ("_skip_default_viewport", False),
+        ("_skip_networkidle", False),
+        ("_wrap_mw_eval_in_eval", False),
+        ("_retry_context_destroyed", False),
+        ("_csp_safe_readonly_via_init_script", False),
+    )
 
     # ── Session storage (persists across RPC calls) ─────────────
 
@@ -545,7 +555,7 @@ class PlaywrightBridge:
         :attr:`_fingerprint_managed_context` is True, in which case viewport
         and user_agent are omitted so the stealth fingerprint package can
         generate them from the fingerprint without being clobbered.
-        (Camoufox v135.x injects the fingerprint at browser launch via
+        (fingerprint packages inject at browser launch via
         ``NewBrowser``; some stealth engines patch ``browser.new_context``.)
 
         Context creation always goes through ``browser.new_context(**kwargs)``.
@@ -565,9 +575,9 @@ class PlaywrightBridge:
             context_kwargs["viewport"] = {"width": 1280, "height": 720}
             context_kwargs["user_agent"] = self.effective_user_agent
         elif self._skip_default_viewport:
-            # The Camoufox patched Firefox binary does not accept the
-            # ``isMobile`` property that Playwright Firefox includes in
-            # ``Browser.setDefaultViewport``.  Skip the call entirely.
+            # The stealth binary rejects the ``isMobile`` property that
+            # Playwright Firefox includes in ``Browser.setDefaultViewport``.
+            # Skip the call entirely.
             context_kwargs["no_viewport"] = True
         # When fingerprint-managed, ONLY pass storage_state (and let the
         # fingerprint package set viewport/UA/screen/dpr).  proxy/geolocation
@@ -1297,9 +1307,9 @@ class PlaywrightBridge:
         try:
             delta = 800 if direction == "down" else -800
             if self._scroll_via_wheel:
-                # Camoufox runs page.evaluate in an isolated world where
-                # the eval-write window.scrollBy silently no-ops; drive the
-                # scroll via input events instead.
+                # Stealth binaries may run page.evaluate in an isolated world
+                # where the eval-write window.scrollBy silently no-ops; drive
+                # the scroll via input events instead.
                 page.mouse.wheel(0, delta)
             else:
                 page.evaluate(
@@ -1325,7 +1335,7 @@ class PlaywrightBridge:
 
         try:
             if self._skip_networkidle:
-                # Stealth patched Firefox doesn't fire networkidle; waiting for
+                # Stealth patched Firefox may not fire networkidle; waiting for
                 # it times out (30s default) and loitering in the event loop can
                 # deadlock the Juggler driver for subsequent contexts.  Match
                 # ``do_navigate``'s load-based settle instead.
@@ -1463,11 +1473,17 @@ class PlaywrightBridge:
         world where writes work.  Reads work with the prefix too, so it is
         safe to apply unconditionally.
 
-        When :attr:`_wrap_mw_eval_in_eval` is True (Camoufox), the expression
-        is first wrapped as ``eval(<JSON-string of expression>)`` so that
-        multi-statement scripts survive Camoufox's
-        ``let _s = (${script})`` main-world wrapper (see the quirk's
+        When :attr:`_wrap_mw_eval_in_eval` is True (Camoufox and other
+        stealth engines needing it), the expression is first wrapped as
+        ``eval(<JSON-string of expression>)`` so that multi-statement
+        scripts survive the legacy main-world wrapper (see the quirk's
         docstring for the full rationale).
+
+        When :attr:`_retry_context_destroyed` is True (Camoufox and other
+        stealth engines needing it), one transient ``Execution context
+        was destroyed`` failure is recovered with
+        ``wait_for_load_state("load")`` + a single retry (see the
+        quirk's docstring).
 
         When *read_only* is True (used for the EXTRACTOR_SCRIPT), the
         ``_eval_prefix`` and ``_wrap_mw_eval_in_eval`` are both bypassed
@@ -1525,8 +1541,8 @@ class PlaywrightBridge:
         if read_only:
             effective_expression = expression
         elif self._wrap_mw_eval_in_eval:
-            # ``eval(<json>)`` is a single expression (valid inside
-            # Camoufox's ``let _s = (...)`` wrapper) that runs the script
+            # ``eval(<json>)`` is a single expression (valid inside a
+            # main-world wrapper that requires one) that runs the script
             # verbatim and returns its completion value.  ``json.dumps``
             # safely escapes the script into a JS string literal.
             inner = "eval(" + json.dumps(expression) + ")"
@@ -1547,23 +1563,24 @@ class PlaywrightBridge:
 
         except Exception as exc:
             err_msg = str(exc)
-            # Genuine context-destruction recovery (Camoufox mw: path only).
-            # When _wrap_mw_eval_in_eval is True (Camoufox), distinguish:
-            #   (1) "Execution context was destroyed" — a transient page
-            #       navigation/challenge-settle — recover with one
-            #       wait_for_load_state + retry.
-            #   (2) Any other error (including a SyntaxError through the eval
-            #       wrap, which means the wrap itself is broken) — terminal.
+            # Genuine context-destruction recovery (see
+            # _retry_context_destroyed): one wait + settle + retry for the
+            # transient navigation race; any other error is terminal.
             # ponytail: single retry, no backoff — challenge pages settle in
             # one load cycle; add exponential backoff if a real challenge
             # needs >1 retry.
             retry_destroyed = False
-            if self._wrap_mw_eval_in_eval:
+            if self._retry_context_destroyed:
                 retry_destroyed = "Execution context was destroyed" in err_msg
             if retry_destroyed:
                 # Best-effort: proceed to retry even if wait fails
                 with contextlib.suppress(Exception):
                     page.wait_for_load_state("load")
+                # Settle beat: on zero-latency navigations the new execution
+                # context isn't propagated yet when the load-wait resolves
+                # instantly; retrying within ~10ms of the commit fails with
+                # the same context-destroyed error. 100ms covers the swap.
+                page.wait_for_timeout(100)
                 try:
                     result = page.evaluate(effective_expression)
                     return {"success": True, "result": result}
@@ -1779,21 +1796,12 @@ class PlaywrightBridge:
         return make_success_response(cmd_id, self.do_cleanup(task_id))
 
     def _h_describe_quirks(self, params: dict[str, Any], cmd_id: Any) -> dict[str, Any]:
-        # Return the bridge's declared quirks flags.
+        # Return the bridge's declared quirks flags (see ``_QUIRK_FLAGS``).
         return make_success_response(
             cmd_id,
             {
-                "fingerprint_managed_context": getattr(
-                    self, "_fingerprint_managed_context", False
-                ),
-                "eval_prefix": getattr(self, "_eval_prefix", ""),
-                "scroll_via_wheel": getattr(self, "_scroll_via_wheel", False),
-                "skip_default_viewport": getattr(self, "_skip_default_viewport", False),
-                "skip_networkidle": getattr(self, "_skip_networkidle", False),
-                "wrap_mw_eval_in_eval": getattr(self, "_wrap_mw_eval_in_eval", False),
-                "csp_safe_readonly_via_init_script": getattr(
-                    self, "_csp_safe_readonly_via_init_script", False
-                ),
+                name[1:]: getattr(self, name, default)
+                for name, default in self._QUIRK_FLAGS
             },
         )
 

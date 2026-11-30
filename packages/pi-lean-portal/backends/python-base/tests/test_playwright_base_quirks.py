@@ -3,22 +3,14 @@ Tests for ``pi_browser_bridge.playwright_base.PlaywrightBridge`` stealth quirk f
 
 * ``plugin_config`` defaults to ``{}`` and is populated by the
   ``browser.init`` RPC handler.
-* The stealth quirks change base-class behavior:
-    - ``_fingerprint_managed_context`` → viewport/user_agent omitted
-    - ``_skip_default_viewport`` → ``no_viewport=True`` passed to avoid
-      the Camoufox binary's ``setDefaultViewport`` ``isMobile`` rejection
-    - ``_scroll_via_wheel`` → ``do_scroll`` uses ``page.mouse.wheel``
-    - ``_eval_prefix`` → ``do_evaluate`` prepends the prefix
-    - ``_wrap_mw_eval_in_eval`` → ``do_evaluate`` wraps the script as
-      ``eval(<json>)`` so multi-statement scripts survive Camoufox's
-      ``let _s = (${script})`` main-world wrapper
+* The stealth quirks change base-class behavior — see the
+  ``Stealth quirks`` docstring section in
+  ``pi_browser_bridge.playwright_base`` for what each flag does.
 
 These are pure-logic tests — no Playwright browser required.  A small
 fake page/context mocks the few Playwright methods the code paths touch.
 """
 
-import inspect
-import sys
 from typing import Any
 
 import pytest
@@ -55,6 +47,19 @@ class _FakePage:
         self._eval_raise_once_count: int = 0
         # wait_for_load_state recorder
         self.wait_for_load_state_calls: list[tuple[str, int]] = []
+        # wait_for_timeout recorder (retry settle beat)
+        self.wait_for_timeout_calls: list[int] = []
+        # Navigation-settle surface: ``_wait_for_navigation_settle``
+        # subscribes via ``on`` and reads main-frame identity + URL.
+        self.main_frame = "main-frame"
+        self.url = "https://example.test/"
+        self._listeners: dict[str, list[Any]] = {}
+
+    def on(self, event: str, callback: Any) -> None:
+        self._listeners.setdefault(event, []).append(callback)
+
+    def remove_listener(self, event: str, callback: Any) -> None:
+        self._listeners.get(event, []).remove(callback)
 
     def evaluate(self, expression: str, arg: Any = None) -> Any:
         self.eval_calls.append((expression, arg))
@@ -73,6 +78,9 @@ class _FakePage:
 
     def wait_for_load_state(self, state: str, timeout: int = 30_000) -> None:
         self.wait_for_load_state_calls.append((state, timeout))
+
+    def wait_for_timeout(self, timeout: int) -> None:
+        self.wait_for_timeout_calls.append(timeout)
 
 
 class _FakeBrowser:
@@ -351,22 +359,6 @@ class TestEvalPrefix:
 
 
 # ═══════════════════════════════════════════════════════════════════════
-#  Sanity: quirks default to off (bit-identical shipped bridges)
-# ═══════════════════════════════════════════════════════════════════════
-
-
-class TestQuirksDefaultOff:
-    def test_all_quirks_default_off(self):
-        bridge = _FakePlaywrightBridge()
-        assert not bridge._fingerprint_managed_context
-        assert bridge._eval_prefix == ""
-        assert not bridge._scroll_via_wheel
-        assert not bridge._skip_default_viewport
-        assert not bridge._skip_networkidle
-        assert not bridge._wrap_mw_eval_in_eval
-
-
-# ═══════════════════════════════════════════════════════════════════════
 #  _wrap_mw_eval_in_eval
 # ═══════════════════════════════════════════════════════════════════════
 
@@ -443,10 +435,10 @@ class TestWrapMwEvalInEval:
     def test_no_retry_on_syntax_error(self):
         """A terminal eval error (e.g. a genuine SyntaxError through the
         eval wrap) propagates after a SINGLE call — no retry, no
-        wait_for_load_state.  This guards against the old unconditional retry
-        quirk regressing."""
+        wait_for_load_state."""
         bridge = _FakePlaywrightBridge()
         bridge._wrap_mw_eval_in_eval = True
+        bridge._retry_context_destroyed = True
         bridge._eval_prefix = "mw:"
         page = _FakePage()
         page._eval_raise_always = True
@@ -464,6 +456,7 @@ class TestWrapMwEvalInEval:
         is returned as success."""
         bridge = _FakePlaywrightBridge()
         bridge._wrap_mw_eval_in_eval = True
+        bridge._retry_context_destroyed = True
         bridge._eval_prefix = "mw:"
         page = _FakePage()
         page._eval_raise_once_error = (
@@ -477,6 +470,7 @@ class TestWrapMwEvalInEval:
         assert len(page.eval_calls) == 2  # first raise, retry succeeds
         assert len(page.wait_for_load_state_calls) == 1
         assert page.wait_for_load_state_calls[0][0] == "load"
+        assert page.wait_for_timeout_calls == [100]
 
 
 # ═══════════════════════════════════════════════════════════════════════
@@ -504,6 +498,7 @@ class TestDescribeQuirks:
                     "skip_default_viewport": False,
                     "skip_networkidle": False,
                     "wrap_mw_eval_in_eval": False,
+                    "retry_context_destroyed": False,
                     "csp_safe_readonly_via_init_script": False,
                 },
             ),
@@ -515,6 +510,7 @@ class TestDescribeQuirks:
                     "_skip_default_viewport": True,
                     "_skip_networkidle": True,
                     "_wrap_mw_eval_in_eval": True,
+                    "_retry_context_destroyed": True,
                     "_csp_safe_readonly_via_init_script": True,
                 },
                 {
@@ -524,6 +520,7 @@ class TestDescribeQuirks:
                     "skip_default_viewport": True,
                     "skip_networkidle": True,
                     "wrap_mw_eval_in_eval": True,
+                    "retry_context_destroyed": True,
                     "csp_safe_readonly_via_init_script": True,
                 },
             ),
@@ -536,6 +533,7 @@ class TestDescribeQuirks:
                     "skip_default_viewport": False,
                     "skip_networkidle": False,
                     "wrap_mw_eval_in_eval": False,
+                    "retry_context_destroyed": False,
                     "csp_safe_readonly_via_init_script": False,
                 },
             ),
@@ -562,7 +560,26 @@ class TestDescribeQuirks:
         assert q["skip_default_viewport"] is False
         assert q["skip_networkidle"] is False
         assert q["wrap_mw_eval_in_eval"] is False
+        assert q["retry_context_destroyed"] is False
         assert q["csp_safe_readonly_via_init_script"] is False
+
+    def test_descriptor_is_built_from_the_registry(self):
+        """The handler response equals the ``_QUIRK_FLAGS`` registry: each
+        entry's class attribute supplies the value under its de-underscored
+        key."""
+        result = PlaywrightBridge()._h_describe_quirks({}, 5)
+        expected = {
+            name[1:]: getattr(PlaywrightBridge, name)
+            for name, _ in PlaywrightBridge._QUIRK_FLAGS
+        }
+        assert result["result"] == expected
+
+    def test_registry_names_are_declared_attributes(self):
+        """Every registry name is a declared class attribute, so a renamed
+        flag without a registry update fails here instead of silently
+        dropping from the descriptor."""
+        for name, _ in PlaywrightBridge._QUIRK_FLAGS:
+            assert name in PlaywrightBridge.__annotations__
 
 
 # ═══════════════════════════════════════════════════════════════════════
@@ -600,91 +617,16 @@ class TestReadOnlyEval:
             assert result["success"]
             assert result["result"] == expected_result
 
-    @pytest.mark.parametrize(
-        "prefix,read_only,expected_expr",
-        [
-            ("", None, 'eval("let x = 5; x + 1")'),  # default (no read_only arg)
-            ("mw:", False, 'mw:eval("let x = 5; x + 1")'),  # explicit False
-        ],
-    )
-    def test_write_path_unchanged(self, prefix, read_only, expected_expr):
-        """The write path (read_only unset or False) still applies the eval wrap."""
+    def test_write_path_unchanged(self):
+        """The write path with read_only=False explicitly set still applies
+        the eval wrap — identical to leaving it unset."""
         bridge = _FakePlaywrightBridge()
         bridge._wrap_mw_eval_in_eval = True
-        bridge._eval_prefix = prefix
+        bridge._eval_prefix = "mw:"
         page = _FakePage()
         _bind_session(bridge, page)
-        if read_only is None:
-            bridge.do_evaluate("t", "let x = 5; x + 1")
-        else:
-            bridge.do_evaluate("t", "let x = 5; x + 1", read_only=read_only)
-        assert page.eval_calls[0][0] == expected_expr
-
-
-# ═══════════════════════════════════════════════════════════════════════
-#  stdout hygiene (Camoufox launch pollution)
-# ═══════════════════════════════════════════════════════════════════════
-
-
-class TestStdoutHygiene:
-    """Verify the stdout→stderr redirect around ``_launch_browser``.
-
-    The Camoufox bridge redirects ``sys.stdout`` to ``sys.stderr`` around the
-    ``camoufox.NewBrowser`` call so third-party print() pollution doesn't
-    corrupt the JSON-RPC wire.  This test verifies the pattern works without
-    importing camoufox: a stub that prints like camoufox does, wrapped in the
-    same swap pattern, must leave the captured stdout buffer empty.
-    """
-
-    def test_stdout_pollution_redirected_to_stderr(self):
-        """print() calls inside the swap block go to stderr, not stdout."""
-        import io
-
-        real_stdout = sys.stdout
-        real_stderr = sys.stderr
-
-        captured_stdout = io.StringIO()
-        captured_stderr = io.StringIO()
-
-        sys.stdout = captured_stdout
-        sys.stderr = captured_stderr
-        try:
-            # Simulate the swap pattern from _launch_browser
-            _real_stdout = sys.stdout
-            sys.stdout = sys.stderr
-            try:
-                # Camoufox print()s like these (utils.py:154, addons.py:92)
-                print("Skipping unknown patch: X")
-                print("Applying addon: Y")
-            finally:
-                sys.stdout = _real_stdout
-        finally:
-            sys.stdout = real_stdout
-            sys.stderr = real_stderr
-
-        # stdout must be clean — pollution went to stderr
-        assert captured_stdout.getvalue() == ""
-        assert "Skipping unknown patch" in captured_stderr.getvalue()
-        assert "Applying addon" in captured_stderr.getvalue()
-
-    def test_swap_restores_stdout_on_error(self):
-        """sys.stdout is restored even when the stub raises."""
-        real_stdout = sys.stdout
-
-        class _TestError(Exception):
-            pass
-
-        try:
-            _real_stdout = sys.stdout
-            sys.stdout = sys.stderr
-            try:
-                raise _TestError("launch failed")
-            finally:
-                sys.stdout = _real_stdout
-        except _TestError:
-            pass
-
-        assert sys.stdout is real_stdout
+        bridge.do_evaluate("t", "let x = 5; x + 1", read_only=False)
+        assert page.eval_calls[0][0] == 'mw:eval("let x = 5; x + 1")'
 
 
 # ═══════════════════════════════════════════════════════════════════════
@@ -850,8 +792,20 @@ class TestSettleDefaultsFromSharedJson:
         assert PlaywrightBridge._settle_budget_ms == NAV_SETTLE["settleTimeoutMs"]
 
     def test_race_window_uses_shared_settle_race_ms(self):
-        from pi_browser_bridge import playwright_base as pb
+        """The race window waits exactly the shared ``navSettle.settleRaceMs``
+        duration — no hard-coded copy and no premature load-wait."""
+        from pi_browser_bridge.browser_data import NAV_SETTLE
 
-        source = inspect.getsource(pb.PlaywrightBridge._wait_for_navigation_settle)
-        assert 'NAV_SETTLE["settleRaceMs"]' in source
-        assert "wait_for_timeout(150)" not in source
+        bridge = _FakePlaywrightBridge()
+        bridge._settle_budget_ms = 0  # no-nav poll loop never runs
+        page = _FakePage()
+
+        navigated, _url = bridge._wait_for_navigation_settle(
+            page, page.url, nav_timeout_ms=5000
+        )
+
+        assert navigated is False
+        # The race window is one wait of exactly the shared JSON value —
+        # a hard-coded copy would surface here as a different duration.
+        assert page.wait_for_timeout_calls == [NAV_SETTLE["settleRaceMs"]]
+        assert page.wait_for_load_state_calls == []  # no-nav path skips page-ready

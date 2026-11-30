@@ -4,29 +4,10 @@ Camoufox-Py Bridge — Python-side stealth backend using Camoufox.
 User-installed backend for fingerprint-managed browsing via cloverlabs-camoufox.
 """
 
+import contextlib
 import json
 import sys
 from pathlib import Path
-
-# Lazy-patch Playwright's coreBundle.js if needed. The patcher is idempotent
-# and guarded: it only runs once per file (marker comment), warns on pattern
-# miss, and raises on read-only filesystems with a manual fallback command.
-try:
-    from pi_browser_bridge.patch_playwright import patch_playwright
-
-    # Auto-patch at module import time (before any navigate), so the driver
-    # is fixed before any pageerror can crash it.  Loud = one-time stderr
-    # notice on first patch.  fail_on_readonly=True means we raise early
-    # with a clear instruction if the filesystem is read-only.
-    patch_playwright(loud=True, fail_on_readonly=True)
-except ImportError:
-    # The patcher module lives in the portal's python-base lib; if it's not
-    # importable (e.g. PYTHONPATH not set, or the user is running from a
-    # standalone venv without the pi_browser_bridge package), silently
-    # continue.  The crash will manifest when a JS page fires uncaught
-    # errors, and the user can manually patch via:
-    #   python -m pi_browser_bridge.patch_playwright
-    pass
 
 from pi_browser_bridge.playwright_base import PlaywrightBridge
 
@@ -41,54 +22,40 @@ class CamoufoxPyBridge(PlaywrightBridge):
 
     Fingerprint injection happens at **browser launch** via Camoufox's
     patched binary and its ``env`` / ``firefox_user_prefs`` — not at
-    context creation.  ``camoufox.NewContext`` exists on
-    ``cloverlabs-camoufox>=0.6.0`` but is broken on this binary (same
-    ``isMobile`` rejection), so context creation uses the standard
+    context creation, so context creation uses the standard
     ``browser.new_context()``.
     ``_fingerprint_managed_context = True`` prevents the base from
     clobbering viewport/UA.
 
     Back navigation (``/web back``) works via the base class
-    ``do_go_back()`` thanks to the ``enable_cache=True`` default, which
-    restores the session history that Camoufox disables by default.
+    ``do_go_back()`` — the binary keeps session history by default;
+    ``enable_cache=True`` (the default) only adds page/request caches
+    on top.
     """
 
     _plugin_name: str = "camoufox-py"
     _fingerprint_managed_context: bool = True
-    # Camoufox injects the fingerprint at **browser launch** via
-    # ``camoufox.NewBrowser`` — not at context creation.
-    # ``camoufox.NewContext`` exists on ``cloverlabs-camoufox>=0.6.0`` but
-    # crashes on this binary (same ``isMobile`` rejection).  Keep using
-    # the standard ``browser.new_context()``.
     _eval_prefix: str = "mw:"
-    # Camoufox ``152.0.4-beta.27+`` no-ops ``page.mouse.wheel`` (the ``wheel``
-    # listener never fires), so the base's eval-based ``window.scrollBy`` is
-    # the only path that moves the page on the current binary.  Leave the
-    # base default (``_scroll_via_wheel = False``).  The legacy
-    # ``135.0.1-beta.24`` binary needed ``True`` (eval-write scrollBy
-    # no-op'd under the isolated world); flipped off when the CI pin moved
-    # to ``152.0.4-beta.28``.  See ``playwright_base._scroll_via_wheel``.
-    # The Camoufox patched Firefox binary rejects the ``isMobile`` property that
-    # Playwright includes in ``Browser.setDefaultViewport``.  Skip the call.
-    _skip_default_viewport: bool = True
-    # The patched Camoufox Firefox binary doesn't fire `networkidle` reliably;
-    # waiting for it in `do_go_back` / `_wait_for_page_ready` either times out
-    # or loiters in the Playwright sync greenlet long enough to risk deadlocking
-    # the Juggler driver.  Match `do_navigate`'s load-based settle instead.
-    _skip_networkidle: bool = True
-    # The patched Camoufox Juggler main-world eval path wraps every `mw:`
-    # script as `let _s = (${script})`, which is a SyntaxError for any
-    # statement (let/var/multi-statement).  Rewrite the script as
-    # `mw:eval(<json>)` so it is a single expression that `eval` runs
-    # verbatim.  See the `_wrap_mw_eval_in_eval` quirk docstring.
+    # ``eval(<json>)`` wrap: a no-op where the binary evaluates ``mw:``
+    # scripts verbatim (the pinned binary does), but it keeps
+    # multi-statement scripts working on stealth binaries whose
+    # main-world wrapper only accepts a single expression.
     _wrap_mw_eval_in_eval: bool = True
-    # The patched Camoufox Juggler fires ``framenavigated`` events and
-    # updates ``page.url`` with higher latency than a standard Playwright
-    # browser.  Widen the settle poll budget so a ``setTimeout``-delayed
-    # redirect (e.g. ``location.href`` after 280 ms) is still captured
-    # under CI load.  URL stability mode confirms the URL has finished
-    # changing before declaring "no navigation" — the 150 ms hold is
-    # negligible against the wider budget.
+    # A challenge-page settle-navigate between snapshot and the next eval
+    # destroys the ``mw:`` context (still reproducible on the current
+    # binary, ``159.0-beta.43``); one load-wait + retry recovers it.  See
+    # ``playwright_base._retry_context_destroyed``.
+    _retry_context_destroyed: bool = True
+    # ``page.mouse.wheel`` and the eval-based ``window.scrollBy`` both move
+    # the page on the current binary, so the base's eval-scroll default
+    # (``_scroll_via_wheel = False``) stays.  See
+    # ``playwright_base._scroll_via_wheel`` for engines where only one
+    # path moves the page.
+    # The settle poll budget stays widened: the binary still fires
+    # ``framenavigated`` events and updates ``page.url`` with higher
+    # latency than a standard Playwright browser.  URL stability mode
+    # confirms the URL has finished changing before declaring "no
+    # navigation" — the 150 ms hold is negligible against the wider budget.
     _settle_budget_ms: int = 2000
     _url_stability_settle: bool = True
     _install_hint: str = (
@@ -117,7 +84,8 @@ class CamoufoxPyBridge(PlaywrightBridge):
 
         expected_pkg = pinned.get("package", "")
         if expected_pkg:
-            try:
+            # package not installed or metadata unavailable — advisory only
+            with contextlib.suppress(Exception):
                 from importlib.metadata import version as _get_version
 
                 installed = _get_version("cloverlabs-camoufox")
@@ -130,12 +98,28 @@ class CamoufoxPyBridge(PlaywrightBridge):
                         "drift risk.",
                         file=sys.stderr,
                     )
-            except Exception:
-                pass  # package not installed or metadata unavailable
+
+        expected_playwright = pinned.get("playwright", "")
+        if expected_playwright:
+            # playwright not installed or metadata unavailable — advisory only
+            with contextlib.suppress(Exception):
+                from importlib.metadata import version as _get_version
+
+                installed_pw = _get_version("playwright")
+                if installed_pw != expected_playwright:
+                    print(
+                        "pi-bridge camoufox-py: pin.json pins "
+                        f"playwright=={expected_playwright} but "
+                        f"{installed_pw} is installed — the driver may "
+                        "send protocol fields this binary rejects "
+                        "(e.g. Browser.setDownloadOptions).",
+                        file=sys.stderr,
+                    )
 
         expected_binary = pinned.get("binary", "")
         if expected_binary:
-            try:
+            # camoufox not importable yet — check is advisory only
+            with contextlib.suppress(Exception):
                 import camoufox  # type: ignore[import-unresolved]
                 _binary_version = None
                 for _attr in (
@@ -169,8 +153,6 @@ class CamoufoxPyBridge(PlaywrightBridge):
                         "installed — binary drift risk.",
                         file=sys.stderr,
                     )
-            except Exception:
-                pass  # camoufox not importable yet — skip silently
 
     def _launch_browser(self):  # type: ignore[override]
         """Launch Camoufox via ``camoufox.NewBrowser``.
@@ -186,8 +168,10 @@ class CamoufoxPyBridge(PlaywrightBridge):
           the egress IP, avoiding the ``UTC`` bot tell.
         * ``humanize=True`` — bezier-curved mouse motion (the "looks
           human" knob; ~1.5s/click).
-        * ``enable_cache=True`` — restore session history (disabled by
-          Camoufox's stealth defaults), fixing ``/web back``.
+        * ``enable_cache=True`` — re-enable page/request caches on top of
+          the binary's defaults (session history is kept by the binary
+          itself since ``159.0-beta``; this now only speeds up back
+          navigation, it is no longer required for ``/web back`` to work).
         * ``main_world_eval=True`` (always) — required for the ``mw:``
           prefix to route ``page.evaluate`` writes to the main world.
 
@@ -220,8 +204,9 @@ class CamoufoxPyBridge(PlaywrightBridge):
             "geoip": launch.get("geoip", True),
             # Bezier mouse motion (the "looks human" knob).
             "humanize": launch.get("humanize", True),
-            # Restore session history disabled by Camoufox's stealth
-            # defaults.  Without this, /web back silently no-ops.
+            # Re-enable page/request caches.  Session history itself is
+            # kept by the binary's defaults — this accelerates back
+            # navigation and matches a real browser's cache behaviour.
             "enable_cache": launch.get("enableCache", True),
         }
 
@@ -259,22 +244,15 @@ class CamoufoxPyBridge(PlaywrightBridge):
 
     # NOTE: do_go_back is intentionally NOT overridden.
     #
-    # Back navigation relies on the base class ``do_go_back()``, which
-    # calls ``page.go_back(wait_until="load", timeout=15_000)`` (thanks
-    # to ``_skip_networkidle=True``).  This works correctly when the
-    # ``enable_cache=True`` default is in effect, because it restores
-    # Camoufox's ``browser.sessionhistory.max_entries`` from 0 to 10.
+    # Back navigation relies on the base class ``do_go_back()``.  The
+    # binary keeps session history by default (``159.0-beta`` undid the
+    # old ``max_entries=0`` stealth default), so ``page.go_back()`` works
+    # without any workaround; ``enable_cache=True`` (the default) only
+    # adds page/request caches on top.
     #
     # There is no need for a ``document.referrer`` workaround — some
     # patched Firefox binaries have a binary-level back-navigation bug
-    # that requires that workaround; Camoufox does not, with
-    # ``enable_cache=True``.
-    #
-    # Testing: with ``enable_cache=True``, back navigation completes
-    # in ~0.04s and correctly returns the previous page URL/title/body.
-    # Without ``enable_cache``, ``page.go_back()`` returns in 0.00s
-    # as a silent no-op (URL unchanged).  Users who explicitly set
-    # ``enableCache: false`` must accept this limitation.
+    # that requires that workaround; Camoufox does not.
 
 
 # ═══════════════════════════════════════════════════════════════════════

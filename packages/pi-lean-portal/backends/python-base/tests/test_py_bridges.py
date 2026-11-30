@@ -5,8 +5,7 @@ Pure-logic unit tests parametrized over both backends.  Engine-specific
 assertions live in top-level test functions (not parametrized).
 """
 
-from conftest import METHOD_NAMES, _MockConsolePage, _load_bridge_class
-
+from conftest import METHOD_NAMES, _load_bridge_class, _MockConsolePage
 
 # ═══════════════════════════════════════════════════════════════════════
 #  Engine-specific construction tests
@@ -46,10 +45,14 @@ class TestDispatch:
     def test_all_methods_have_dispatch_entries(self, bridge_factory):
         """Every method gets routed (even if it returns a session error)."""
         _, bridge = bridge_factory
+        # Exact _DISPATCH keys; ping/shutdown are bare (unprefixed) there.
         no_session_ok = {
             "browser.getConsoleMessages",
             "browser.clearConsole",
             "browser.cleanup",
+            "browser.describeQuirks",
+            "ping",
+            "shutdown",
         }
         for method in METHOD_NAMES:
             params = {"taskId": "no-session-test"}

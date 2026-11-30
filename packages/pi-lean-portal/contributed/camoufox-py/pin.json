@@ -1,4 +1,5 @@
 {
   "package": "cloverlabs-camoufox[geoip]==0.6.0",
-  "binary": "official/152.0.4-beta.28"
+  "binary": "official/159.0-beta.43",
+  "playwright": "1.64.1"
 }

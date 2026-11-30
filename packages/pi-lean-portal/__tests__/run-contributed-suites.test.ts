@@ -145,6 +145,13 @@ if (CONTRIB_RUN) {
 ${Array.from({ length: 80 }, (_, i) => `<p>Paragraph ${i + 1}: content to make the page scrollable.</p>`).join("\n")}
 <p id="bottom-marker">You reached the bottom!</p>
 </body></html>`);
+				} else if (url.pathname === "/race-arm" || url.pathname === "/race-landed") {
+					res.writeHead(200, {
+						"Content-Type": "text/html; charset=utf-8",
+					});
+					res.end(
+						`<!DOCTYPE html><html><head><title>${url.pathname}</title></head><body><p id="p">${url.pathname}</p></body></html>`,
+					);
 				} else {
 					res.writeHead(404, {
 						"Content-Type": "text/html; charset=utf-8",
@@ -186,22 +193,9 @@ ${Array.from({ length: 80 }, (_, i) => `<p>Paragraph ${i + 1}: content to make t
 			// Look up the backend in the test-local config.  When the file is
 			// absent or has no matching entry, cfg stays {} (synthetic fallback).
 			const entry = pluginCfg?.plugins.find((p) => p.name === name);
-			const cfg = entry?.config ?? {};
-			// Camoufox ``152.0.4-beta.27+`` humanized-click motion makes
-			// ``locator.click(timeout=5s)`` flake/timeout and eats MiniWoB
-			// task budgets (~1.5s/click vs 10s task timers).  The contributed
-			// suite exercises the backend *contract*, not human-emulation
-			// stealth, so force ``launch.humanize=false`` for every discovered
-			// backend.  Real users keep the humanize=True default for
-			// evasion-sensitive browsing.
-			const launchOverride = {
-				...((cfg.launch as Record<string, unknown> | undefined) ?? {}),
-				humanize: false,
-			};
-			const testCfg: Record<string, unknown> = {
-				...cfg,
-				launch: launchOverride,
-			};
+			// Config pass-through — the suite exercises the bridge's real
+			// default launch path, so the config is forwarded verbatim.
+			const cfg: Record<string, unknown> = entry?.config ?? {};
 			if (!entry) {
 				console.warn(
 					`[contributed-runner] ${name}: no settings entry — synthetic config`,
@@ -216,12 +210,12 @@ ${Array.from({ length: 80 }, (_, i) => `<p>Paragraph ${i + 1}: content to make t
 				new PythonPluginAdapter(`${name}-${idSuffix}`, {
 					bridgeScript: probe.bridgePath,
 					pythonPath:
-						typeof testCfg.pythonPath === "string"
-							? testCfg.pythonPath
+						typeof cfg.pythonPath === "string"
+							? cfg.pythonPath
 							: probe.venvPython,
-					capabilities: mergeCapabilities(testCfg.capabilities),
-					...(typeof testCfg.transportTimeoutMs === "number"
-						? { transportTimeoutMs: testCfg.transportTimeoutMs }
+					capabilities: mergeCapabilities(cfg.capabilities),
+					...(typeof cfg.transportTimeoutMs === "number"
+						? { transportTimeoutMs: cfg.transportTimeoutMs }
 						: {}),
 				});
 
@@ -246,7 +240,7 @@ ${Array.from({ length: 80 }, (_, i) => `<p>Paragraph ${i + 1}: content to make t
 					getServerUrl: () => serverUrl,
 					createPlugin: async () => {
 						const p = buildAdapter("persist");
-						await p.init(testCfg);
+						await p.init(cfg);
 						return p;
 					},
 				});
@@ -261,13 +255,13 @@ ${Array.from({ length: 80 }, (_, i) => `<p>Paragraph ${i + 1}: content to make t
 				registerContributedParitySuite({
 					name,
 					probe,
-					...(testCfg.capabilities !== undefined
+					...(cfg.capabilities !== undefined
 						? {
 								capabilities:
-									testCfg.capabilities as Partial<PluginCapabilities>,
+									cfg.capabilities as Partial<PluginCapabilities>,
 							}
 						: {}),
-					config: testCfg,
+					config: cfg,
 					getBaseUrl: async () => miniwobBaseUrl,
 				});
 
@@ -284,7 +278,7 @@ ${Array.from({ length: 80 }, (_, i) => `<p>Paragraph ${i + 1}: content to make t
 				describe("quirks", () => {
 					beforeAll(async () => {
 						const p = buildAdapter("quirks");
-						await p.init(testCfg);
+						await p.init(cfg);
 						quirks_ = await p.describeQuirks();
 						await p.cleanupAll().catch(() => {});
 					});
@@ -292,7 +286,7 @@ ${Array.from({ length: 80 }, (_, i) => `<p>Paragraph ${i + 1}: content to make t
 					it("eval_prefix: evaluate('1 + 1') === 2", async () => {
 						if (!quirks_.eval_prefix) return;
 						const p = buildAdapter("quirks-eval");
-						await p.init(testCfg);
+						await p.init(cfg);
 						const nav = await p.navigate(
 							`${serverUrl}/simple`,
 							"quirks-eval",
@@ -308,7 +302,7 @@ ${Array.from({ length: 80 }, (_, i) => `<p>Paragraph ${i + 1}: content to make t
 					it("scroll_via_wheel: scroll moves the page", async () => {
 						if (!quirks_.scroll_via_wheel) return;
 						const p = buildAdapter("quirks-scroll");
-						await p.init(testCfg);
+						await p.init(cfg);
 						const nav = await p.navigate(
 							`${serverUrl}/scroll`,
 							"quirks-scroll",
@@ -326,6 +320,30 @@ ${Array.from({ length: 80 }, (_, i) => `<p>Paragraph ${i + 1}: content to make t
 						expect((after.result as number) > 0).toBe(true);
 						await p.cleanupAll().catch(() => {});
 					});
+
+					it("retry_context_destroyed: eval recovers from a settle-navigate", async () => {
+						if (!quirks_.retry_context_destroyed) return;
+						const p = buildAdapter("quirks-retry");
+						await p.init(cfg);
+						const nav = await p.navigate(
+							`${serverUrl}/race-arm`,
+							"quirks-retry",
+							30_000,
+						);
+						expect(nav.success).toBe(true);
+						// Eval arms a one-shot navigation 2s in, then sleeps 5s —
+						// the navigation destroys the eval context mid-flight and
+						// the bridge's single wait + settle + retry must recover it
+						// on the landed page.  The arm is pathname-guarded so the
+						// retry itself does not re-arm the race.
+						const r = await p.evaluate(
+							"quirks-retry",
+							`if (location.pathname === '/race-arm') setTimeout(() => { location.href = '/race-landed'; }, 2000); new Promise(res => setTimeout(() => res('alive:' + location.pathname), 5000))`,
+						);
+						expect(r.success).toBe(true);
+						expect(r.result).toBe("alive:/race-landed");
+						await p.cleanupAll().catch(() => {});
+					}, 30_000);
 				});
 			});
 		}
