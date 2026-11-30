@@ -31,6 +31,14 @@ export interface PluginCapabilities {
 	 * (see bench/AGENTS.md).
 	 */
 	engine: "chromium" | "firefox" | "webkit" | string;
+	/**
+	 * True when the backend attaches to an externally managed browser
+	 * (remote container or user-launched endpoint) instead of launching a
+	 * local engine binary. Optional: backends that omit it are launch-type.
+	 * Read by /web status so the Browsers line stays honest for attach-only
+	 * setups (an install hint there would be false advice).
+	 */
+	attach?: boolean;
 }
 
 /** Shared install hint for the shipped backends and the tool-layer notify,

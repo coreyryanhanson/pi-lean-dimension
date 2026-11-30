@@ -11,7 +11,18 @@
  */
 
 import type { Browser } from "playwright";
+import {
+	DEFAULT_CAPABILITIES,
+	type PluginCapabilities,
+} from "../../core/plugin-api.js";
 import { PlaywrightPluginBase } from "./playwright-plugin.js";
+
+// Attach backends need no local engine binary — /web status reads this to
+// suppress the (otherwise misleading) run-/web-install hint.
+export const REMOTE_ATTACH_CAPABILITIES: PluginCapabilities = {
+	...DEFAULT_CAPABILITIES,
+	attach: true,
+};
 
 // Bounded connect: Playwright's own defaults are asymmetric (30s for CDP,
 // none at all for the connect protocol), so a firewall-dropped endpoint

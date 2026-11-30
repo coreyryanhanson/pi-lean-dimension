@@ -16,6 +16,9 @@ import { handleStatusSubcommand } from "../browser-status.js";
 import { sessionManager } from "../core/shared/session-manager.js";
 import { listProfiles } from "../browser-profile.js";
 import { mockCtx } from "./helpers/mock-pi.js";
+import { DEFAULT_CAPABILITIES } from "../core/plugin-api.js";
+
+const ATTACH_CAPABILITIES = { ...DEFAULT_CAPABILITIES, attach: true };
 
 // ─── Mock dependencies ──────────────────────────────────────────
 
@@ -30,9 +33,21 @@ vi.mock("../core/shared/session-manager.js", () => ({
 vi.mock("../core/plugin-registry.js", () => ({
 	pluginRegistry: {
 		availableAll: vi.fn(() => [
-			{ name: "chromium", enabled: true },
-			{ name: "firefox", enabled: true },
-			{ name: "chromium-py", enabled: false },
+			{
+				name: "chromium",
+				enabled: true,
+				capabilities: DEFAULT_CAPABILITIES,
+			},
+			{
+				name: "firefox",
+				enabled: true,
+				capabilities: DEFAULT_CAPABILITIES,
+			},
+			{
+				name: "chromium-py",
+				enabled: false,
+				capabilities: DEFAULT_CAPABILITIES,
+			},
 		]),
 	},
 }));
@@ -130,6 +145,48 @@ describe("handleStatusSubcommand", () => {
 		const msg = notifySpy.mock.lastCall?.[0] as string;
 		expect(msg).toContain("Browsers: chromium ✓ firefox ✓");
 		expect(msg).not.toContain("run /web install");
+	});
+
+	it("reports remote attach when every enabled backend is attach-type", async () => {
+		const { pluginRegistry } = await import("../core/plugin-registry.js");
+		vi.mocked(pluginRegistry.availableAll).mockReturnValueOnce([
+			{
+				name: "chromium-remote",
+				enabled: true,
+				capabilities: ATTACH_CAPABILITIES,
+			},
+			{
+				name: "firefox-remote",
+				enabled: true,
+				capabilities: { ...ATTACH_CAPABILITIES, engine: "firefox" },
+			},
+		]);
+		handleStatusSubcommand(ctx, true, false);
+
+		const msg = notifySpy.mock.lastCall?.[0] as string;
+		expect(msg).toContain("Browsers: remote attach (no local binaries needed)");
+		expect(msg).not.toContain("run /web install");
+	});
+
+	it("keeps the local Browsers line when a launch backend sits alongside attach ones", async () => {
+		const { pluginRegistry } = await import("../core/plugin-registry.js");
+		const { detectInstalledBrowsers } = await import("../browser-install.js");
+		vi.mocked(detectInstalledBrowsers).mockReturnValue({
+			chromium: true,
+			firefox: false,
+		});
+		vi.mocked(pluginRegistry.availableAll).mockReturnValueOnce([
+			{ name: "chromium", enabled: true, capabilities: DEFAULT_CAPABILITIES },
+			{
+				name: "chromium-remote",
+				enabled: true,
+				capabilities: ATTACH_CAPABILITIES,
+			},
+		]);
+		handleStatusSubcommand(ctx, true, false);
+
+		const msg = notifySpy.mock.lastCall?.[0] as string;
+		expect(msg).toContain("Browsers: chromium ✓ firefox ✗ (run /web install)");
 	});
 
 	it("omits the Browsers line when playwright is unresolvable", async () => {

@@ -267,8 +267,8 @@ describe("PluginRegistry.availableAll", () => {
 		registry.register(p1, makeConfig({ name: "chromium" }));
 		registry.register(p2, makeConfig({ name: "firefox", enabled: false }));
 		expect(registry.availableAll()).toEqual([
-			{ name: "chromium", enabled: true },
-			{ name: "firefox", enabled: false },
+			{ name: "chromium", enabled: true, capabilities: p1.capabilities },
+			{ name: "firefox", enabled: false, capabilities: p2.capabilities },
 		]);
 	});
 });

@@ -42,6 +42,12 @@
   Connects are bounded by a 15s deadline (Playwright's own defaults are 30s for
   CDP and none for the connect protocol), and a failed or timed-out connect
   surfaces in one start-the-container message family.
+- **`pi-lean-portal` — `/web status` recognizes attach-only setups** — an
+  optional `attach` flag on `PluginCapabilities` (set by the remote-attach
+  base) lets the `Browsers:` line report `remote attach (no local binaries
+  needed)` when every enabled backend attaches to an external browser,
+  instead of a false `✗ (run /web install)`; mixed setups keep the local
+  detection line.
 
 ### Changed
 

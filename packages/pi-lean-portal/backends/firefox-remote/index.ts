@@ -37,9 +37,9 @@ import { firefox } from "playwright";
 import type { Browser } from "playwright";
 import {
 	CONNECT_TIMEOUT_MS,
+	REMOTE_ATTACH_CAPABILITIES,
 	RemoteAttachPluginBase,
 } from "../playwright-base/remote-attach.js";
-import { DEFAULT_CAPABILITIES } from "../../core/plugin-api.js";
 
 // Timeout = bounded connect gave up (see CONNECT_TIMEOUT_MS) — same family.
 // Deliberately NOT matched: the connect protocol's version-mismatch refusal.
@@ -53,7 +53,7 @@ const CONNECT_ERROR_RE = /ECONNREFUSED|ETIMEDOUT|ECONNRESET|Timeout/i;
 
 export class FirefoxRemotePlugin extends RemoteAttachPluginBase {
 	readonly name = "firefox-remote";
-	readonly capabilities = { ...DEFAULT_CAPABILITIES, engine: "firefox" };
+	readonly capabilities = { ...REMOTE_ATTACH_CAPABILITIES, engine: "firefox" };
 
 	protected override readonly connectErrorRe = CONNECT_ERROR_RE;
 

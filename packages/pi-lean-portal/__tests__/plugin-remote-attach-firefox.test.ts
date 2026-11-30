@@ -43,6 +43,7 @@ describe("firefox-remote statics", () => {
 	it("reports the firefox engine", () => {
 		const { capabilities } = new FirefoxRemotePlugin();
 		expect(capabilities.engine).toBe("firefox");
+		expect(capabilities.attach).toBe(true);
 		expect(capabilities.supportsFullPageScreenshot).toBe(
 			DEFAULT_CAPABILITIES.supportsFullPageScreenshot,
 		);

@@ -37,6 +37,7 @@ export function handleStatusSubcommand(
 
 	// List available plugins
 	const allPlugins = pluginRegistry.availableAll();
+	const enabledPlugins = allPlugins.filter((p) => p.enabled);
 	const backendLines: string[] = [];
 	for (const p of allPlugins) {
 		if (p.enabled) {
@@ -50,16 +51,27 @@ export function handleStatusSubcommand(
 	// Browser-binary presence for the Node backends, via the same detection
 	// /web install uses. Resolution failure (corrupt install) just omits the
 	// line — /web install reports the fallback command in that case.
-	try {
-		const bundled = resolveBundledPlaywright();
-		const detected = detectInstalledBrowsers(bundled.pw);
-		const states = ENGINES.map((e) => `${e} ${detected[e] ? "✓" : "✗"}`).join(
-			" ",
-		);
-		const anyMissing = ENGINES.some((e) => !detected[e]);
-		msg += `\nBrowsers: ${states}${anyMissing ? " (run /web install)" : ""}`;
-	} catch {
-		/* playwright unresolvable — omit */
+	// Attach-type backends (capabilities.attach) connect to an externally
+	// managed browser instead, so when every enabled backend is attach-type
+	// the local line's run-/web-install hint would be false advice — report
+	// the attach posture instead. Mixed setups keep the local line.
+	if (
+		enabledPlugins.length > 0 &&
+		enabledPlugins.every((p) => p.capabilities.attach === true)
+	) {
+		msg += `\nBrowsers: remote attach (no local binaries needed)`;
+	} else {
+		try {
+			const bundled = resolveBundledPlaywright();
+			const detected = detectInstalledBrowsers(bundled.pw);
+			const states = ENGINES.map(
+				(e) => `${e} ${detected[e] ? "✓" : "✗"}`,
+			).join(" ");
+			const anyMissing = ENGINES.some((e) => !detected[e]);
+			msg += `\nBrowsers: ${states}${anyMissing ? " (run /web install)" : ""}`;
+		} catch {
+			/* playwright unresolvable — omit */
+		}
 	}
 
 	msg += `\nUse web-fetch for stateless HTTP fetches.`;

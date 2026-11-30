@@ -364,10 +364,6 @@ config it needs:
   and
   [`contributed/README.md`](https://github.com/coreyryanhanson/pi-lean-dimension/blob/main/packages/pi-lean-portal/contributed/README.md)
   for when and how to add backends yourself.
-- Status-bar note: the `/web status` "Browsers:" line reflects engine-binary
-  detection only, so a `chromium-remote`-only setup shows
-  `chromium ✗ … (run /web install)` — that hint is misleading for this
-  backend; a successful attach logs the attached browser version instead.
 
 ### `firefox-remote` Backend (connect attach)
 
@@ -411,9 +407,6 @@ never-launches-itself posture; the endpoint is the only config — note the
   [`contributed/CHOOSING.md`](https://github.com/coreyryanhanson/pi-lean-dimension/blob/main/packages/pi-lean-portal/contributed/CHOOSING.md)
   /
   [`contributed/README.md`](https://github.com/coreyryanhanson/pi-lean-dimension/blob/main/packages/pi-lean-portal/contributed/README.md).
-- Status-bar note: same as for `chromium-remote` — engine-binary detection
-  says `firefox ✗ … (run /web install)` for a remote-only setup; a successful
-  attach logs the attached browser version instead.
 
 ### `browser.defaultProfile`
 

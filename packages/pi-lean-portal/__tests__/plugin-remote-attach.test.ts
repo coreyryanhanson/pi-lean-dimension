@@ -18,7 +18,10 @@ vi.mock("playwright", () => ({
 import { chromium } from "playwright";
 import { PlaywrightPluginBase } from "../backends/playwright-base/playwright-plugin.js";
 import { DEFAULT_CAPABILITIES } from "../core/plugin-api.js";
-import { CONNECT_TIMEOUT_MS } from "../backends/playwright-base/remote-attach.js";
+import {
+	CONNECT_TIMEOUT_MS,
+	REMOTE_ATTACH_CAPABILITIES,
+} from "../backends/playwright-base/remote-attach.js";
 import { ChromiumRemotePlugin } from "../backends/chromium-remote/index.js";
 
 const connectOverCDP = vi.mocked(chromium.connectOverCDP);
@@ -39,6 +42,11 @@ describe("chromium-remote statics", () => {
 		const p = plugin as unknown as Record<string, unknown>;
 		expect(p["overrideUserAgent"]).toBe(false);
 		expect(p["localNetworkAccess"]).toBe(false);
+	});
+
+	it("advertises attach capabilities", () => {
+		const { capabilities } = new ChromiumRemotePlugin();
+		expect(capabilities).toBe(REMOTE_ATTACH_CAPABILITIES);
 	});
 
 	it("installHint points at the container recipe URL", () => {

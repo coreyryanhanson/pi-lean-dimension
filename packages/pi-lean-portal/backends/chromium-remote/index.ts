@@ -19,9 +19,9 @@ import { chromium } from "playwright";
 import type { Browser } from "playwright";
 import {
 	CONNECT_TIMEOUT_MS,
+	REMOTE_ATTACH_CAPABILITIES,
 	RemoteAttachPluginBase,
 } from "../playwright-base/remote-attach.js";
-import { DEFAULT_CAPABILITIES } from "../../core/plugin-api.js";
 
 // CDP connect failures carry one extra cause beyond the socket family:
 // connectOverCDP probes the DevTools HTTP discovery endpoint before opening
@@ -32,7 +32,7 @@ const CONNECT_ERROR_RE = /ECONNREFUSED|ETIMEDOUT|ECONNRESET|DevTools|Timeout/i;
 
 export class ChromiumRemotePlugin extends RemoteAttachPluginBase {
 	readonly name = "chromium-remote";
-	readonly capabilities = DEFAULT_CAPABILITIES;
+	readonly capabilities = REMOTE_ATTACH_CAPABILITIES;
 
 	protected override readonly connectErrorRe = CONNECT_ERROR_RE;
 
