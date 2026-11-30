@@ -107,6 +107,32 @@ describe("stale-disconnect identity guard", () => {
 		expect(p._pages.has("t2")).toBe(true);
 	});
 
+	it("a cleanup during an in-flight launch disposes the stale browser instead of publishing it", async () => {
+		let releaseLaunch!: (b: FakeBrowser) => void;
+		const { plugin } = makePlugin(
+			() => new Promise<FakeBrowser>((resolve) => { releaseLaunch = resolve; }),
+		);
+		const p = plugin as unknown as PluginInternals;
+		sessionManager.createSession("t1", "test-guard");
+		const launching = p.getOrCreateContext("t1");
+
+		// Cleanup fires while the launch is still in flight — there is nothing
+		// to close yet, so the late-arriving browser must never be published.
+		await plugin.cleanupAll();
+
+		const orphan = makeBrowser();
+		let closed = false;
+		orphan.close = async () => {
+			closed = true;
+		};
+		releaseLaunch(orphan);
+
+		await expect(launching).rejects.toThrow("superseded by cleanup");
+		expect(p._browser).toBeNull();
+		expect(p._browserInit).toBeNull();
+		expect(closed).toBe(true);
+	});
+
 	it("concurrent first navigates share a single browser launch", async () => {
 		const { plugin, browsers } = makePlugin();
 		const p = plugin as unknown as PluginInternals;

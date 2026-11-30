@@ -242,20 +242,31 @@ export abstract class PlaywrightPluginBase implements BrowserPlugin {
 
 	/**
 	 * Get the shared browser, launching it at most once (single-flight via
-	 * the `_browserInit` memo).
+	 * the `_browserInit` memo). Publishing to `_browser` happens here, not
+	 * in `_launchAndAttach`, so a launch that a cleanup superseded mid-flight
+	 * (memo cleared) is disposed instead of becoming an orphan.
 	 */
 	private _ensureBrowser(): Promise<Browser> {
-		return (this._browserInit ??= this._launchAndAttach());
+		const init = (this._browserInit ??= this._launchAndAttach());
+		return init.then((browser) => {
+			if (this._browserInit !== init) {
+				browser.close().catch(() => {});
+				throw new Error("browser launch superseded by cleanup");
+			}
+			this._browser = browser;
+			return browser;
+		});
 	}
 
 	/**
-	 * Launch the shared browser, store it, and attach its disconnect
-	 * recovery. A failure clears the memo so the next navigate can retry.
+	 * Launch the shared browser and attach its disconnect recovery.
+	 * Publishing to `_browser` is the caller's job (`_ensureBrowser`),
+	 * which validates the launch was not superseded by a cleanup. A
+	 * failure clears the memo so the next navigate can retry.
 	 */
 	private async _launchAndAttach(): Promise<Browser> {
 		try {
 			const browser = await this._launchWithHint();
-			this._browser = browser;
 
 			// Auto-recover from browser crash/disconnect. On disconnect:
 			// mark all sessions crashed, clear caches, and null `_browser`
