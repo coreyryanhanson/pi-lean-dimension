@@ -18,6 +18,14 @@ import { sessionManager } from "../core/shared/session-manager.js";
 // provide only the members the disconnect path touches.
 type FakeBrowser = Browser & EventEmitter;
 
+// Plugin private surface the tests reach into.
+type PluginInternals = {
+	getOrCreateContext(taskId: string): Promise<unknown>;
+	_browser: FakeBrowser | null;
+	_browserInit: Promise<void> | null;
+	_pages: Map<string, unknown>;
+};
+
 function makeBrowser(): FakeBrowser {
 	const browser = new EventEmitter() as unknown as FakeBrowser;
 	browser.newContext = async () => {
@@ -29,7 +37,9 @@ function makeBrowser(): FakeBrowser {
 	return browser;
 }
 
-function makePlugin(): {
+function makePlugin(
+	launchImpl?: (browsers: FakeBrowser[]) => Promise<Browser>,
+): {
 	plugin: PlaywrightPluginBase;
 	browsers: FakeBrowser[];
 } {
@@ -44,6 +54,7 @@ function makePlugin(): {
 			return "test hint";
 		}
 		protected async launchBrowser(): Promise<Browser> {
+			if (launchImpl) return launchImpl(browsers);
 			const browser = makeBrowser();
 			browsers.push(browser);
 			return browser;
@@ -59,10 +70,7 @@ beforeEach(() => {
 describe("stale-disconnect identity guard", () => {
 	it("a live disconnect marks sessions crashed and nulls the browser", async () => {
 		const { plugin } = makePlugin();
-		const p = plugin as unknown as {
-			getOrCreateContext(taskId: string): Promise<unknown>;
-			_browser: FakeBrowser | null;
-		};
+		const p = plugin as unknown as PluginInternals;
 		sessionManager.createSession("t1", "test-guard");
 		await p.getOrCreateContext("t1");
 		const browser = p._browser!;
@@ -75,18 +83,16 @@ describe("stale-disconnect identity guard", () => {
 
 	it("a stale disconnect from a replaced browser leaves the live browser and its sessions untouched", async () => {
 		const { plugin, browsers } = makePlugin();
-		const p = plugin as unknown as {
-			getOrCreateContext(taskId: string): Promise<unknown>;
-			_browser: FakeBrowser | null;
-			_pages: Map<string, unknown>;
-		};
+		const p = plugin as unknown as PluginInternals;
 		sessionManager.createSession("t1", "test-guard");
 		await p.getOrCreateContext("t1");
 		const first = browsers[0]!;
 		// Simulate what cleanupAll / reconnect does: the old browser is
 		// retired and a new one becomes the shared instance before the old
-		// socket's disconnect event is delivered.
+		// socket's disconnect event is delivered. Both fields must clear —
+		// `_browser === null` must imply the init memo is gone too.
 		p._browser = null;
+		p._browserInit = null;
 		sessionManager.createSession("t2", "test-guard");
 		await p.getOrCreateContext("t2");
 		const second = browsers[1]!;
@@ -98,5 +104,38 @@ describe("stale-disconnect identity guard", () => {
 		expect(sessionManager.getSession("t1")?.crashed).toBe(false);
 		expect(sessionManager.getSession("t2")?.crashed).toBe(false);
 		expect(p._pages.has("t2")).toBe(true);
+	});
+
+	it("concurrent first navigates share a single browser launch", async () => {
+		const { plugin, browsers } = makePlugin();
+		const p = plugin as unknown as PluginInternals;
+		sessionManager.createSession("t1", "test-guard");
+		sessionManager.createSession("t2", "test-guard");
+		await Promise.all([
+			p.getOrCreateContext("t1"),
+			p.getOrCreateContext("t2"),
+		]);
+
+		expect(browsers).toHaveLength(1);
+		expect(p._browser).toBe(browsers[0]!);
+	});
+
+	it("a failed launch clears the memo so the next navigate retries", async () => {
+		let attempts = 0;
+		const { plugin, browsers } = makePlugin(async (created) => {
+			attempts++;
+			if (attempts === 1) throw new Error("ECONNREFUSED");
+			const browser = makeBrowser();
+			created.push(browser);
+			return browser;
+		});
+		const p = plugin as unknown as PluginInternals;
+
+		await expect(p.getOrCreateContext("t1")).rejects.toThrow("ECONNREFUSED");
+		expect(attempts).toBe(1);
+
+		await p.getOrCreateContext("t1");
+		expect(attempts).toBe(2);
+		expect(p._browser).toBe(browsers[0]!);
 	});
 });

@@ -159,6 +159,13 @@ export abstract class PlaywrightPluginBase implements BrowserPlugin {
 	/** Shared browser instance (lazy-initialised) */
 	private _browser: Browser | null = null;
 
+	/**
+	 * In-flight lazy init, memoised so concurrent first navigates share one
+	 * launch instead of racing duplicate launches (the loser would be an
+	 * orphaned browser/connection that cleanupAll never closes).
+	 */
+	private _browserInit: Promise<void> | null = null;
+
 	/** Cached user-agent string after dynamic capture (Firefox) */
 	private _cachedUA: string | null = null;
 
@@ -191,6 +198,7 @@ export abstract class PlaywrightPluginBase implements BrowserPlugin {
 			}
 			this._browser = null;
 		}
+		this._browserInit = null;
 	}
 
 	// ── Internal helpers ───────────────────────────────────────
@@ -219,6 +227,49 @@ export abstract class PlaywrightPluginBase implements BrowserPlugin {
 			) {
 				throw new InstallError(this.installHint);
 			}
+			throw err;
+		}
+	}
+
+	/**
+	 * Launch the shared browser and attach its disconnect recovery.
+	 * Runs at most once at a time via the `_browserInit` memo; a failure
+	 * clears the memo so the next navigate can retry.
+	 */
+	private async _launchAndAttach(): Promise<void> {
+		try {
+			const browser = await this._launchWithHint();
+			this._browser = browser;
+
+			// Auto-recover from browser crash/disconnect. On disconnect:
+			// mark all sessions crashed, clear caches, and null `_browser`
+			// so the next navigate() relaunches via lazy-init (which attaches
+			// a fresh handler to the new browser).
+			const onDisconnected = () => {
+				// Identity guard: a stale disconnect event from a previous browser
+				// (possible for attach backends that reconnected to a restarted
+				// container before the old socket's error processing ran) must not
+				// null the live browser or crash its fresh sessions.
+				if (this._browser !== browser) return;
+				// All Page/Context objects are dead once the Browser
+				// disconnects — mark sessions crashed and clear caches.
+				for (const tid of this._pages.keys()) {
+					sessionManager.updateSession(tid, { crashed: true });
+					this._elementCache.delete(tid);
+				}
+				this._pages.clear();
+				this._browser = null;
+				this._browserInit = null;
+			};
+			browser.on("disconnected", onDisconnected);
+
+			// UA capture at first launch (Firefox opt-in)
+			if (this.captureUserAgent) {
+				await this._captureUA();
+			}
+		} catch (err: unknown) {
+			this._browser = null;
+			this._browserInit = null;
 			throw err;
 		}
 	}
@@ -317,37 +368,11 @@ export abstract class PlaywrightPluginBase implements BrowserPlugin {
 	private async _newBrowserContext(
 		storageState?: unknown,
 	): Promise<BrowserContext> {
-		// Lazy-init the shared browser
+		// Lazy-init the shared browser (single-flight: concurrent callers
+		// await the same memoised init instead of launching twice)
 		if (!this._browser) {
-			this._browser = await this._launchWithHint();
-
-			// Auto-recover from browser crash/disconnect.
-			// Extracted as a named function for readability. On disconnect:
-			// mark all sessions crashed, clear caches, and null `_browser`
-			// so the next navigate() relaunches via lazy-init (which attaches
-			// a fresh handler to the new browser).
-			const browser = this._browser;
-			const onDisconnected = () => {
-				// Identity guard: a stale disconnect event from a previous browser
-				// (possible for attach backends that reconnected to a restarted
-				// container before the old socket's error processing ran) must not
-				// null the live browser or crash its fresh sessions.
-				if (this._browser !== browser) return;
-				// All Page/Context objects are dead once the Browser
-				// disconnects — mark sessions crashed and clear caches.
-				for (const tid of this._pages.keys()) {
-					sessionManager.updateSession(tid, { crashed: true });
-					this._elementCache.delete(tid);
-				}
-				this._pages.clear();
-				this._browser = null;
-			};
-			this._browser.on("disconnected", onDisconnected);
-
-			// UA capture at first launch (Firefox opt-in)
-			if (this.captureUserAgent) {
-				await this._captureUA();
-			}
+			this._browserInit ??= this._launchAndAttach();
+			await this._browserInit;
 		}
 
 		const contextOptions: Record<string, unknown> = {
@@ -364,7 +389,9 @@ export abstract class PlaywrightPluginBase implements BrowserPlugin {
 			contextOptions.storageState = storageState;
 		}
 
-		const context = await this._browser.newContext(contextOptions);
+		// Local alias: the await above invalidates `this._browser` narrowing
+		const browser = this._browser!;
+		const context = await browser.newContext(contextOptions);
 
 		// Grant LNA context-wide so pages can reach local helper servers
 		// (flag-gated: Firefox does not gate localhost fetches today).
