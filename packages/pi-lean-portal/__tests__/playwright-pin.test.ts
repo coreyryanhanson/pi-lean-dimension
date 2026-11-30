@@ -10,22 +10,35 @@ function readPlaywrightVersion(path: string): string | undefined {
 	return /"playwright":\s*"([^"]+)"/.exec(text)?.[1];
 }
 
+// The connect-protocol version gate (playwright-core userAgentVersionMatches-
+// ErrorMessage) compares major.minor only, so patch drift between the plugin
+// and the image is harmless by protocol; major.minor lockstep is the contract
+// the pin must enforce. The image ARG itself stays exact — an image build must
+// be reproducible.
+function majorMinor(version: string | undefined): string | undefined {
+	return /(\d+\.\d+)\.\d+/.exec(version ?? "")?.[1];
+}
+
 describe("playwright pin", () => {
-	it("the playwright dependency is an exact version, not a range — the attach sidecars and the remote-browser image pin the same number in lockstep", () => {
+	it("the playwright dependency is a tilde range — patch-level drift with the image is allowed, minor drift is not", () => {
 		const version = readPlaywrightVersion(join(pkgRoot, "package.json"));
 		expect(version).toBeDefined();
-		expect(version).toMatch(/^\d+\.\d+\.\d+$/);
+		expect(version).toMatch(/^~\d+\.\d+\.\d+$/);
 	});
 
 	// The firefox pin is doubly load-bearing: connect() hard-fails on
 	// major.minor drift where CDP forgave it.
-	it("the Dockerfile pins the same exact playwright version", () => {
+	it("the Dockerfile ARG equals the dependency's major.minor and stays patch-exact", () => {
 		const pkgVersion = readPlaywrightVersion(join(pkgRoot, "package.json"));
 		const text = readFileSync(join(pkgRoot, "..", "..", "docker", "remote-browser", "Dockerfile"), "utf8");
-		// The version is carried as ARG (feeding FROM), so it is always present
-		// and must equal the package version.
+		// The version is carried as ARG (feeding FROM), so it is always present.
+		// The ARG is patch-exact for reproducible builds; the dependency range
+		// must still resolve into the same major.minor the gate enforces.
 		const argVersion = /^ARG PLAYWRIGHT_VERSION=(\d+\.\d+\.\d+)$/m.exec(text)?.[1];
-		expect(argVersion, "Dockerfile must pin PLAYWRIGHT_VERSION as ARG").toBe(pkgVersion);
+		expect(argVersion, "Dockerfile must pin PLAYWRIGHT_VERSION as ARG").toBeDefined();
+		expect(majorMinor(pkgVersion), "package.json range must resolve into the image's major.minor").toBe(
+			majorMinor(argVersion),
+		);
 	});
 
 	it("the base-image FROM tag resolves to the same pinned version", () => {

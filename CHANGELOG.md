@@ -88,6 +88,13 @@
   the target) can't surface. Both the notify banner and paste-dialog title
   now show the complete URL as text; the OSC 8 hyperlink remains as a
   self-targeting bonus, and the wrap warning now applies everywhere.
+- **`pi-lean-portal` — playwright requirement is now `~1.65.1`** — raised from
+  `^1.60.0` because the remote-attach backends need the 1.65 connect surface,
+  and the connect-protocol version gate compares major.minor only: the plugin
+  and the remote-browser image must agree on major.minor, while patch drift is
+  harmless by protocol. The image's `PLAYWRIGHT_VERSION` ARG stays patch-exact
+  for reproducible builds; `playwright-pin.test.ts` enforces the major.minor
+  lockstep.
 
 ### Fixed
 
