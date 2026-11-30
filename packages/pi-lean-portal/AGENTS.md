@@ -50,19 +50,16 @@ Portal manages the `browser` status bar slot via a single renderer, `updateFoote
 The shipped backends launch their browser directly and drive
 their own page — there is no post-launch hook for third-party subclasses (see
 [`docs/decisions/miniwob-and-host-setup.md`](../../docs/decisions/miniwob-and-host-setup.md)).
-A host-owns-browser path ("Mode B") was considered and dropped as
-YAGNI; it would be re-added alongside a real consumer that needs it.
-External attach does exist as two opt-in backends: `chromium-remote`
-(`backends/chromium-remote/`), which attaches over CDP to a browser someone
-else started, and `firefox-remote` (`backends/firefox-remote/`), which
-attaches over Playwright's connect protocol to a Playwright-launched Firefox
-(CDP is Chromium-only). Shared attach logic lives in
-`backends/playwright-base/remote-attach.ts`. Both normally target a visual-browsing container under
-`docker/remote-browser/` (repo-only recipes, not shipped). The plugin is
-always the client here: it attaches to a browser someone else started; the
-portal never serves its own browser to an external client. Registration is
-opt-in via `browser.plugins[]` with `config.endpoint` — see the portal
-README's configuration section.
+External attach exists as two opt-in backends: `chromium-remote`
+(`backends/chromium-remote/`, CDP) and `firefox-remote`
+(`backends/firefox-remote/`, Playwright connect — CDP is Chromium-only),
+sharing attach logic in `backends/playwright-base/remote-attach.ts`; they
+normally target the visual-browsing container under `docker/remote-browser/`
+(repo-only recipes, not shipped). The plugin is always the client — it
+attaches to a browser someone else started; the portal never serves its own
+browser to an external client. Registration is opt-in via
+`browser.plugins[]` with `config.endpoint` (see the portal README's
+configuration section).
 
 ## Stealth backends (user-managed)
 
