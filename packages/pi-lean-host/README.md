@@ -347,19 +347,20 @@ The domains caritas covers (a discoverability index, may drift from the live
 repo):
 
 ```text
-arxiv                         federal-register              mastodon                      twitch-user
-boletin-oficial-del-estado    frost-server-sensorthings     musicbrainz                   usgs-earthquake
-coingecko                     gbif                          open-food-facts               wayback-availability
-data-gov                      github                        open-library                  wayback-cdx-server
-datos-gob-es                  gitlab                        pubmed-e-utilities            wikidata
-deutsche-nationalbibliothek   inaturalist                   stripe                        wikimedia-action
-ecb-data-portal               internet-archive              telegram-bot-api              wikipedia-rest
-etherscan                     library-of-congress           twitch                        world-bank-indicators
+arxiv                         frost-server-sensorthings     musicbrainz                   usgs-earthquake
+boletin-oficial-del-estado    gbif                          open-food-facts               wayback-availability
+coingecko                     github                        open-library                  wayback-cdx-server
+data-gov                      gitlab                        pubmed-e-utilities            wikidata
+datos-gob-es                  google-drive                  stripe                        wikimedia-action
+deutsche-nationalbibliothek   inaturalist                   telegram-bot-api              wikipedia-rest
+ecb-data-portal               internet-archive              twitch                        world-bank-indicators
+etherscan                     library-of-congress           twitch-user
+federal-register              mastodon
 ```
 
-Several are **keyed** (`auth.kind: static-key`), the spread that exercises
-header-vs-query refs and the required/optional split (see [Authentication &
-Secrets](#authentication--secrets)).
+The spread covers **no-auth** APIs, **keyed** APIs (`auth.kind: static-key`)
+and **oauth2** (`authorization_code` with refresh tokens) — see
+[Authentication & Secrets](#authentication--secrets).
 
 To use them, copy the guides into your own directory from a clone of caritas:
 
