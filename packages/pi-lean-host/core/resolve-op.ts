@@ -37,7 +37,12 @@ import {
 	canonicalStoreDomain,
 	OAuthTokenMissingError,
 } from "./auth.js";
-import { isDownloadClass, type ApiGuide, type ExecutorVia, type Operation } from "./api-guide-types.js";
+import {
+	isDownloadClass,
+	type ApiGuide,
+	type ExecutorVia,
+	type Operation,
+} from "./api-guide-types.js";
 
 // ═══════════════════════════════════════════════════════════════════
 // Types
