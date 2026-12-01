@@ -36,7 +36,6 @@
 import type { ExtensionCommandContext } from "@earendil-works/pi-coding-agent";
 import {
 	existsSync,
-	mkdtempSync,
 	readFileSync,
 	rmSync,
 	writeFileSync,
@@ -275,16 +274,19 @@ export async function handleVerifySubcommand(
 
 		for (const run of runs) {
 			// Download probe: a `download: true` op verifies by writing a
-			// budget-bounded prefix to a fresh temp path — bytes recorded as
-			// pass evidence, temp deleted in a finally (a mid-probe failure
-			// leaves nothing behind). No lifecycle dependency, and no full
-			// transfer regardless of file size.
+			// budget-bounded prefix to a temp file — bytes recorded as pass
+			// evidence, deleted in a finally (a mid-probe failure leaves
+			// nothing behind; the executor's own temp is cleaned on any
+			// pre-rename failure). No full transfer regardless of file size.
 			const isDownload = op.download === true;
-			let probeDir: string | undefined;
 			let downloadTemp: string | undefined;
 			if (isDownload) {
-				probeDir = mkdtempSync(join(tmpdir(), "pi-lean-host-verify-"));
-				downloadTemp = join(probeDir, `${op.name}.part`);
+				// op.name is parser-validated only as a non-empty string, so
+				// sanitize before it becomes a filename (no path escapes).
+				downloadTemp = join(
+					tmpdir(),
+					`pi-lean-host-verify-${op.name.replace(/[^\w-]/g, "_")}`,
+				);
 			}
 			try {
 				let outcome: ResolveOpResult;
@@ -356,8 +358,8 @@ export async function handleVerifySubcommand(
 				ran++;
 				report.push(opLine(outcome, op, run.tag));
 			} finally {
-				if (probeDir !== undefined) {
-					rmSync(probeDir, { recursive: true, force: true });
+				if (downloadTemp !== undefined) {
+					rmSync(downloadTemp, { recursive: true, force: true });
 				}
 			}
 		}

@@ -888,7 +888,7 @@ describe("/api verify — download budget probe", () => {
 		expect(text).toContain("4,096 bytes (restGet)");
 		expect(text).toContain("stamped verified");
 		// The probe is bounded — the verify call site passed the budget and
-		// a fresh temp saveTo; the executor resolved it into a budget stop.
+		// a bounded temp saveTo; the executor resolved it into a budget stop.
 		const call = vi.mocked(fetchUrl).mock.calls.at(-1)!;
 		expect((call[1] as any)?.stop).toEqual({ bytes: 1024 * 1024, kind: "budget" });
 		// The transport never sees a path — the executor supplies the sink
