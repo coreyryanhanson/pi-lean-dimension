@@ -4,6 +4,25 @@
 
 ### Added
 
+- **`pi-lean-host` — first-class byte downloads (`download: true` +
+  `saveTo`)** — a guide flags a `restGet` op `download: true` (mutually
+  exclusive with the JSON-shaped surfaces; a download op with no authored
+  `accept` sends `Accept: */*`), and the caller passes `saveTo` (also honored
+  on any op — explicit caller intent wins). The body streams to disk
+  (memory O(chunk), size bounded by a statfs-derived free-disk cap, not RAM)
+  through a unique per-run temp + atomic rename, with auth resolved by the
+  normal resolve-op machinery — secrets never enter context, so `bash curl`
+  against the token store is no longer the workaround. Fail-closed decode
+  (`gzip`/`x-gzip`/`identity`/absent only), a Content-Length preflight,
+  headers-only abort timing, tool-call cancellation unlinking the partial
+  temp, and an explicit 2xx window (no 304/redirect page ever written as a
+  file). Results are metadata only (`file: {path, bytes, contentType}`);
+  `/api verify` proves download ops with a bounded byte-budget probe. The
+  chunked `via: rangeDownload` executor stays a recorded deferred spec
+  (trigger + full spec in `docs/design/api-byte-download.md`), as do
+  `paginate`+`saveTo`, `api-probe` download support, the Layer 3 inline
+  sniff, and a `deflate`/`br` decode matrix.
+
 - **`pi-lean-host` — OAuth2 `authorizeParams` (mint-time refresh-token
   availability)** — new optional `OAuth2Auth.authorizeParams` map
   (authorization_code-only) spread into the authorize URL after the built-ins,

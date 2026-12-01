@@ -122,8 +122,8 @@ Co-activation with `web-search` is **portal-owned**: each `/web on|off|learn` ha
 | Portal contract/backend | `pi-lean-portal/__tests__/` | 10 | varies | Per-backend (auto-skip) |
 | MiniWoB behavioral | `bench/miniwob/suites/` | 8 | 130 tasks × 4 + user-backends + smoke* | Chromium + Firefox + Python + MiniWoB content |
 | Search | `pi-lean-search/` | 2 | 35 | No |
-| Host structural | `pi-lean-host/__tests__/` | 43 | ~1060 | No |
-| Host recipe-validity | `pi-lean-host/api-guides/<domain>/*.test.ts` | 14 | ~46 | No |
+| Host structural | `pi-lean-host/__tests__/` | 45 | ~1155 | No |
+| Host recipe-validity | `pi-lean-host/api-guides/<domain>/*.test.ts` | 15 | ~51 | No |
 
 Per-file detail for the portal-owned test lists (structural, python bridge, per-backend contract, shared test utilities) lives in [`packages/pi-lean-portal/AGENTS.md`](packages/pi-lean-portal/AGENTS.md) ("Testing (portal detail)"). Host-owned test detail lives in [`packages/pi-lean-host/AGENTS.md`](packages/pi-lean-host/AGENTS.md). MiniWoB suite detail (preflight gate, prerequisites, env overrides, suite files, coverage ceiling) lives in [`bench/AGENTS.md`](bench/AGENTS.md).
 
