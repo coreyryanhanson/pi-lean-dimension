@@ -346,7 +346,8 @@ speculatively.
   stripped top-level and nested like `fresh`, `paginate`+`saveTo` is an
   explicit error). The executor (`downloadRestGet`, `core/helpers.ts`) owns
   the file: pre-dispatch destination checks, unique per-run
-  `<saveTo>.<pid>.<n>.<rand>.part` temp opened exclusively (`wx`, mode 0600),
+  `<saveTo>.<pid>.<n>.<rand>.part` temp opened exclusively (`wx`, default
+  mode — curl parity),
   `renameSync` on completion, abort-unlink; a failed transfer never destroys
   a pre-existing file. The transport stays a pure request/response layer:
   `FetchOptions.sink?: Writable` is the only download surface it sees — no

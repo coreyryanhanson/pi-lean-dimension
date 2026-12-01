@@ -972,20 +972,18 @@ async function downloadRestGet(args: DownloadArmArgs): Promise<RestGetResult> {
 		stop = { bytes: args.byteBudget, kind: "budget" };
 	}
 
-	// Unique per-run temp, opened exclusively ('wx') — a run killed
-	// mid-transfer leaves an orphaned temp that a later run never re-enters
-	// (it gets its own name and starts from zero), and the random suffix plus
-	// fail-on-existing-link open keep a world-writable destination directory
-	// from pre-planting the temp path. Opened synchronously so an unwritable
-	// destination is refused before dispatch, and the file always exists
-	// before any await — the cleanup unlinks below can never miss it.
+	// Unique per-run temp opened 'wx': an orphaned temp is never re-entered
+	// (each run gets its own name and starts from zero), a hostile directory
+	// can't pre-plant the path, and the sync open means the file always exists
+	// before any await — cleanup can never miss it.
 	let tempPath: string;
 	let sink: WriteStream;
 	try {
 		tempPath = `${args.saveTo}.${process.pid}.${++downloadTempCounter}.${randomBytes(6).toString("hex")}.part`;
-		// 0600: downloads are often private payloads; under 'wx' the mode arg is
-		// umask-immune (umask can only clear bits, and 0600 has none to clear).
-		const fd = openSync(tempPath, "wx", 0o600);
+		// Default mode (0666 & ~umask) — curl parity. The temp's unique per-run
+		// name means a restrictive mode here would only carry through the rename
+		// to the destination, whose mode is the caller's business.
+		const fd = openSync(tempPath, "wx");
 		// createWriteStream drops .path when constructed from an fd — re-attach
 		// it so the stream stays self-describing.
 		sink = createWriteStream(tempPath, { fd });

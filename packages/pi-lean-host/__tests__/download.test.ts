@@ -319,8 +319,8 @@ describe("download write mechanics", () => {
 		expect(readFileSync(dest)).toEqual(BINARY);
 		// The temp is renamed, not left behind.
 		expect(readdirSync(workDir).filter((f) => f.endsWith(".part"))).toEqual([]);
-		// 0600 — the temp's open mode survives the rename; umask can't strip it.
-		expect(statSync(dest).mode & 0o777).toBe(0o600);
+		// Default mode — the temp's open mode survives the rename (curl parity).
+		expect(statSync(dest).mode & 0o777).toBe(0o666 & ~process.umask());
 	});
 
 	it("saveTo on an UNDECLARED op forces the download arm (explicit caller intent wins)", async () => {
