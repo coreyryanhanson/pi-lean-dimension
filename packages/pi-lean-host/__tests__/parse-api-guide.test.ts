@@ -3296,35 +3296,17 @@ describe("parseApiGuide — download declaration rules", () => {
 		expect(err.expected).toContain("restGet");
 	});
 
-	it("download + parse → ParseError", () => {
-		const err = expectErr(
-			withDownload("    download: true\n    parse:\n      format: json"),
-		);
-		expect(err.field).toBe("operations[0].parse");
-	});
-
-	it("download + transform: true → ParseError", () => {
-		const err = expectErr(withDownload("    download: true\n    transform: true"));
-		expect(err.field).toBe("operations[0].transform");
-	});
-
-	it("download + errorPath → ParseError", () => {
-		const err = expectErr(withDownload("    download: true\n    errorPath: error"));
-		expect(err.field).toBe("operations[0].errorPath");
-	});
-
-	it("download + an op-level pagination block → ParseError (dead: no walk to configure)", () => {
-		const err = expectErr(
-			withDownload(
-				"    download: true\n    pagination:\n      style: offset-limit\n      itemsPath: rows\n      pageParam: p\n      pageSizeParam: perPage",
-			),
-		);
-		expect(err.field).toBe("operations[0].pagination");
-	});
-
-	it("download + gatherAllMax → ParseError (dead: nothing here gathers)", () => {
-		const err = expectErr(withDownload("    download: true\n    gatherAllMax: 7"));
-		expect(err.field).toBe("operations[0].gatherAllMax");
+	it.each(
+		[
+			["parse", "    parse:\n      format: json"],
+			["transform", "    transform: true"],
+			["errorPath", "    errorPath: error"],
+			["pagination", "    pagination:\n      style: offset-limit\n      itemsPath: rows\n      pageParam: p\n      pageSizeParam: perPage"],
+			["gatherAllMax", "    gatherAllMax: 7"],
+		] as const,
+	)("download + %s → ParseError", (key, line) => {
+		const err = expectErr(withDownload(`    download: true\n${line}`));
+		expect(err.field).toBe(`operations[0].${key}`);
 	});
 
 	it("a non-boolean download value → ParseError", () => {

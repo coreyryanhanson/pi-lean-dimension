@@ -2099,60 +2099,25 @@ function validateOperation(
 				},
 			);
 		}
-		if (parseOverride !== undefined) {
-			return fail(
-				file,
-				fieldPath("parse"),
-				"absent on a download: true op (the download executor skips parse by declaration)",
-				"parse override present",
-				{
-					fix: `Remove operations[${index}].parse — a download op has no parsed response shape.`,
-				},
-			);
-		}
-		if (transform === true) {
-			return fail(
-				file,
-				fieldPath("transform"),
-				"absent on a download: true op (the download executor skips transform by declaration)",
-				"transform: true",
-				{
-					fix: `Remove operations[${index}].transform — there is no parsed data for a transform to run on.`,
-				},
-			);
-		}
-		if (errorPath !== undefined) {
-			return fail(
-				file,
-				fieldPath("errorPath"),
-				"absent on a download: true op (the download executor skips errorPath by declaration)",
-				"errorPath present",
-				{
-					fix: `Remove operations[${index}].errorPath — a download op never parses an error envelope.`,
-				},
-			);
-		}
-		if (opPagination !== undefined) {
-			return fail(
-				file,
-				fieldPath("pagination"),
-				"absent on a download: true op (no paginate walk exists to configure)",
-				"an op-level pagination block",
-				{
-					fix: `Remove operations[${index}].pagination — a download op is never walked.`,
-				},
-			);
-		}
-		if (opGatherAllMax !== undefined) {
-			return fail(
-				file,
-				fieldPath("gatherAllMax"),
-				"absent on a download: true op (gatherAll is paginate machinery — nothing here gathers)",
-				"gatherAllMax present",
-				{
-					fix: `Remove operations[${index}].gatherAllMax — a download op has no walk to cap.`,
-				},
-			);
+		const downloadExclusions: Array<
+			[key: string, present: boolean, reason: string, found: string, fix: string]
+		> = [
+			["parse", parseOverride !== undefined, "the download executor skips parse by declaration", "parse override present", "a download op has no parsed response shape."],
+			["transform", transform === true, "the download executor skips transform by declaration", "transform: true", "there is no parsed data for a transform to run on."],
+			["errorPath", errorPath !== undefined, "the download executor skips errorPath by declaration", "errorPath present", "a download op never parses an error envelope."],
+			["pagination", opPagination !== undefined, "no paginate walk exists to configure", "an op-level pagination block", "a download op is never walked."],
+			["gatherAllMax", opGatherAllMax !== undefined, "gatherAll is paginate machinery — nothing here gathers", "gatherAllMax present", "a download op has no walk to cap."],
+		];
+		for (const [key, present, reason, found, fix] of downloadExclusions) {
+			if (present) {
+				return fail(
+					file,
+					fieldPath(key),
+					`absent on a download: true op (${reason})`,
+					found,
+					{ fix: `Remove operations[${index}].${key} — ${fix}` },
+				);
+			}
 		}
 	}
 
