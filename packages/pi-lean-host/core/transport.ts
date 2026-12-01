@@ -436,9 +436,9 @@ export class TransportRefusalError extends Error {
 }
 
 /**
- * Pass-through byte counter — the download arm's byte-count source. Counts
- * the bytes flowing through the decompress chain, so `bytes` is the
- * DECOMPRESSED size (legitimately different from the wire's
+ * Pass-through byte counter — the byte-count source for both consumers of
+ * the decompress chain (the sink pipe and the error-excerpt decoder), so
+ * `bytes` is the DECOMPRESSED size (legitimately different from the wire's
  * Content-Length on a compressed transfer).
  *
  * The `stop` bound's cap-vs-budget semantics are defined on FetchOptions.stop.
@@ -588,12 +588,12 @@ async function decompressExcerpt(
 	if (!enc || enc === "identity") return prefix;
 	// Candidate decoders in decompressBody's sync order — deflate is
 	// ambiguous on the wire (zlib-wrapped vs raw), so try both.
-	const candidates =
-		enc === "gzip" || enc === "x-gzip"
-			? [createGunzip]
-			: enc === "deflate"
-				? [createInflate, createInflateRaw]
-				: [];
+	let candidates: Array<() => Transform> = [];
+	if (enc === "gzip" || enc === "x-gzip") {
+		candidates = [createGunzip];
+	} else if (enc === "deflate") {
+		candidates = [createInflate, createInflateRaw];
+	}
 	for (const make of candidates) {
 		try {
 			// Success returns even when empty — a valid empty body is not a
