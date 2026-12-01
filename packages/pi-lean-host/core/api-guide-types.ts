@@ -459,6 +459,16 @@ export interface Operation {
 	 * dropped so the agent gets a predictable request, not a silent miss.
 	 */
 	passthrough?: boolean;
+	/**
+	 * Declares "this op returns a byte stream, not data." Legal only on
+	 * `restGet` ops and mutually exclusive with `parse`, `transform: true`,
+	 * `errorPath`, an op-level `pagination` block, and `gatherAllMax` (all
+	 * parser-enforced) — the download executor skips that machinery by
+	 * declaration. A flagged op routes through the download arm: the body is
+	 * streamed to the caller's `saveTo` path and the result is file metadata
+	 * (`file: { path, bytes, contentType }`), never an inline body.
+	 */
+	download?: boolean;
 }
 
 // ═══════════════════════════════════════════════════════════════════

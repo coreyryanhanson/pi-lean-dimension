@@ -628,3 +628,143 @@ describe("sink mode — terminal mid-body failure", () => {
 		}
 	});
 });
+
+// ═══════════════════════════════════════════════════════════════════
+// Stop bounds — the executor-supplied effective cap and the verify
+// byte-budget. The counting Transform is the sole enforcement point on a
+// compressed body; the Content-Length preflight (wire length = decompressed
+// size, no Content-Encoding) refuses at header time before any byte flows.
+// ═══════════════════════════════════════════════════════════════════
+
+describe("sink mode — stop bounds (cap / budget / preflight)", () => {
+	it("the counting Transform enforces byteCap — BodyTooLargeError past the cap", async () => {
+		const srv = await startSinkServer((_req, res) => {
+			res.writeHead(200, { "content-type": "application/octet-stream" });
+			res.end(Buffer.alloc(50_000, 7));
+		});
+		try {
+			const { sink, data } = makeMemSink();
+			await expect(
+				fetchUrl(srv.url("/f"), { sink, byteCap: 1000 }),
+			).rejects.toMatchObject({ name: "BodyTooLargeError" });
+			// Some bytes flowed before the stop — but never the whole body.
+			expect(data().length).toBeLessThan(50_000);
+		} finally {
+			await srv.stop();
+		}
+	});
+
+	it("a byteBudget stops CLEANLY at the budget — a pass signal, never BodyTooLargeError", async () => {
+		const srv = await startSinkServer((_req, res) => {
+			res.writeHead(200, { "content-type": "application/octet-stream" });
+			res.end(Buffer.alloc(50_000, 7));
+		});
+		try {
+			const { sink, data } = makeMemSink();
+			const r = await fetchUrl(srv.url("/f"), { sink, byteBudget: 1000 });
+			expect(r.status).toBe(200);
+			expect(r.bytes).toBe(1000);
+			expect(data().length).toBe(1000);
+		} finally {
+			await srv.stop();
+		}
+	});
+
+	it("the Content-Length preflight refuses at header time (lengthOverCap), exactly one request, nothing written", async () => {
+		const srv = await startSinkServer((_req, res) => {
+			res.setHeader("content-type", "application/octet-stream");
+			res.setHeader("content-length", "50000");
+			res.end(Buffer.alloc(50_000, 7));
+		});
+		try {
+			const { sink, data } = makeMemSink();
+			await expect(
+				fetchUrl(srv.url("/f"), { sink, byteCap: 1000 }),
+			).rejects.toMatchObject({
+				name: "TransportRefusalError",
+				code: "lengthOverCap",
+			});
+			// Non-transient: no retry re-issued.
+			expect(srv.requestCount("/f")).toBe(1);
+			expect(data().length).toBe(0);
+		} finally {
+			await srv.stop();
+		}
+	});
+
+	it("a byteBudget run skips the preflight and does not consult the cap — the budget is the stop bound", async () => {
+		const srv = await startSinkServer((_req, res) => {
+			res.setHeader("content-type", "application/octet-stream");
+			res.setHeader("content-length", "50000");
+			res.end(Buffer.alloc(50_000, 7));
+		});
+		try {
+			const { sink, data } = makeMemSink();
+			const r = await fetchUrl(srv.url("/f"), {
+				sink,
+				byteCap: 1000, // would trip the preflight without the budget
+				byteBudget: 1000,
+			});
+			expect(r.bytes).toBe(1000);
+			expect(data().length).toBe(1000);
+		} finally {
+			await srv.stop();
+		}
+	});
+
+	it("the preflight is skipped when Content-Encoding is present — the counting Transform is the sole enforcement", async () => {
+		const payload = Buffer.alloc(10_000, 7);
+		const gz = gzipSync(payload);
+		const srv = await startSinkServer((_req, res) => {
+			res.setHeader("content-type", "application/octet-stream");
+			res.setHeader("content-encoding", "gzip");
+			res.setHeader("content-length", String(gz.length)); // > cap
+			res.end(gz);
+		});
+		try {
+			const { sink, data } = makeMemSink();
+			// cap 500: the compressed Content-Length (≈ tens of bytes… here the
+			// gz length) exceeds it, but the wire length is not the decompressed
+			// size — no preflight; the Transform fires past the DEcompressed cap.
+			await expect(
+				fetchUrl(srv.url("/f"), { sink, byteCap: 500 }),
+			).rejects.toMatchObject({ name: "BodyTooLargeError" });
+			expect(srv.requestCount("/f")).toBe(1);
+			expect(data().length).toBeLessThan(10_000);
+		} finally {
+			await srv.stop();
+		}
+	});
+});
+
+describe("sink mode — stop-bound boundaries", () => {
+	it("a body of EXACTLY cap bytes is legal — the transform matches the preflight's `>` comparison", async () => {
+		const srv = await startSinkServer((_req, res) => {
+			res.writeHead(200, { "content-type": "application/octet-stream" });
+			res.end(Buffer.alloc(1000, 7));
+		});
+		try {
+			const { sink, data } = makeMemSink();
+			const r = await fetchUrl(srv.url("/f"), { sink, byteCap: 1000 });
+			expect(r.bytes).toBe(1000);
+			expect(data().length).toBe(1000);
+		} finally {
+			await srv.stop();
+		}
+	});
+
+	it("a body smaller than the budget reports its real count, not the budget", async () => {
+		const srv = await startSinkServer((_req, res) => {
+			res.writeHead(200, { "content-type": "application/octet-stream" });
+			res.end(Buffer.alloc(400, 7));
+		});
+		try {
+			const { sink, data } = makeMemSink();
+			const r = await fetchUrl(srv.url("/f"), { sink, byteBudget: 1000 });
+			expect(r.bytes).toBe(400);
+			expect(data().length).toBe(400);
+		} finally {
+			await srv.stop();
+		}
+	});
+});

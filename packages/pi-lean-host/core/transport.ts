@@ -166,6 +166,22 @@ export interface FetchOptions {
 	 *  socket. Accepted in both modes: a cancelled collect-mode call was
 	 *  previously uncancellable for up to its full timeout. */
 	signal?: AbortSignal;
+	/** Executor-supplied effective download cap (free-disk-derived), enforced
+	 *  in sink mode only: the counting Transform destroys the pipe with
+	 *  BodyTooLargeError past it, and a Content-Length preflight refuses at
+	 *  header time (TransportRefusalError, code "lengthOverCap") when the
+	 *  declared wire length already exceeds it — before any byte is written.
+	 *  The preflight is skipped when Content-Encoding is present (the wire
+	 *  length is then not the decompressed size) or when a byteBudget is set
+	 *  (a budgeted run is intentionally partial — the budget replaces the cap
+	 *  as this run's stop bound). Absent = no cap (collect mode never
+	 *  consults one). */
+	byteCap?: number;
+	/** Byte-budget stop bound (the /api verify download probe): in sink mode
+	 *  the counting Transform stops CLEANLY once this many bytes have flowed
+	 *  — a pass signal, never BodyTooLargeError — and both the Content-Length
+	 *  preflight and the cap are skipped for the run. */
+	byteBudget?: number;
 }
 
 export interface FetchResult {
@@ -396,9 +412,9 @@ function decompressBody(buf: Buffer, encoding: string | undefined): Buffer {
 
 /**
  * Header-time refusal in sink mode: a response the pipe must not start on
- * (unsupported Content-Encoding; — in a later change — an over-cap
- * Content-Length). Thrown before any byte reaches the sink, inside the
- * retry loop's try, so it is classified by fetchUrl's deny-list
+ * (unsupported Content-Encoding, or an over-cap Content-Length). Thrown
+ * before any byte reaches the sink, inside the retry loop's try, so it is
+ * classified by fetchUrl's deny-list
  * (non-transient — a refusal re-evaluated from headers alone can never
  * succeed on retry). The download executor catches it and maps it to a
  * structured HelperError; the transport itself never throws executor
@@ -420,18 +436,64 @@ export class TransportRefusalError extends Error {
  * Pass-through byte counter — the download writers' count source. Counts
  * the bytes flowing through the decompress chain, so `bytes` is the
  * DECOMPRESSED size (legitimately different from the wire's
- * Content-Length on a compressed transfer). A later change adds the
- * executor-supplied effective-cap / byte-budget stop bounds; the counter
- * is the one choke point both download writers feed through.
+ * Content-Length on a compressed transfer). The one choke point both
+ * download writers feed through.
+ *
+ * `stop` is the run's stop bound: a cap destroys the pipe with
+ * BodyTooLargeError (the executor's disk-pressure error class); a budget
+ * stops CLEANLY with a typed BudgetReachedError the pipe resolves as a
+ * pass (the verify probe's evidence signal — never surfaced as an
+ * oversized-body failure).
  */
+class BudgetReachedError extends Error {
+	constructor(public readonly bytes: number) {
+		super(`byte budget reached (${bytes} bytes)`);
+		this.name = "BudgetReachedError";
+	}
+}
+
 class ByteCountingTransform extends Transform {
 	bytes = 0;
+	constructor(
+		private readonly stop?: { bytes: number; kind: "cap" | "budget" },
+	) {
+		super();
+	}
 	_transform(
 		chunk: Buffer,
 		_enc: BufferEncoding,
 		cb: (err?: Error | null, data?: Buffer) => void,
 	): void {
-		this.bytes += chunk.length;
+		const stop = this.stop;
+		const total = this.bytes + chunk.length;
+		if (stop !== undefined) {
+			// Cap: a body of EXACTLY cap bytes is legal (the Content-Length
+			// preflight uses the same `>` comparison) — only going past throws.
+			if (stop.kind === "cap" && total > stop.bytes) {
+				this.bytes = total;
+				const err = new Error(
+					`Download exceeded the effective cap of ${stop.bytes} bytes`,
+				);
+				err.name = "BodyTooLargeError";
+				cb(err);
+				return;
+			}
+			// Budget: forward only the slice that reaches the budget, then stop
+			// cleanly — the count lands at exactly the budget whether the stream
+			// ends naturally there (pipeline completes) or a further chunk
+			// throws BudgetReachedError (resolved as a pass in pipeBodyToSink).
+			if (stop.kind === "budget" && total >= stop.bytes) {
+				const take = stop.bytes - this.bytes;
+				this.bytes = stop.bytes;
+				if (take > 0) {
+					cb(null, chunk.subarray(0, take));
+				} else {
+					cb(new BudgetReachedError(stop.bytes));
+				}
+				return;
+			}
+		}
+		this.bytes = total;
 		cb(null, chunk);
 	}
 }
@@ -499,14 +561,23 @@ async function pipeBodyToSink(
 	bodyStream: Dispatcher.ResponseData["body"],
 	headers: Record<string, string>,
 	sink: Writable,
+	stop?: { bytes: number; kind: "cap" | "budget" },
 ): Promise<number> {
-	const counter = new ByteCountingTransform();
-	const enc = headers["content-encoding"]?.toLowerCase().trim();
-	const gunzip = enc === "gzip" || enc === "x-gzip" ? createGunzip() : null;
-	if (gunzip) {
-		await pipeline(bodyStream, gunzip, counter, sink);
-	} else {
-		await pipeline(bodyStream, counter, sink);
+	const counter = new ByteCountingTransform(stop);
+	try {
+		const enc = headers["content-encoding"]?.toLowerCase().trim();
+		const gunzip = enc === "gzip" || enc === "x-gzip" ? createGunzip() : null;
+		if (gunzip) {
+			await pipeline(bodyStream, gunzip, counter, sink);
+		} else {
+			await pipeline(bodyStream, counter, sink);
+		}
+	} catch (err) {
+		// A budget stop is a pass, not a failure — the verify probe records
+		// the count as evidence. Still outside the retry loop's try: the stop
+		// is terminal for the request (no re-issue into the sink).
+		if (err instanceof BudgetReachedError) return counter.bytes;
+		throw err;
 	}
 	return counter.bytes;
 }
@@ -917,6 +988,8 @@ export async function fetchUrl(
 	// a private host follows it exactly as undici's auto-redirect would.
 	const sink = opts?.sink;
 	const sinkMode = sink !== undefined;
+	const byteCap = opts?.byteCap;
+	const byteBudget = opts?.byteBudget;
 	const useLoop = (opts?.guardRedirects ?? false) || hasAuth || sinkMode;
 	const guardHops = (opts?.guardRedirects ?? false) || hasAuth;
 
@@ -985,6 +1058,33 @@ export async function fetchUrl(
 						throw new TransportRefusalError(
 							"contentEncoding",
 							`Content-Encoding '${enc}' is not supported for downloads (supported: gzip, identity, none)`,
+						);
+					}
+					// Content-Length preflight — turns a cap failure into a
+					// header-time refusal: an oversized target is refused
+					// before any byte is written, never discovered after tens
+					// of gigabytes are already on disk. Skipped when
+					// Content-Encoding is present (the wire length is then not
+					// the decompressed size — the counting Transform remains
+					// the sole enforcement point) and when a byteBudget is set
+					// (a budgeted run is intentionally partial — the budget
+					// replaces the cap as this run's stop bound, so comparing
+					// the full file's size against it would refuse before the
+					// probe streamed a byte).
+					const clRaw = res.headers["content-length"];
+					const clBytes = clRaw !== undefined ? Number(clRaw) : NaN;
+					if (
+						byteCap !== undefined &&
+						byteBudget === undefined &&
+						!enc &&
+						clRaw !== undefined &&
+						Number.isFinite(clBytes) &&
+						clBytes > byteCap
+					) {
+						destroyQuietly(res.bodyStream);
+						throw new TransportRefusalError(
+							"lengthOverCap",
+							`Content-Length ${clRaw} exceeds the effective download cap of ${byteCap} bytes`,
 						);
 					}
 					sinkOutcome = res;
@@ -1121,10 +1221,19 @@ export async function fetchUrl(
 	// on the fall-through path (sinkMode 2xx break); the guard keeps the
 	// type-checker honest.
 	if (!sinkOutcome || !sink) throw new Error("unreachable: sink outcome missing");
+	// The run's stop bound: the budget (a verify probe is intentionally
+	// partial) replaces the cap; the cap applies only to unbounded transfers.
+	const stop =
+		byteBudget !== undefined
+			? { bytes: byteBudget, kind: "budget" as const }
+			: byteCap !== undefined
+				? { bytes: byteCap, kind: "cap" as const }
+				: undefined;
 	const bytes = await pipeBodyToSink(
 		sinkOutcome.bodyStream!,
 		sinkOutcome.headers,
 		sink,
+		stop,
 	);
 	return {
 		status: sinkOutcome.status,

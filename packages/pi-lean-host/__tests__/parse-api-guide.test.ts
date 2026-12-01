@@ -2291,14 +2291,20 @@ describe("parseApiGuide — param-spec key allowlist tripwire", () => {
 
 // ═══════════════════════════════════════════════════════════════════
 // Allowlist round-trip fixture — one guide carrying EVERY allowlisted key
-// on every authored surface (frontmatter, op block, responseShape at both
-// levels). The tripwire tests parse the same frontmatter two ways: raw
-// YAML (to assert its key sets EQUAL the allowlists) and through
-// parseApiGuide (to assert every key is accepted and lands on the parsed
-// result). Drift fails loudly in every direction: adding an allowlist key
-// without a fixture value fails the coverage assertion, dropping one
-// fails the fixture's own parse (unknown key), and a key the parser stops
-// reading fails the landed assertions. Note: `pathParamDocs` is
+// across its ops (frontmatter, op blocks, responseShape at both levels).
+// The tripwire tests parse the same frontmatter two ways: raw YAML (to
+// assert the key UNION EQUALS the allowlists) and through parseApiGuide
+// (to assert every key is accepted and lands on the parsed result).
+// Coverage is UNION-OF-OPS, not one-op: the download rules make single-op
+// coverage impossible (`download` is illegal on a paginate op and mutually
+// exclusive with parse / transform / errorPath), so the fixture carries a
+// second op — a restGet carrying `download: true` — and the union of both
+// ops' keys must equal OP_ALLOWLIST. Drift fails loudly in every
+// direction: adding an allowlist key without a fixture value fails the
+// coverage assertion, dropping one fails the fixture's own parse (unknown
+// key), and a key the parser stops reading fails the landed assertions.
+// Equality deliberately does not pin fixture minimality — an extra fixture
+// key is already a closed-schema parse error. Note: `pathParamDocs` is
 // deliberately absent — it's a parser-derived OUTPUT field built from
 // params.<token>.description, never an authored op-block key.
 // ═══════════════════════════════════════════════════════════════════
@@ -2351,6 +2357,13 @@ operations:
       pageParam: page
       pageSizeParam: perPage
     gatherAllMax: 7
+  - name: getBytes
+    via: restGet
+    path: /things/{id}.bin
+    params:
+      id:
+        description: thing id
+    download: true
 `;
 
 function roundtripGuide(): ApiGuide {
@@ -2365,8 +2378,13 @@ describe("parseApiGuide — op-block + responseShape allowlist (closed schema)",
 	// drift directions this closes.
 	it("every OP_ALLOWLIST + RESPONSE_SHAPE_ALLOWLIST key parses and lands", () => {
 		const fm = roundtripFm();
-		const op = (fm["operations"] as Record<string, unknown>[])[0]!;
-		expect(Object.keys(op).sort()).toEqual([...OP_ALLOWLIST].sort());
+		const ops = fm["operations"] as Record<string, unknown>[];
+		// Union-of-ops equality — see the ROUNDTRIP_FM block comment: the
+		// download rules make one-op coverage impossible, so the sorted union
+		// of the fixture's ops' keys must equal OP_ALLOWLIST.
+		const keyUnion = [...new Set(ops.flatMap((o) => Object.keys(o)))].sort();
+		expect(keyUnion).toEqual([...OP_ALLOWLIST].sort());
+		const op = ops[0]!;
 		expect(
 			Object.keys(fm["responseShape"] as Record<string, unknown>).sort(),
 		).toEqual([...RESPONSE_SHAPE_ALLOWLIST].sort());
@@ -2389,6 +2407,16 @@ describe("parseApiGuide — op-block + responseShape allowlist (closed schema)",
 		expect(getAll.errorPath).toBe("error");
 		expect(getAll.pagination?.style).toBe("offset-limit");
 		expect(getAll.gatherAllMax).toBe(7);
+
+		// The download op's landed assertions (its keys carry `download` in
+		// the union above).
+		const getBytes = roundtripGuide().operations[1]!;
+		expect(getBytes.name).toBe("getBytes");
+		expect(getBytes.via).toBe("restGet");
+		expect(getBytes.download).toBe(true);
+		// accept substitution: a download op with no authored accept gets
+		// "*/*" — not the "json" default.
+		expect(getBytes.accept).toBe("*/*");
 	});
 
 	// The backlog's worst case: a typo'd error envelope parses clean and
@@ -2464,7 +2492,8 @@ describe("parseApiGuide — guide frontmatter allowlist (closed schema)", () => 
 		});
 		expect(guide.pagination?.style).toBe("page");
 		expect(guide.pagination?.pageParam).toBe("p");
-		expect(guide.operations).toHaveLength(1);
+		// Two ops since the download restructure (union-of-ops coverage).
+		expect(guide.operations).toHaveLength(2);
 	});
 
 	// A typo'd top-level key (the plan's example: `operations:` typo'd) is
@@ -3221,5 +3250,93 @@ Prose body.
 `;
 		const guide = expectOk(raw, { filename: "example.com" });
 		expect(guide.operations[0]!.passthrough).toBe(true);
+	});
+});
+
+// ═══════════════════════════════════════════════════════════════════
+// `download: true` — declaration rules (Layer 1)
+// ═══════════════════════════════════════════════════════════════════
+
+describe("parseApiGuide — download declaration rules", () => {
+	/** MINIMAL with a `download` line spliced into the op block. */
+	function withDownload(line: string): string {
+		return MINIMAL.replace(
+			"    path: /things/{id}",
+			`    path: /things/{id}\n${line}`,
+		);
+	}
+
+	it("download: true on a restGet op parses and lands", () => {
+		const guide = expectOk(withDownload("    download: true"));
+		expect(guide.operations[0]!.download).toBe(true);
+	});
+
+	it("accept substitution: a download op with no authored accept parses to */* (not the json default)", () => {
+		const guide = expectOk(withDownload("    download: true"));
+		expect(guide.operations[0]!.accept).toBe("*/*");
+	});
+
+	it("an explicit accept on a download op is preserved verbatim (including json)", () => {
+		const guide = expectOk(withDownload("    accept: json\n    download: true"));
+		expect(guide.operations[0]!.accept).toBe("json");
+		const guide2 = expectOk(
+			withDownload("    accept: audio/mpeg\n    download: true"),
+		);
+		expect(guide2.operations[0]!.accept).toBe("audio/mpeg");
+	});
+
+	it("download on a paginate op → ParseError (restGet only)", () => {
+		const err = expectErr(
+			MINIMAL.replace("    via: restGet", "    via: paginate").replace(
+				"    path: /things/{id}",
+				"    path: /things/{id}\n    download: true\n    pagination:\n      style: offset-limit\n      itemsPath: rows\n      pageParam: p\n      pageSizeParam: perPage",
+			),
+		);
+		expect(err.field).toBe("operations[0].download");
+		expect(err.expected).toContain("restGet");
+	});
+
+	it("download + parse → ParseError", () => {
+		const err = expectErr(
+			withDownload("    download: true\n    parse:\n      format: json"),
+		);
+		expect(err.field).toBe("operations[0].parse");
+	});
+
+	it("download + transform: true → ParseError", () => {
+		const err = expectErr(withDownload("    download: true\n    transform: true"));
+		expect(err.field).toBe("operations[0].transform");
+	});
+
+	it("download + errorPath → ParseError", () => {
+		const err = expectErr(withDownload("    download: true\n    errorPath: error"));
+		expect(err.field).toBe("operations[0].errorPath");
+	});
+
+	it("download + an op-level pagination block → ParseError (dead: no walk to configure)", () => {
+		const err = expectErr(
+			withDownload(
+				"    download: true\n    pagination:\n      style: offset-limit\n      itemsPath: rows\n      pageParam: p\n      pageSizeParam: perPage",
+			),
+		);
+		expect(err.field).toBe("operations[0].pagination");
+	});
+
+	it("download + gatherAllMax → ParseError (dead: nothing here gathers)", () => {
+		const err = expectErr(withDownload("    download: true\n    gatherAllMax: 7"));
+		expect(err.field).toBe("operations[0].gatherAllMax");
+	});
+
+	it("a non-boolean download value → ParseError", () => {
+		const err = expectErr(withDownload('    download: "yes"'));
+		expect(err.field).toBe("operations[0].download");
+		expect(err.expected).toContain("true or omitted");
+	});
+
+	it("transform: false alongside download is legal (only transform: true is excluded)", () => {
+		const guide = expectOk(
+			withDownload("    transform: false\n    download: true"),
+		);
+		expect(guide.operations[0]!.download).toBe(true);
 	});
 });

@@ -240,6 +240,7 @@ export const OP_ALLOWLIST: ReadonlySet<string> = new Set([
 	"passthrough",
 	"parse",
 	"errorPath",
+	"download",
 	"pagination",
 	"gatherAllMax",
 ]);
@@ -1473,9 +1474,31 @@ function validateOperation(
 	}
 	const pathParams = extractPathTokens(path);
 
-	// accept — any media-type string, default "json"
+	// download — declares "this op returns a byte stream, not data." Read
+	// BEFORE the accept default site: the substitution below keys on
+	// acceptRaw === undefined, a distinction that dies once the default is
+	// applied (Operation.accept is a required field, so the executor cannot
+	// tell an omitted accept from an explicit "json").
+	const downloadRaw = o["download"];
+	let download: boolean | undefined;
+	if (downloadRaw !== undefined) {
+		if (typeof downloadRaw !== "boolean") {
+			return fail(
+				file,
+				fieldPath("download"),
+				"true or omitted",
+				describeFound(downloadRaw),
+			);
+		}
+		download = downloadRaw;
+	}
+
+	// accept — any media-type string, default "json".
+	// A download op with no authored accept gets "*/*" instead of the "json"
+	// default: application/json on a binary endpoint can 406, and an
+	// explicit accept (including json, including */*) is honored verbatim.
 	const acceptRaw = o["accept"];
-	let accept: AcceptType = "json";
+	let accept: AcceptType = download === true ? "*/*" : "json";
 	if (acceptRaw !== undefined) {
 		if (typeof acceptRaw !== "string") {
 			return fail(
@@ -2057,6 +2080,82 @@ function validateOperation(
 		opGatherAllMax = opGatherAllMaxRaw;
 	}
 
+	// download-class shape rules — fail-fast, closed-schema style. The
+	// download executor skips parse/errorPath/transform by declaration, so
+	// declaring them together is a contradiction; a pagination block and
+	// gatherAllMax are paginate machinery with no walk to configure here
+	// (gatherAllMax is parser-read for any op today, so it is equally dead).
+	// Only newly dead combinations are refused — pre-existing tolerance for
+	// those keys on plain restGet ops is out of scope.
+	if (download === true) {
+		if (via !== "restGet") {
+			return fail(
+				file,
+				fieldPath("download"),
+				"a restGet op (a paginate walk has no single body to save)",
+				`via: ${via}`,
+				{
+					fix: `Set via: restGet on operations[${index}] — download is legal only on a single-request op.`,
+				},
+			);
+		}
+		if (parseOverride !== undefined) {
+			return fail(
+				file,
+				fieldPath("parse"),
+				"absent on a download: true op (the download executor skips parse by declaration)",
+				"parse override present",
+				{
+					fix: `Remove operations[${index}].parse — a download op has no parsed response shape.`,
+				},
+			);
+		}
+		if (transform === true) {
+			return fail(
+				file,
+				fieldPath("transform"),
+				"absent on a download: true op (the download executor skips transform by declaration)",
+				"transform: true",
+				{
+					fix: `Remove operations[${index}].transform — there is no parsed data for a transform to run on.`,
+				},
+			);
+		}
+		if (errorPath !== undefined) {
+			return fail(
+				file,
+				fieldPath("errorPath"),
+				"absent on a download: true op (the download executor skips errorPath by declaration)",
+				"errorPath present",
+				{
+					fix: `Remove operations[${index}].errorPath — a download op never parses an error envelope.`,
+				},
+			);
+		}
+		if (opPagination !== undefined) {
+			return fail(
+				file,
+				fieldPath("pagination"),
+				"absent on a download: true op (no paginate walk exists to configure)",
+				"an op-level pagination block",
+				{
+					fix: `Remove operations[${index}].pagination — a download op is never walked.`,
+				},
+			);
+		}
+		if (opGatherAllMax !== undefined) {
+			return fail(
+				file,
+				fieldPath("gatherAllMax"),
+				"absent on a download: true op (gatherAll is paginate machinery — nothing here gathers)",
+				"gatherAllMax present",
+				{
+					fix: `Remove operations[${index}].gatherAllMax — a download op has no walk to cap.`,
+				},
+			);
+		}
+	}
+
 	const operation: Operation = {
 		name,
 		via,
@@ -2072,6 +2171,7 @@ function validateOperation(
 		...(requiresAnyOf === undefined ? {} : { requiresAnyOf }),
 		...(parseOverride ? { parse: parseOverride } : {}),
 		...(errorPath === undefined ? {} : { errorPath }),
+		...(download === undefined ? {} : { download }),
 		...(opPagination ? { pagination: opPagination } : {}),
 		...(opGatherAllMax === undefined ? {} : { gatherAllMax: opGatherAllMax }),
 	};

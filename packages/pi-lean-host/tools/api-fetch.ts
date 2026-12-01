@@ -92,6 +92,12 @@ export const apiFetchTool = defineTool({
 					"When true, bypass the response cache and force a full network fetch. Responses are cached only when the server grants freshness (Cache-Control: max-age, or an ETag that revalidates via 304); pass fresh: true when you need guaranteed-current data (e.g. polling a status).",
 			}),
 		),
+		saveTo: Type.Optional(
+			Type.String({
+				description:
+					"Write the response body to this file instead of returning it (byte downloads). Required on operations declared `download: true` in the guide; also accepted on any other operation to force download mode (parse/transform are skipped for that call). Pass an absolute path, or a path relative to the pi process's cwd — NOT the agent's own notion of cwd. A successful download OVERWRITES an existing file at the path; a failed or cancelled run leaves any pre-existing file untouched (the body is written to a temp file and renamed only on completion).",
+			}),
+		),
 	}),
 
 	async execute(_toolCallId, params, signal, _onUpdate, ctx) {
@@ -103,12 +109,12 @@ export const apiFetchTool = defineTool({
 			gatherAll?: boolean;
 		};
 
-		// `gatherAll` and `fresh` may be passed at the tool's top level (the
-		// documented positions) or nested inside `params` (the natural place,
-		// since `params` holds the operation arguments). Resolve both, preferring
-		// the top level, and strip both out of the forwarded params so they can't
-		// leak onto a `passthrough` query string or reach a domain helper. This
-		// must happen before `executeParams` is built below.
+		// `gatherAll`, `fresh`, and `saveTo` may be passed at the tool's top level
+		// (the documented positions) or nested inside `params` (the natural place,
+		// since `params` holds the operation arguments). Resolve all three,
+		// preferring the top level, and strip them out of the forwarded params so
+		// they can't leak onto a `passthrough` query string or reach a domain
+		// helper. This must happen before `executeParams` is built below.
 		const rawParams = (params as Record<string, unknown>)["params"] as
 			| Record<string, unknown>
 			| undefined;
@@ -118,12 +124,18 @@ export const apiFetchTool = defineTool({
 		const fresh =
 			((params as Record<string, unknown>)["fresh"] as boolean | undefined) ??
 			(rawParams?.fresh as boolean | undefined);
+		const saveTo =
+			((params as Record<string, unknown>)["saveTo"] as string | undefined) ??
+			(rawParams?.saveTo as string | undefined);
 		const userParams = rawParams ? { ...rawParams } : undefined;
 		if (userParams && "gatherAll" in userParams) {
 			delete userParams.gatherAll;
 		}
 		if (userParams && "fresh" in userParams) {
 			delete userParams.fresh;
+		}
+		if (userParams && "saveTo" in userParams) {
+			delete userParams.saveTo;
 		}
 
 		// 1. Resolve guides by domain — a domain may be claimed by more than
@@ -193,10 +205,23 @@ export const apiFetchTool = defineTool({
 		// /api verify both route through it so the sequence can't drift.
 		let outcome: ResolveOpResult;
 		try {
+			// saveTo + paginate — explicit combo rejection before dispatch (a
+			// paginate walk has no single body to save; gatherAll is paginate
+			// machinery and needs no separate rule).
+			if (saveTo !== undefined && op.via === "paginate") {
+				throw new HelperError(
+					"saveTo",
+					"saveTo cannot be combined with a paginated operation — a paginate walk has no single body to save",
+					"a restGet operation",
+					`via: ${op.via}`,
+					"Drop saveTo, or call a non-paginated operation.",
+				);
+			}
 			const execOpts: ResolveOpOptions = { skipSsrfGuard: _bypassUrlSafety };
 			if (userParams) execOpts.userParams = userParams;
 			if (gatherAll !== undefined) execOpts.gatherAll = gatherAll;
 			if (fresh !== undefined) execOpts.fresh = fresh;
+			if (saveTo !== undefined) execOpts.saveTo = saveTo;
 			// pi's tool-call cancellation signal — previously discarded, which
 			// left a call uncancellable for up to its timeout.
 			if (signal) execOpts.signal = signal;
@@ -289,6 +314,50 @@ export const apiFetchTool = defineTool({
 
 		if (via === "restGet") {
 			const r = result as RestGetResult;
+			// Download result — branched BEFORE formatResult: a download result
+			// carries `data: undefined`, and JSON.stringify(undefined) is not a
+			// string, so formatJsonSnippet would throw on `json.length`. The
+			// file-present side renders the one line and reuses the existing
+			// scrubSecretHeaders call for details.headers (no separate download
+			// branch that could rebuild details.headers unscrubbed). The arm's
+			// existing tail (auth footer, gatherAll warning) still appends after
+			// it; the cache-served line is unreachable (sink mode skips the
+			// cache arms).
+			if (r.file) {
+				let text = `📥 wrote ${r.file.bytes.toLocaleString("en-US")} bytes → ${r.file.path} (${r.file.contentType || "unknown content type"})`;
+				if (r.downloadWarning !== undefined) {
+					text = `⚠ ${r.downloadWarning}\n${text}`;
+				}
+				if (r.finalUrl !== undefined) {
+					text += `\n${formatRequestLine("GET", r.finalUrl)}`;
+				}
+				if (gatherAll) {
+					text += `\n⚠ gatherAll ignored — ${operation} is not paginated (via: restGet).`;
+				}
+				if (authFooter) text += `\n${authFooter}`;
+				return {
+					content: [{ type: "text", text }],
+					details: {
+						domain,
+						operation,
+						shortName: guide.shortName,
+						via: "restGet" as const,
+						request: { method: "GET", url: r.url, params: r.params },
+						file: r.file,
+						...(r.finalUrl === undefined ? {} : { finalUrl: r.finalUrl }),
+						...(r.downloadWarning === undefined
+							? {}
+							: { downloadWarning: r.downloadWarning }),
+						// Output-channel audit: drop response headers that echo a
+						// known secret value (an auth-bearing server must not leak
+						// the key).
+						headers: scrubSecretHeaders(
+							r.headers,
+							outcome.authOpts.secretValues,
+						),
+					},
+				};
+			}
 			let text = formatResult(r.data, guide, op, sessionKey, r.url);
 			if (r.transformWarning !== undefined) {
 				text =

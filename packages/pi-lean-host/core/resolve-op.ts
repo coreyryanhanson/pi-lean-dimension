@@ -59,6 +59,15 @@ export interface ResolveOpOptions {
 	 *  executors' fetches — a cancelled call aborts the in-flight request
 	 *  instead of waiting out its timeout. */
 	signal?: AbortSignal | undefined;
+	/** Destination for a download-class call (a `download: true` op, or any
+	 *  op called with saveTo — explicit caller intent wins). Forwarded to
+	 *  the executor; a paginate op with saveTo is rejected at the tool
+	 *  layer (a walk has no single body to save). */
+	saveTo?: string | undefined;
+	/** Byte-budget stop bound for the /api verify download probe — the
+	 *  counting Transform stops cleanly at the budget instead of consulting
+	 *  the cap. Executor input, not schema. */
+	downloadBudget?: number | undefined;
 }
 
 /** Store-injected auth opts, forwarded to the executor and reused by the
@@ -136,9 +145,17 @@ export async function resolveOpForExecution(
 	// 2. Post-response transform (op.transform === true). Loaded once before
 	//    dispatch; the executor owns the invocation + its try/catch (a throw
 	//    never escapes — it surfaces as a non-blocking transformWarning).
+	//    Skipped on a download-class call: the download arm skips the
+	//    transform by declaration (saveTo present or op.download) — loading
+	//    it would only produce the no-helper warning for a transform that
+	//    will never run. The local PRE-call helper (step 1) still runs: it
+	//    builds the params the download URL needs.
+	const downloadClass = op.download === true || opts?.saveTo !== undefined;
 	const transformFn =
-		op.transform === true ? await loadTransform(helperDirName) : null;
-	if (op.transform === true && transformFn === null) {
+		op.transform === true && !downloadClass
+			? await loadTransform(helperDirName)
+			: null;
+	if (op.transform === true && transformFn === null && !downloadClass) {
 		console.warn(
 			`⚠ Transform declared but no helper.ts found for ${helperDirName}.`,
 		);
@@ -233,6 +250,10 @@ export async function resolveOpForExecution(
 			dirName: helperDirName,
 			...(opts?.fresh === undefined ? {} : { fresh: opts.fresh }),
 			...(opts?.signal === undefined ? {} : { signal: opts.signal }),
+			...(opts?.saveTo === undefined ? {} : { saveTo: opts.saveTo }),
+			...(opts?.downloadBudget === undefined
+				? {}
+				: { byteBudget: opts.downloadBudget }),
 		});
 		return {
 			ok: true,

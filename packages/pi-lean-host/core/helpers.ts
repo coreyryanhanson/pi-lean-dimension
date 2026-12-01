@@ -1,10 +1,8 @@
 /** Expand shorthand Accept names: json → application/json, xml → application/xml; else pass through. */
 function expandAccept(accept: string): string {
-	return accept === "json"
-		? "application/json"
-		: accept === "xml"
-			? "application/xml"
-			: accept;
+	if (accept === "json") return "application/json";
+	if (accept === "xml") return "application/xml";
+	return accept;
 }
 
 /**
@@ -20,6 +18,9 @@ function expandAccept(accept: string): string {
  */
 
 import { XMLParser } from "fast-xml-parser";
+import { createWriteStream, renameSync, statfsSync, statSync, unlinkSync, type StatsFs } from "node:fs";
+import { dirname, isAbsolute, join } from "node:path";
+import type { Writable } from "node:stream";
 import { ssrfGuard } from "./ssrf-guard.js";
 import { scrubSecretValues } from "./auth.js";
 import { serverMessage, isPlanGated } from "./status-hint.js";
@@ -27,6 +28,7 @@ import {
 	fetchUrl,
 	redactSecretParams,
 	redactSecretPathValues,
+	TransportRefusalError,
 	type FetchOptions,
 } from "./transport.js";
 import {
@@ -89,6 +91,17 @@ export interface RestGetResult {
 	/** True when the transport served this response from cache (header hit
 	 *  or 304 revalidation). Absent for live fetches. */
 	cached?: boolean;
+	/** Present on download-class calls only: where the body was written and
+	 *  its decompressed size. `data` stays undefined on these results — the
+	 *  body went to disk, never into context. */
+	file?: { path: string; bytes: number; contentType: string };
+	/** Final URL after redirects (a download often lands after one — Drive →
+	 *  *.googleusercontent.com). Redacted through both channels. */
+	finalUrl?: string;
+	/** Download-specific warning — e.g. a 2xx whose content-type is JSON-ish
+	 *  (an API response written as if it were the file). Separate from
+	 *  transformWarning so it doesn't render "⚠ Transform failed:". */
+	downloadWarning?: string;
 }
 
 export interface PaginateResult {
@@ -580,6 +593,18 @@ interface FetchWithOptsArgs {
 	hasPathSecret?: boolean | undefined;
 	/** Redaction closure for cross-domain redirect hops. */
 	redactPathSecret?: ((url: string) => string) | undefined;
+	/** Download mode: the caller-supplied writable the response body is
+	 *  piped into (the executor opened the run temp; the transport never
+	 *  sees a path). Present ⇒ sink mode — the manual redirect loop, cache
+	 *  arms skipped, headers-only abort timing. */
+	sink?: Writable | undefined;
+	/** Executor-supplied effective download cap (free-disk-derived) —
+	 *  enforced by the transport's counting Transform + Content-Length
+	 *  preflight. Skipped entirely when byteBudget is set. */
+	byteCap?: number | undefined;
+	/** Byte-budget stop bound (the /api verify probe) — replaces the cap as
+	 *  the run's stop bound. */
+	byteBudget?: number | undefined;
 }
 
 function fetchWithOpts(
@@ -599,6 +624,9 @@ function fetchWithOpts(
 	if (args.hasPathSecret) opts.hasPathSecret = true;
 	if (args.redactPathSecret) opts.redactPathSecret = args.redactPathSecret;
 	if (args.signal) opts.signal = args.signal;
+	if (args.sink !== undefined) opts.sink = args.sink;
+	if (args.byteCap !== undefined) opts.byteCap = args.byteCap;
+	if (args.byteBudget !== undefined) opts.byteBudget = args.byteBudget;
 	return fetchUrl(url, opts);
 }
 
@@ -757,6 +785,275 @@ function buildExecutorEnv(
 }
 
 // ═══════════════════════════════════════════════════════════════════
+// ─────────── Download write layer (see section note below) ───────────
+// The executor owns the file; the transport never writes. This is the
+// plain download arm, the first of exactly two writers feeding the
+// transport's one shared decompress/count chain: a unique per-run temp
+// opened truncate, the transport pipes the body into it, and renameSync
+// lands it on the destination at stream end. A failed or interrupted
+// transfer never destroys a pre-existing file at the target path.
+
+/** Clamp for filesystems whose free-space report cannot be trusted
+ *  (overlayfs and some container stacks over-report) — set above the
+ *  documented workload, never the operative bound on a healthy
+ *  filesystem. Also the fallback when statfs fails. */
+const MAX_DOWNLOAD_BYTES = 8 * 1024 * 1024 * 1024;
+/** Fixed free-space headroom subtracted before the clamp. */
+const DOWNLOAD_HEADROOM_BYTES = 256 * 1024 * 1024;
+
+/** Per-run temp counter — two concurrent runs to one saveTo each own a
+ *  temp, so both may complete and the last rename wins with a complete
+ *  file (no interleaved bytes). */
+let downloadTempCounter = 0;
+
+/** Test seam — swap the statfs source used by computeDownloadCap (mirrors
+ *  transport's `_setClockForTest`). Pass undefined to restore the real one. */
+let _statfs: (path: string) => StatsFs = (p) => statfsSync(p);
+export function _setStatfsForTest(fn: ((path: string) => StatsFs) | undefined): void {
+	_statfs = fn ?? ((p) => statfsSync(p));
+}
+
+/**
+ * The run's effective cap: min(statfs free space of the saveTo parent −
+ * headroom, MAX_DOWNLOAD_BYTES). A statfs failure falls back to the clamp;
+ * a computed cap ≤ 0 (free space already below headroom) is an intended
+ * refusal the caller renders as disk pressure.
+ */
+function computeDownloadCap(saveTo: string): number {
+	try {
+		const s = _statfs(dirname(saveTo));
+		const free = s.bsize * s.bfree;
+		return Math.min(free - DOWNLOAD_HEADROOM_BYTES, MAX_DOWNLOAD_BYTES);
+	} catch {
+		return MAX_DOWNLOAD_BYTES;
+	}
+}
+
+/**
+ * Map a header-time transport refusal to executor vocabulary — one catch
+ * site shared by api-fetch and /api verify (both route through restGet's
+ * download arm). The transport never throws HelperError itself: importing
+ * it would create a transport → helpers → transport cycle.
+ */
+function mapTransportRefusal(
+	err: TransportRefusalError,
+	url: string,
+): HelperError {
+	if (err.code === "lengthOverCap") {
+		return new HelperError(
+			"response",
+			`${err.message} — no file was written`,
+			"a target within the effective download cap (free disk space minus headroom)",
+			"content longer than the cap",
+			"Free up disk space or fetch a smaller file — the target exceeds the effective download cap.",
+			url,
+		);
+	}
+	return new HelperError(
+		"response",
+		`${err.message} — no file was written`,
+		"a supported Content-Encoding (gzip, identity, or none)",
+		err.message,
+		"The download arm decodes gzip only and fails closed on every other Content-Encoding — fetch from an endpoint that serves gzip or uncompressed bytes.",
+		url,
+	);
+}
+
+/** Arguments the download arm needs from its restGet call site — the
+ *  pre-computed request state (steps 1–5) plus the download options. */
+interface DownloadArmArgs {
+	/** Raw fetch URL (the fetch uses it; `url` is the redacted copy). */
+	fetchUrlRaw: string;
+	/** The redacted surfaced URL for errors and results. */
+	url: string;
+	/** Effective query params (the result's `params`). */
+	query: Record<string, string | string[]>;
+	/** Expanded Accept header. */
+	accept: string;
+	/** Env-owned fetch args (headers, secret channels, redirect flags). */
+	baseFetchArgs: Omit<FetchWithOptsArgs, "accept">;
+	/** Charset fallback for the non-2xx excerpt decode. */
+	fallbackCharset: string;
+	secretValues?: string[] | undefined;
+	secretParamNames: Set<string>;
+	pathValues: string[];
+	saveTo: string;
+	byteBudget?: number | undefined;
+	signal?: AbortSignal | undefined;
+}
+
+/**
+ * The plain download arm: stream the response body to a unique per-run
+ * temp, rename onto saveTo at stream end, return file metadata. Status
+ * handling has one ordering: checkResponseStatus first (its richer 4xx/5xx
+ * rendering — the scrubbed excerpt, the 403 plan-gating classifier — would
+ * be silently defeated on the 401/403 paths if the 2xx window ran first),
+ * then the explicit 2xx window throws for every status it still holds (a
+ * 304 or a terminal 3xx with no Location passes checkResponseStatus's <400
+ * gate silently — the window turns it into a named failure instead of a
+ * success-shaped bytes: 0 result). No file is ever written outside the
+ * window.
+ */
+async function downloadRestGet(args: DownloadArmArgs): Promise<RestGetResult> {
+	const {
+		fetchUrlRaw,
+		url,
+		query,
+		accept,
+		baseFetchArgs,
+		fallbackCharset,
+		secretValues,
+		secretParamNames,
+		pathValues,
+		signal,
+	} = args;
+
+	// Destination checks BEFORE dispatch — a destination error thrown after
+	// headers arrive would leave a live response body undrained, and the
+	// executor holds no stream it could drain.
+	const parent = dirname(args.saveTo);
+	let parentOk = false;
+	try {
+		parentOk = statSync(parent).isDirectory();
+	} catch {
+		// missing parent → handled below
+	}
+	if (!parentOk) {
+		throw new HelperError(
+			"saveTo",
+			`Parent directory does not exist: ${parent}`,
+			"an existing parent directory",
+			"missing",
+			"create the parent directory first",
+			url,
+		);
+	}
+	// The budget replaces the cap as this run's stop bound: a budgeted call
+	// is intentionally partial, so the cap (and the Content-Length preflight
+	// the transport derives from it) is not consulted at all.
+	const cap =
+		args.byteBudget === undefined ? computeDownloadCap(args.saveTo) : undefined;
+	if (cap !== undefined && cap <= 0) {
+		throw new HelperError(
+			"saveTo",
+			`Free disk space at ${parent} is below the download headroom (${DOWNLOAD_HEADROOM_BYTES} bytes) — refusing before any transfer`,
+			"a destination with enough free disk space",
+			"free space below headroom",
+			"Free up disk space, or fetch a smaller file.",
+			url,
+		);
+	}
+
+	// Unique per-run temp, opened truncate ('w') — a run killed mid-transfer
+	// leaves an orphaned temp that a later run never re-enters (it gets its
+	// own name and starts from zero), and a pre-existing stale temp at the
+	// same path is truncated, not appended to.
+	const tempPath = `${args.saveTo}.${process.pid}.${++downloadTempCounter}.part`;
+	const sink = createWriteStream(tempPath, { flags: "w" });
+	// Swallow boundary: a sink error outside the pipeline (e.g. the deferred
+	// open failing after an early throw) must not crash the process as an
+	// unhandled 'error' event. pipeline() registers its own handlers and
+	// still rejects on every real write error — ENOSPC included.
+	sink.on("error", () => {});
+
+	// Cancellation: on abort, unlink the run's temp and surface a clean
+	// cancelled failure (the threaded signal also reaches the transport, so
+	// the mid-body stream is aborted there — this listener owns the file).
+	const onAbort = () => {
+		try {
+			unlinkSync(tempPath);
+		} catch {
+			// already gone / never created — nothing to clean
+		}
+	};
+	signal?.addEventListener("abort", onAbort, { once: true });
+	let renamed = false;
+	try {
+		let result: Awaited<ReturnType<typeof fetchUrl>>;
+		try {
+			result = await fetchWithOpts(fetchUrlRaw, {
+				...baseFetchArgs,
+				accept,
+				fallbackCharset,
+				sink,
+				...(cap === undefined ? {} : { byteCap: cap }),
+				...(args.byteBudget === undefined
+					? {}
+					: { byteBudget: args.byteBudget }),
+				signal,
+			});
+		} catch (err) {
+			if (signal?.aborted) {
+				throw new HelperError(
+					"signal",
+					"Download cancelled — the partial transfer was discarded",
+					"a completed transfer",
+					"cancelled",
+					"Re-call api-fetch to retry the download.",
+					url,
+				);
+			}
+			if (err instanceof TransportRefusalError) {
+				throw mapTransportRefusal(err, url);
+			}
+			throw err;
+		}
+
+		// Status handling, one ordering (see the doc comment above).
+		checkResponseStatus({ ...result, url }, secretValues);
+		if (!(result.status >= 200 && result.status < 300)) {
+			throw new HelperError(
+				"response",
+				`Download refused: HTTP ${result.status} is outside the 2xx window — a 304 or a terminal redirect is not a file`,
+				"HTTP 2xx",
+				String(result.status),
+				undefined,
+				url,
+			);
+		}
+		renameSync(tempPath, args.saveTo);
+		renamed = true;
+
+		const contentType = result.headers["content-type"] ?? "";
+		// JSON-on-download warning — closes the wrong-op trap (a 200 JSON
+		// error body written as if it were the file).
+		const downloadWarning = /json/i.test(contentType)
+			? `response is ${contentType} — wrote an API response, not a file; check the op/params`
+			: undefined;
+		return {
+			data: undefined,
+			headers: result.headers,
+			url,
+			params: query,
+			file: {
+				path: args.saveTo,
+				bytes: result.bytes ?? 0,
+				contentType,
+			},
+			...(result.finalUrl === undefined
+				? {}
+				: {
+						finalUrl: redactSurfacedUrl(
+							result.finalUrl,
+							secretParamNames,
+							pathValues,
+						),
+					}),
+			...(downloadWarning === undefined ? {} : { downloadWarning }),
+		};
+	} finally {
+		signal?.removeEventListener("abort", onAbort);
+		if (!renamed) {
+			try {
+				unlinkSync(tempPath);
+			} catch {
+				// already unlinked (abort path) or never created
+			}
+			sink.destroy();
+		}
+	}
+}
+
 // restGet
 // ═══════════════════════════════════════════════════════════════════
 
@@ -792,6 +1089,14 @@ export interface RestGetOptions extends SecretAuthOpts {
 	dirName?: string | undefined;
 	/** Caller's abort signal (tool-call cancellation). */
 	signal?: AbortSignal | undefined;
+	/** Destination for a download-class call (op.download === true, or any
+	 *  call with saveTo — explicit caller intent wins). Absolute, or relative
+	 *  to the pi process's cwd, resolved at call time. */
+	saveTo?: string | undefined;
+	/** Byte-budget stop bound (the /api verify download probe): the counting
+	 *  Transform stops cleanly at the budget — a pass signal, and the cap
+	 *  plus the Content-Length preflight are both skipped for the run. */
+	byteBudget?: number | undefined;
 }
 
 /**
@@ -854,10 +1159,48 @@ export async function restGet(
 	// else passes through as-is (e.g. application/atom+xml, */*).
 	const accept = expandAccept(operation.accept);
 
+	// Effective response shape — op-level parse override ?? guide-level.
+	// (Computed before the download branch too: the non-2xx excerpt decode
+	// uses its charset.)
+	const shape = operation.parse ?? guide.responseShape;
+
+	// 5b. Download arm — a declared download op, or any call with saveTo
+	// (explicit caller intent wins: saveTo present ⇒ the download arm runs
+	// and parse/errorPath/transform are skipped for this call, declared or
+	// not). saveTo is resolved here (relative ⇒ the pi process's cwd at
+	// call time); the destination checks run inside the arm BEFORE dispatch.
+	if (operation.download === true || opts?.saveTo !== undefined) {
+		if (opts?.saveTo === undefined || opts.saveTo === "") {
+			throw new HelperError(
+				"saveTo",
+				"Missing download destination — this operation returns a byte stream, not data",
+				"a saveTo path (absolute, or relative to the pi process's cwd)",
+				opts?.saveTo === "" ? "an empty string" : "missing",
+				"pass saveTo: <path>",
+			);
+		}
+		const saveTo = isAbsolute(opts.saveTo)
+			? opts.saveTo
+			: join(process.cwd(), opts.saveTo);
+		return downloadRestGet({
+			fetchUrlRaw,
+			url,
+			query,
+			accept,
+			baseFetchArgs,
+			fallbackCharset: shape.charset,
+			secretValues: opts.secretValues,
+			secretParamNames,
+			pathValues,
+			saveTo,
+			byteBudget: opts.byteBudget,
+			signal: opts.signal,
+		});
+	}
+
 	// 6. Fetch. Pass the effective shape's charset as a transport fallback
 	//    for servers that omit a Content-Type charset (e.g. legacy Latin-1
 	//    APIs); an explicit header charset always wins.
-	const shape = operation.parse ?? guide.responseShape;
 	const result = await fetchWithOpts(fetchUrlRaw, {
 		...baseFetchArgs,
 		accept,

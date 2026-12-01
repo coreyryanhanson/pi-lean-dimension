@@ -15,6 +15,7 @@ import {
 	mkdirSync,
 	mkdtempSync,
 	readFileSync,
+	readdirSync,
 	rmSync,
 	writeFileSync,
 } from "node:fs";
@@ -1379,4 +1380,181 @@ it("api-fetch details.request.params carries a repeat-style param as a real arra
 	};
 	expect(details.request.url).toContain("id=a&id=b");
 	expect(details.request.params["id"]).toEqual(["a", "b"]);
+});
+
+// ═══════════════════════════════════════════════════════════════════
+// Download surface through the tool layer (saveTo, rendering, stripping)
+// ═══════════════════════════════════════════════════════════════════
+
+describe("api-fetch download surface", () => {
+	let dlCtx: TestCtx;
+	let dlGuidesDir: string;
+	let dlWorkDir: string;
+
+	const BINARY = Buffer.from([0x00, 0x01, 0x02, 0xff, 0xfe, 0x7f, 0x80, 0x11]);
+
+	const RECIPE = (apiHost: string) => `---
+schemaVersion: 1
+kind: api
+domains: [dl.test]
+icon: ⬇️
+shortName: DL
+updated: 2026-07-17
+apiHost: ${apiHost}
+verified: 2026-07-17
+
+auth:
+  kind: none
+
+operations:
+  - name: downloadOp
+    via: restGet
+    path: /file.bin
+    download: true
+  - name: jsonOp
+    via: restGet
+    path: /json.bin
+    download: true
+  - name: redirOp
+    via: restGet
+    path: /redirect
+    download: true
+  - name: queryOp
+    via: restGet
+    path: /query
+    accept: json
+    passthrough: true
+  - name: paginateOp
+    via: paginate
+    path: /list
+    accept: json
+    pagination:
+      style: offset-limit
+      itemsPath: items
+      pageParam: p
+      pageSizeParam: perPage
+---
+Prose.
+`;
+
+	beforeAll(async () => {
+		const counts = new Map<string, number>();
+		const handler = (req: IncomingMessage, res: ServerResponse) => {
+			const url = new URL(req.url ?? "/", "http://localhost");
+			const pathname = url.pathname;
+			counts.set(pathname, (counts.get(pathname) ?? 0) + 1);
+			if (pathname === "/file.bin") {
+				res.writeHead(200, { "Content-Type": "application/octet-stream" });
+				res.end(BINARY);
+				return;
+			}
+			if (pathname === "/json.bin") {
+				res.writeHead(200, { "Content-Type": "application/json" });
+				res.end(JSON.stringify({ error: "quota" }));
+				return;
+			}
+			if (pathname === "/redirect") {
+				res.writeHead(302, { Location: "/file.bin" });
+				res.end();
+				return;
+			}
+			if (pathname === "/query") {
+				res.writeHead(200, { "Content-Type": "application/octet-stream" });
+				res.end(url.search.replace(/^\?/, ""));
+				return;
+			}
+			res.writeHead(404);
+			res.end("{}");
+		};
+		const { url, stop } = await startTestServer(handler);
+		dlCtx = { serverUrl: url, stop, requestCounts: counts };
+		dlGuidesDir = mkdtempSync(join(tmpdir(), "host-guides-dl-"));
+		setUserGuidesDir(dlGuidesDir);
+		mkdirSync(join(dlGuidesDir, "dl"), { recursive: true });
+		writeFileSync(join(dlGuidesDir, "dl", "guide.md"), RECIPE(dlCtx.serverUrl));
+		invalidateCache();
+		dlWorkDir = mkdtempSync(join(tmpdir(), "dl-tool-work-"));
+	});
+
+	afterAll(async () => {
+		await dlCtx.stop();
+		rmSync(dlGuidesDir, { recursive: true, force: true });
+		rmSync(dlWorkDir, { recursive: true, force: true });
+		setUserGuidesDir(tmpGuidesDir);
+		invalidateCache();
+	});
+
+	async function callDl(params: Record<string, unknown>) {
+		return apiFetchTool.execute("test", params, undefined, undefined, undefined as any);
+	}
+
+	it("a download renders the one-line result and details.file, and no .part is left behind", async () => {
+		const dest = join(dlWorkDir, "report.m4a");
+		const r = (await callDl({
+			domain: "dl.test",
+			operation: "downloadOp",
+			saveTo: dest,
+		})) as any;
+		const text = contentText(r);
+		expect(text).toContain(`📥 wrote ${BINARY.length} bytes → ${dest}`);
+		expect(text).toContain("application/octet-stream");
+		expect(r.details.file).toEqual({
+			path: dest,
+			bytes: BINARY.length,
+			contentType: "application/octet-stream",
+		});
+		expect(r.details.headers).toBeDefined();
+		expect(existsSync(dest)).toBe(true);
+		// Temp renamed away — no .part leftovers in the destination dir.
+		const leftovers = readdirSync(dlWorkDir).filter((f) => f.endsWith(".part"));
+		expect(leftovers).toEqual([]);
+	});
+
+	it("saveTo + paginate → explicit combo rejection", async () => {
+		const r = await callDl({
+			domain: "dl.test",
+			operation: "paginateOp",
+			saveTo: join(dlWorkDir, "x.bin"),
+		});
+		expect(contentText(r)).toContain("no single body to save");
+	});
+
+	it("nested saveTo is stripped from a passthrough op's query string (and forces the download arm)", async () => {
+		const dest = join(dlWorkDir, "q.bin");
+		await callDl({
+			domain: "dl.test",
+			operation: "queryOp",
+			params: { saveTo: dest, extra: "yes" },
+		});
+		// The download arm ran (file written); the query carried the
+		// passthrough param but never saveTo.
+		expect(existsSync(dest)).toBe(true);
+		const body = readFileSync(dest, "utf-8");
+		expect(body).toContain("extra=yes");
+		expect(body).not.toContain("saveTo");
+	});
+
+	it("a redirected download surfaces details.finalUrl", async () => {
+		const dest = join(dlWorkDir, "redir.bin");
+		const r = (await callDl({
+			domain: "dl.test",
+			operation: "redirOp",
+			saveTo: dest,
+		})) as any;
+		expect(r.details.file.bytes).toBe(BINARY.length);
+		expect(String(r.details.finalUrl)).toContain("/file.bin");
+	});
+
+	it("api-guide detail renders the download line with the saveTo requirement", async () => {
+		const r = (await apiGuideTool.execute(
+			"test",
+			{ domain: "dl.test" },
+			undefined,
+			undefined,
+			undefined as any,
+		)) as any;
+		const text = contentText(r);
+		expect(text).toContain("download: true");
+		expect(text).toContain("requires saveTo");
+	});
 });
