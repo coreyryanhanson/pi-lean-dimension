@@ -107,10 +107,9 @@ export interface FetchOptions {
 	 * (collect mode, the default) = today's buffered behavior, byte for byte.
 	 * In sink mode: the request rides the manual redirect loop (intermediate
 	 * hop bodies are drained), the cache arms are all skipped, the abort timer
-	 * covers time-to-headers only, and the resolved result carries `bytes`
-	 * (decompressed size) with `body: ""` — nothing stream-like crosses this
-	 * public boundary; every abandoned body is destroy()ed by the transport,
-	 * the stream's sole owner.
+	 * covers time-to-headers only, and `body` is "" — nothing stream-like
+	 * crosses this public boundary; every abandoned body is destroy()ed by
+	 * the transport, the stream's sole owner.
 	 */
 	sink?: Writable;
 	/** SSRF-check each redirect target before following it. Use it for
@@ -197,9 +196,6 @@ export interface FetchResult {
 	cached: boolean;
 	/** Final URL after redirects — present only when at least one hop occurred. */
 	finalUrl?: string;
-	/** Decompressed byte count — present only in sink mode (the body was piped
-	 *  into `opts.sink`, not collected; `body` is "" there). */
-	bytes?: number;
 }
 
 // ═══════════════════════════════════════════════════════════════════
@@ -612,8 +608,8 @@ async function decompressExcerpt(
 
 /**
  * Sink-mode pipe: run the response body through the shared
- * decompress/count chain into the caller's writable, resolving with the
- * decompressed byte count. Decode policy (fail-closed, sink-specific):
+ * decompress/count chain into the caller's writable. Decode policy
+ * (fail-closed, sink-specific):
  * gzip/x-gzip via createGunzip, identity/absent as the no-ops they are —
  * any other Content-Encoding was already refused at header time by the
  * caller (the pipe has no parse step to fail loudly, so pass-through of
@@ -629,7 +625,7 @@ async function pipeBodyToSink(
 	headers: Record<string, string>,
 	sink: Writable,
 	stop?: StopBound,
-): Promise<number> {
+): Promise<void> {
 	const counter = new ByteCountingTransform(stop);
 	try {
 		const enc = headers["content-encoding"]?.toLowerCase().trim();
@@ -641,10 +637,9 @@ async function pipeBodyToSink(
 		}
 	} catch (err) {
 		// A budget stop is a pass, not a failure — the verify probe's evidence.
-		if (err instanceof BudgetReachedError) return counter.bytes;
+		if (err instanceof BudgetReachedError) return;
 		throw err;
 	}
-	return counter.bytes;
 }
 
 function decodeBuffer(buf: Buffer, charset: string): string {
@@ -1214,7 +1209,7 @@ async function fetchToSink(
 					`Content-Length ${clRaw} exceeds the effective download cap of ${stop.bytes} bytes`,
 				);
 			}
-			const bytes = await pipeBodyToSink(
+			await pipeBodyToSink(
 				res.bodyStream,
 				res.headers,
 				sink,
@@ -1225,7 +1220,6 @@ async function fetchToSink(
 				headers: res.headers,
 				body: "",
 				cached: false,
-				bytes,
 				...(res.finalUrl === url ? {} : { finalUrl: res.finalUrl }),
 			};
 		}

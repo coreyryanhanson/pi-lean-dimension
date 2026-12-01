@@ -5,7 +5,7 @@
  * second mode (collect mode stays byte-identical — proved by the existing
  * transport suite). The assertions here pin the mode's contract:
  *  - the body streams into the caller's writable (never collected), and the
- *    result carries the counted decompressed `bytes` with `body: ""`
+ *    result carries `body: ""` (the sink holds the bytes)
  *  - redirect hops and 429-retry bodies are destroyed before the loop
  *    continues (the socket is released — observed via server-side socket
  *    closes on responses that never end, which only a destroy can cause)
@@ -115,7 +115,7 @@ async function startSinkServer(
 }
 
 describe("sink mode — basic pipe", () => {
-	it("pipes the body into the sink and returns counted metadata", async () => {
+	it("pipes the body into the sink", async () => {
 		const payload = Buffer.alloc(50_000, 7);
 		const srv = await startSinkServer((_req, res) => {
 			res.writeHead(200, { "content-type": "application/octet-stream" });
@@ -126,7 +126,7 @@ describe("sink mode — basic pipe", () => {
 			const r = await fetchUrl(srv.url("/file"), { sink });
 			expect(r.status).toBe(200);
 			expect(r.body).toBe("");
-			expect(r.bytes).toBe(50_000);
+			expect(data().length).toBe(50_000);
 			expect(r.cached).toBe(false);
 			expect(r.finalUrl).toBeUndefined(); // no redirect → no finalUrl
 			expect(data().equals(payload)).toBe(true);
@@ -149,7 +149,6 @@ describe("sink mode — basic pipe", () => {
 			const { sink, data } = makeMemSink();
 			const r = await fetchUrl(srv.url("/start"), { sink });
 			expect(r.status).toBe(200);
-			expect(r.bytes).toBe(9);
 			expect(data().toString()).toBe("filebytes");
 			expect(r.finalUrl).toBe(srv.url("/real"));
 		} finally {
@@ -174,8 +173,7 @@ describe("sink mode — decode set (fail-closed)", () => {
 		});
 		try {
 			const { sink, data } = makeMemSink();
-			const r = await fetchUrl(srv.url("/f"), { sink });
-			expect(r.bytes).toBe(payload.length);
+			await fetchUrl(srv.url("/f"), { sink });
 			expect(data()).toEqual(payload);
 		} finally {
 			await srv.stop();
@@ -194,8 +192,7 @@ describe("sink mode — decode set (fail-closed)", () => {
 			});
 			try {
 				const { sink, data } = makeMemSink();
-				const r = await fetchUrl(srv.url("/f"), { sink });
-				expect(r.bytes).toBe(payload.length);
+				await fetchUrl(srv.url("/f"), { sink });
 				expect(data()).toEqual(payload);
 			} finally {
 				await srv.stop();
@@ -247,10 +244,10 @@ describe("sink mode — redirect hop drain", () => {
 			res.end(Buffer.alloc(1000));
 		});
 		try {
-			const { sink } = makeMemSink();
+			const { sink, data } = makeMemSink();
 			const r = await fetchUrl(srv.url("/hop1"), { sink });
 			expect(r.status).toBe(200);
-			expect(r.bytes).toBe(1000);
+			expect(data().length).toBe(1000);
 			// Both endless hop bodies were destroyed — their sockets closed.
 			await sleep(100);
 			expect(srv.socketCloses("/hop1")).toBe(1);
@@ -276,7 +273,6 @@ describe("sink mode — redirect hop drain", () => {
 			const { sink, data } = makeMemSink();
 			const r = await fetchUrl(srv.url("/f"), { sink });
 			expect(r.status).toBe(200);
-			expect(r.bytes).toBe(2);
 			expect(data().toString()).toBe("ok");
 			expect(srv.requestCount("/f")).toBe(2);
 			await sleep(100);
@@ -363,7 +359,6 @@ describe("sink mode — timeout split", () => {
 			const { sink, data } = makeMemSink();
 			const r = await fetchUrl(srv.url("/slow"), { sink, timeout: 400 });
 			expect(r.status).toBe(200);
-			expect(r.bytes).toBe(1100);
 			expect(data().length).toBe(1100);
 		} finally {
 			await srv.stop();
@@ -394,14 +389,12 @@ describe("sink mode — cache arms skipped", () => {
 		});
 		try {
 			const { sink, data } = makeMemSink();
-			const r1 = await fetchUrl(srv.url("/f"), { sink });
-			expect(r1.bytes).toBe(3);
+			await fetchUrl(srv.url("/f"), { sink });
 			expect(data().toString()).toBe("one");
 			// A fresh writable per run — pipeline ends its destination on
 			// completion (the executor's per-run file stream does the same).
 			const second = makeMemSink();
-			const r2 = await fetchUrl(srv.url("/f"), { sink: second.sink });
-			expect(r2.bytes).toBe(3);
+			await fetchUrl(srv.url("/f"), { sink: second.sink });
 			expect(second.data().toString()).toBe("one");
 			// A real second network request (no cache hit) carrying no
 			// If-None-Match — nothing was stored by the first sink fetch.
@@ -434,7 +427,6 @@ describe("sink mode — non-2xx excerpt", () => {
 			});
 			expect(r.status).toBe(401);
 			expect(r.body).toBe("é");
-			expect(r.bytes).toBeUndefined(); // no pipe happened
 			expect(data().length).toBe(0);
 		} finally {
 			await srv.stop();
@@ -746,7 +738,6 @@ describe("sink mode — stop bounds (cap / budget / preflight)", () => {
 				stop: { bytes: 1000, kind: "budget" },
 			});
 			expect(r.status).toBe(200);
-			expect(r.bytes).toBe(1000);
 			expect(data().length).toBe(1000);
 		} finally {
 			await srv.stop();
@@ -783,11 +774,10 @@ describe("sink mode — stop bounds (cap / budget / preflight)", () => {
 		});
 		try {
 			const { sink, data } = makeMemSink();
-			const r = await fetchUrl(srv.url("/f"), {
+			await fetchUrl(srv.url("/f"), {
 				sink,
 				stop: { bytes: 1000, kind: "budget" },
 			});
-			expect(r.bytes).toBe(1000);
 			expect(data().length).toBe(1000);
 		} finally {
 			await srv.stop();
@@ -849,11 +839,10 @@ describe("sink mode — stop-bound boundaries", () => {
 		});
 		try {
 			const { sink, data } = makeMemSink();
-			const r = await fetchUrl(srv.url("/f"), {
+			await fetchUrl(srv.url("/f"), {
 				sink,
 				stop: { bytes: 1000, kind: "cap" },
 			});
-			expect(r.bytes).toBe(1000);
 			expect(data().length).toBe(1000);
 		} finally {
 			await srv.stop();
@@ -867,11 +856,10 @@ describe("sink mode — stop-bound boundaries", () => {
 		});
 		try {
 			const { sink, data } = makeMemSink();
-			const r = await fetchUrl(srv.url("/f"), {
+			await fetchUrl(srv.url("/f"), {
 				sink,
 				stop: { bytes: 1000, kind: "budget" },
 			});
-			expect(r.bytes).toBe(400);
 			expect(data().length).toBe(400);
 		} finally {
 			await srv.stop();
