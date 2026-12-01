@@ -314,15 +314,27 @@ export const apiFetchTool = defineTool({
 
 		if (via === "restGet") {
 			const r = result as RestGetResult;
+			// Shared details for both restGet arms — a future restGet detail
+			// field must land on download and normal results alike.
+			const baseDetails = {
+				domain,
+				operation,
+				shortName: guide.shortName,
+				via: "restGet" as const,
+				request: { method: "GET", url: r.url, params: r.params },
+				...(r.finalUrl === undefined ? {} : { finalUrl: r.finalUrl }),
+				// Output-channel audit: drop response headers that echo a
+				// known secret value (an auth-bearing server must not leak
+				// the key).
+				headers: scrubSecretHeaders(r.headers, outcome.authOpts.secretValues),
+			};
 			// Download result — branched BEFORE formatResult: a download result
 			// carries `data: undefined`, and JSON.stringify(undefined) is not a
 			// string, so formatJsonSnippet would throw on `json.length`. The
-			// file-present side renders the one line and reuses the existing
-			// scrubSecretHeaders call for details.headers (no separate download
-			// branch that could rebuild details.headers unscrubbed). The arm's
-			// existing tail (auth footer, gatherAll warning) still appends after
-			// it; the cache-served line is unreachable (sink mode skips the
-			// cache arms).
+			// file-present side renders the one line; the arm's existing tail
+			// (auth footer, gatherAll warning) still appends after it. The
+			// cache-served line is unreachable here (sink mode skips the cache
+			// arms).
 			if (r.file) {
 				let text = `📥 wrote ${r.file.bytes.toLocaleString("en-US")} bytes → ${r.file.path} (${r.file.contentType || "unknown content type"})`;
 				if (r.downloadWarning !== undefined) {
@@ -338,23 +350,11 @@ export const apiFetchTool = defineTool({
 				return {
 					content: [{ type: "text", text }],
 					details: {
-						domain,
-						operation,
-						shortName: guide.shortName,
-						via: "restGet" as const,
-						request: { method: "GET", url: r.url, params: r.params },
+						...baseDetails,
 						file: r.file,
-						...(r.finalUrl === undefined ? {} : { finalUrl: r.finalUrl }),
 						...(r.downloadWarning === undefined
 							? {}
 							: { downloadWarning: r.downloadWarning }),
-						// Output-channel audit: drop response headers that echo a
-						// known secret value (an auth-bearing server must not leak
-						// the key).
-						headers: scrubSecretHeaders(
-							r.headers,
-							outcome.authOpts.secretValues,
-						),
 					},
 				};
 			}
@@ -376,16 +376,8 @@ export const apiFetchTool = defineTool({
 			return {
 				content: [{ type: "text", text }],
 				details: {
-					domain,
-					operation,
-					shortName: guide.shortName,
-					via: "restGet",
-					...(r.finalUrl === undefined ? {} : { finalUrl: r.finalUrl }),
-					request: { method: "GET", url: r.url, params: r.params },
+					...baseDetails,
 					...(r.cached === true ? { cached: true } : {}),
-					// Output-channel audit: drop response headers that echo a known
-					// secret value (an auth-bearing server must not leak the key).
-					headers: scrubSecretHeaders(r.headers, outcome.authOpts.secretValues),
 				},
 			};
 		}
