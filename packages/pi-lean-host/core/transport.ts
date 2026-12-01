@@ -11,6 +11,11 @@
  *  - Retry-on-429 with exponential backoff + `Retry-After` support
  *  - Configurable timeout
  *  - Automatic charset decoding from Content-Type
+ *  - Sink mode (`FetchOptions.sink`): the body streams into a
+ *    caller-supplied writable (download transfers) instead of being
+ *    collected — manual-redirect hop draining, skipped cache arms,
+ *    headers-only abort timer, terminal mid-body failure, fail-closed
+ *    Content-Encoding decode.
  *
  * Caching is per-URL, module-level (in-memory map). The cache is
  * transparent to callers; each URL is cached independently.

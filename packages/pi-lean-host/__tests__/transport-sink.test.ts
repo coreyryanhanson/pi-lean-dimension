@@ -28,7 +28,12 @@
 
 import { describe, it, expect } from "vitest";
 import { fetchUrl, TransportRefusalError } from "../core/transport.js";
-import { createServer, type Server, type IncomingMessage } from "node:http";
+import {
+	createServer,
+	type Server,
+	type IncomingMessage,
+	type ServerResponse,
+} from "node:http";
 import { Writable } from "node:stream";
 import { gzipSync } from "node:zlib";
 
@@ -78,7 +83,7 @@ interface SinkServer {
  * that route proves the transport's destroy discipline.
  */
 async function startSinkServer(
-	handle: (req: IncomingMessage, res: import("node:http").ServerResponse) => void,
+	handle: (req: IncomingMessage, res: ServerResponse) => void,
 ): Promise<SinkServer> {
 	const requests = new Map<string, number>();
 	const closes = new Map<string, number>();
@@ -333,10 +338,10 @@ describe("sink mode — SSRF guard scoping", () => {
 });
 
 describe("sink mode — timeout split", () => {
-	function slowBodyServer(): { srvPromise: Promise<SinkServer> } {
-		// 200 headers immediately, then the body trickles in well past any
-		// short total timeout.
-		const srvPromise = startSinkServer((_req, res) => {
+	/** 200 headers immediately, then the body trickles in well past any
+	 *  short total timeout. */
+	async function startSlowBodyServer(): Promise<SinkServer> {
+		return startSinkServer((_req, res) => {
 			res.writeHead(200, { "content-type": "application/octet-stream" });
 			let i = 0;
 			const t = setInterval(() => {
@@ -349,12 +354,10 @@ describe("sink mode — timeout split", () => {
 			}, 150);
 			res.socket?.on("close", () => clearInterval(t));
 		});
-		return { srvPromise };
 	}
 
 	it("sink mode: headers-only timeout — a slow body outlives the total timeout", async () => {
-		const { srvPromise } = slowBodyServer();
-		const srv = await srvPromise;
+		const srv = await startSlowBodyServer();
 		try {
 			const { sink, data } = makeMemSink();
 			const r = await fetchUrl(srv.url("/slow"), { sink, timeout: 400 });
@@ -367,8 +370,7 @@ describe("sink mode — timeout split", () => {
 	});
 
 	it("collect mode: the total timeout still covers the whole body (unchanged)", async () => {
-		const { srvPromise } = slowBodyServer();
-		const srv = await srvPromise;
+		const srv = await startSlowBodyServer();
 		try {
 			await expect(
 				fetchUrl(srv.url("/slow"), { timeout: 400 }),
@@ -570,9 +572,15 @@ describe("abort signal (tool-call cancellation)", () => {
 			// The backoff sleep ran to completion (~1 s), then the next attempt
 			// observed the abort immediately — no full second fetch.
 			const elapsed = Date.now() - start;
+			// The backoff sleep ran to completion (~1 s) before the next
+			// attempt observed the abort.
 			expect(elapsed).toBeGreaterThanOrEqual(900);
-			expect(elapsed).toBeLessThan(3_000);
-			expect(srv.requestCount("/f")).toBeLessThan(2);
+			// The sharp discriminator is the request count: the abort was
+			// observed at the retry attempt (no full second fetch — a regression
+			// here would run all 3 attempts to exhaustion instead of rejecting).
+			expect(srv.requestCount("/f")).toBe(1);
+			// Loose sanity bound only — machine-speed dependent, not load-bearing.
+			expect(elapsed).toBeLessThan(10_000);
 		} finally {
 			await srv.stop();
 		}
