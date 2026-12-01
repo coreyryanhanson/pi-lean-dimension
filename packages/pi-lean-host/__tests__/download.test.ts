@@ -392,12 +392,14 @@ describe("download write mechanics", () => {
 			throw new Error("ECONNRESET");
 		});
 		const dest = saveToPath("doomed.bin");
+		writeFileSync(dest, "precious");
 		await expect(
 			restGet("https://fixture.test", DOWNLOAD_OP, { id: "1" }, GUIDE, {
 				saveTo: dest,
 			}),
 		).rejects.toThrow("ECONNRESET");
-		expect(existsSync(dest)).toBe(false);
+		// The failed run must not touch the pre-existing destination.
+		expect(readFileSync(dest, "utf-8")).toBe("precious");
 		expect(readdirSync(workDir).filter((f) => f.endsWith(".part"))).toEqual([]);
 	});
 
@@ -413,8 +415,7 @@ describe("download write mechanics", () => {
 			});
 		});
 		const dest = saveToPath("cancelled.bin");
-		const preExisting = saveToPath("keep-me.bin");
-		writeFileSync(preExisting, "precious");
+		writeFileSync(dest, "precious");
 		const promise = restGet(
 			"https://fixture.test",
 			DOWNLOAD_OP,
@@ -430,9 +431,9 @@ describe("download write mechanics", () => {
 			field: "signal",
 			message: expect.stringContaining("cancelled"),
 		});
-		expect(existsSync(dest)).toBe(false);
 		expect(readdirSync(workDir).filter((f) => f.endsWith(".part"))).toEqual([]);
-		expect(readFileSync(preExisting, "utf-8")).toBe("precious");
+		// The cancelled run must not touch the pre-existing destination.
+		expect(readFileSync(dest, "utf-8")).toBe("precious");
 	});
 
 	it("a fetch that rejects before the temp's open could land leaves no orphaned .part and touches no pre-existing file", async () => {

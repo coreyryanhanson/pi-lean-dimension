@@ -17,6 +17,7 @@ function expandAccept(accept: string): string {
  * Every helper returns a structured `HelperResult` or throws `HelperError`.
  */
 
+import { randomBytes } from "node:crypto";
 import { XMLParser } from "fast-xml-parser";
 import {
 	createWriteStream,
@@ -971,16 +972,18 @@ async function downloadRestGet(args: DownloadArmArgs): Promise<RestGetResult> {
 		stop = { bytes: args.byteBudget, kind: "budget" };
 	}
 
-	// Unique per-run temp, opened truncate ('w') — a run killed mid-transfer
-	// leaves an orphaned temp that a later run never re-enters (it gets its
-	// own name and starts from zero), and a pre-existing stale temp at the
-	// same path is truncated, not appended to. Opened synchronously so an
-	// unwritable destination is refused before dispatch, and the file always
-	// exists before any await — the cleanup unlinks below can never miss it.
-	const tempPath = `${args.saveTo}.${process.pid}.${++downloadTempCounter}.part`;
+	// Unique per-run temp, opened exclusively ('wx') — a run killed
+	// mid-transfer leaves an orphaned temp that a later run never re-enters
+	// (it gets its own name and starts from zero), and the random suffix plus
+	// fail-on-existing-link open keep a world-writable destination directory
+	// from pre-planting the temp path. Opened synchronously so an unwritable
+	// destination is refused before dispatch, and the file always exists
+	// before any await — the cleanup unlinks below can never miss it.
+	let tempPath: string;
 	let sink: WriteStream;
 	try {
-		const fd = openSync(tempPath, "w");
+		tempPath = `${args.saveTo}.${process.pid}.${++downloadTempCounter}.${randomBytes(6).toString("hex")}.part`;
+		const fd = openSync(tempPath, "wx");
 		// createWriteStream drops .path when constructed from an fd — re-attach
 		// it so the stream stays self-describing.
 		sink = createWriteStream(tempPath, { fd });
@@ -1033,6 +1036,28 @@ async function downloadRestGet(args: DownloadArmArgs): Promise<RestGetResult> {
 			if (err instanceof TransportRefusalError) {
 				throw mapTransportRefusal(err, url);
 			}
+			// Mid-body cap overrun — reachable when the header preflight was
+			// skipped (gzip body, or no Content-Length) — gets the same
+			// structured refusal as the header-time path; ENOSPC is the sink's
+			// own write failure. The temp is unlinked in the finally below.
+			if (err instanceof Error && err.name === "BodyTooLargeError") {
+				throw mapTransportRefusal(
+					new TransportRefusalError("lengthOverCap", err.message),
+					url,
+				);
+			}
+			if (
+				(err as NodeJS.ErrnoException).code === "ENOSPC"
+			) {
+				throw new HelperError(
+					"saveTo",
+					`Disk filled while writing the download: ${err instanceof Error ? err.message : String(err)}`,
+					"a destination with enough free disk space",
+					"ENOSPC",
+					"Free up disk space, or fetch a smaller file.",
+					url,
+				);
+			}
 			throw err;
 		}
 
@@ -1056,11 +1081,16 @@ async function downloadRestGet(args: DownloadArmArgs): Promise<RestGetResult> {
 		renamed = true;
 
 		const contentType = result.headers["content-type"] ?? "";
-		// JSON-on-download warning — closes the wrong-op trap (a 200 JSON
-		// error body written as if it were the file).
-		const downloadWarning = /json/i.test(contentType)
-			? `response is ${contentType} — wrote an API response, not a file; check the op/params`
-			: undefined;
+		// Wrong-op traps: a 200 JSON error body written as if it were the
+		// file, or a 2xx that carried no bytes at all. An empty file is a
+		// legal artifact, so the download still succeeds — but say so.
+		let downloadWarning: string | undefined;
+		if (/json/i.test(contentType)) {
+			downloadWarning = `response is ${contentType} — wrote an API response, not a file; check the op/params`;
+		} else if (bytes === 0) {
+			downloadWarning =
+				"empty body — the endpoint returned no bytes; check the op/params";
+		}
 		return {
 			data: undefined,
 			headers: result.headers,

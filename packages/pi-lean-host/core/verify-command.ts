@@ -36,6 +36,7 @@
 import type { ExtensionCommandContext } from "@earendil-works/pi-coding-agent";
 import {
 	existsSync,
+	mkdtempSync,
 	readFileSync,
 	rmSync,
 	writeFileSync,
@@ -281,12 +282,10 @@ export async function handleVerifySubcommand(
 			const isDownload = op.download === true;
 			let downloadTemp: string | undefined;
 			if (isDownload) {
-				// op.name is parser-validated only as a non-empty string, so
-				// sanitize before it becomes a filename (no path escapes).
-				downloadTemp = join(
-					tmpdir(),
-					`pi-lean-host-verify-${op.name.replace(/[^\w-]/g, "_")}`,
-				);
+				// Per-run scratch dir: the probe temp and its rename target must
+				// not collide across concurrent verifies of the same op name —
+				// two sessions, or the same op name in two guides.
+				downloadTemp = mkdtempSync(join(tmpdir(), "pi-lean-host-verify-"));
 			}
 			try {
 				let outcome: ResolveOpResult;
@@ -299,16 +298,17 @@ export async function handleVerifySubcommand(
 						fresh: true,
 						...(downloadTemp === undefined
 							? {}
-							: { saveTo: downloadTemp, downloadBudget: VERIFY_DOWNLOAD_BUDGET }),
+							: {
+									saveTo: join(downloadTemp, "probe.bin"),
+									downloadBudget: VERIFY_DOWNLOAD_BUDGET,
+								}),
 					});
 				} catch (err) {
 					failed++;
 					const msg =
 						err instanceof HelperError
 							? err.message
-							: err instanceof Error
-								? err.message
-								: String(err);
+							: String(err instanceof Error ? err.message : err);
 					report.push(`  ✗ ${opTag(op.name, run.tag)} — ${msg}`);
 					continue;
 				}
