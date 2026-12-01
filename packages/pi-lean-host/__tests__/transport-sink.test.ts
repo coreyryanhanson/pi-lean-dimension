@@ -644,7 +644,7 @@ describe("abort signal (tool-call cancellation)", () => {
 		}
 	});
 
-	it("a cancel during a 429 backoff sleep is observed at the next attempt (sleep not preempted)", async () => {
+	it("a cancel during a 429 backoff sleep preempts the wait — no second attempt", async () => {
 		const srv = await startSinkServer((_req, res) => {
 			res.writeHead(429, { "content-type": "text/plain" });
 			res.end("slow down");
@@ -656,18 +656,11 @@ describe("abort signal (tool-call cancellation)", () => {
 			setTimeout(() => ac.abort(), 200);
 			const start = Date.now();
 			await expect(pending).rejects.toThrow();
-			// The backoff sleep ran to completion (~1 s), then the next attempt
-			// observed the abort immediately — no full second fetch.
-			const elapsed = Date.now() - start;
-			// The backoff sleep ran to completion (~1 s) before the next
-			// attempt observed the abort.
-			expect(elapsed).toBeGreaterThanOrEqual(900);
-			// The sharp discriminator is the request count: the abort was
-			// observed at the retry attempt (no full second fetch — a regression
-			// here would run all 3 attempts to exhaustion instead of rejecting).
+			// The abort preempted the backoff sleep (~200 ms) instead of the
+			// sleep running to completion (~1 s).
+			expect(Date.now() - start).toBeLessThan(900);
+			// No second request was issued after the cancel.
 			expect(srv.requestCount("/f")).toBe(1);
-			// Loose sanity bound only — machine-speed dependent, not load-bearing.
-			expect(elapsed).toBeLessThan(10_000);
 		} finally {
 			await srv.stop();
 		}

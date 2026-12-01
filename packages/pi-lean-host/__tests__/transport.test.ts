@@ -53,6 +53,15 @@ describe("waitForRetry (A3)", () => {
 	it("falls back to backoff for a non-numeric, non-date value", () => {
 		expect(waitForRetry({ "retry-after": "garbage" }, 3)).toBe(BACKOFF(3));
 	});
+
+	it("caps a huge delay-seconds Retry-After at the ceiling", () => {
+		expect(waitForRetry({ "retry-after": "3600" }, 0)).toBe(60_000);
+	});
+
+	it("caps a far-future HTTP-date Retry-After at the ceiling", () => {
+		const future = new Date(Date.now() + 3_600_000).toUTCString();
+		expect(waitForRetry({ "retry-after": future }, 0)).toBe(60_000);
+	});
 });
 
 describe("redactSecretParams (transport output-channel audit)", () => {

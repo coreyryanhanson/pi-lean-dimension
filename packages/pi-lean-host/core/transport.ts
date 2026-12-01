@@ -36,6 +36,7 @@
  */
 
 import { readFileSync } from "node:fs";
+import { setTimeout as setTimeoutP } from "node:timers/promises";
 import { request, Agent, interceptors, type Dispatcher } from "undici";
 import {
 	createGunzip,
@@ -170,9 +171,8 @@ export interface FetchOptions {
 	fallbackCharset?: string;
 	/** Caller's abort signal (tool-call cancellation). Composed with the
 	 *  per-request timeout controller, so cancellation aborts connect,
-	 *  redirect hops, and the mid-body stream alike — undici releases the
-	 *  socket. Accepted in both modes: a cancelled collect-mode call was
-	 *  previously uncancellable for up to its full timeout. */
+	 *  redirect hops, the mid-body stream, and retry backoff alike —
+	 *  undici releases the socket. Accepted in both modes. */
 	signal?: AbortSignal;
 	/** The run's single stop bound (sink mode; resolved by the executor).
 	 *  A `cap` — the free-disk-derived download ceiling — destroys the pipe
@@ -709,6 +709,11 @@ function shouldStore(
 	return grantMs > 0 || !!headers["etag"];
 }
 
+// A server-supplied Retry-After is honored up to this ceiling — waiting out
+// a large ask (hours on a broken or hostile server) would blow the call's
+// own timeout contract, since the timeout check runs only after the sleep.
+const MAX_RETRY_AFTER_MS = 60_000;
+
 /**
  * Compute the delay before a retry. Prefers Retry-After: delay-seconds;
  * falls back to parsing an HTTP-date form. If the date is in the past
@@ -722,19 +727,23 @@ export function waitForRetry(
 	const raw = headers["retry-after"];
 	if (raw) {
 		const secs = parseInt(raw, 10);
-		if (!Number.isNaN(secs) && secs > 0) return secs * 1000;
+		if (!Number.isNaN(secs) && secs > 0) {
+			return Math.min(secs * 1000, MAX_RETRY_AFTER_MS);
+		}
 		const dateMs = Date.parse(raw);
 		if (!Number.isNaN(dateMs)) {
 			const delta = dateMs - Date.now();
-			if (delta > 0) return delta;
+			if (delta > 0) return Math.min(delta, MAX_RETRY_AFTER_MS);
 		}
 	}
 	// Exponential backoff: 1s, 2s, 4s, …
 	return Math.min(1000 * 2 ** attempt, 30_000);
 }
 
-const sleep = (ms: number): Promise<void> =>
-	new Promise<void>((resolve) => setTimeout(resolve, ms));
+// Abortable: a cancelled call preempts its own backoff instead of waiting
+// it out (timers/promises rejects with AbortError and clears the timer).
+const sleep = (ms: number, signal?: AbortSignal): Promise<void> =>
+	setTimeoutP(ms, undefined, { signal });
 
 /**
  * Shared retry-or-throw for both fetch modes' request-phase catch: sleeps
@@ -747,6 +756,7 @@ async function retryOrThrow(
 	err: unknown,
 	attempt: number,
 	maxRetries: number,
+	signal?: AbortSignal,
 ): Promise<void> {
 	const e = err instanceof Error ? err : new Error(String(err));
 	const transient =
@@ -756,7 +766,7 @@ async function retryOrThrow(
 		e.name !== "TransportRefusalError" &&
 		(e as NodeJS.ErrnoException).code !== "UND_ERR_ABORTED";
 	if (attempt < maxRetries && transient) {
-		await sleep(Math.min(1000 * 2 ** attempt, 30_000));
+		await sleep(Math.min(1000 * 2 ** attempt, 30_000), signal);
 		return;
 	}
 	throw e;
@@ -1173,14 +1183,14 @@ async function fetchToSink(
 				opts.redactPathSecret,
 			);
 		} catch (err) {
-			await retryOrThrow(err, attempt, maxRetries);
+			await retryOrThrow(err, attempt, maxRetries, opts.signal);
 			continue;
 		}
 		// 429 is pre-body (status known at headers): destroy the abandoned
 		// attempt's body — undici holds the socket otherwise — then retry.
 		if (res.status === 429 && attempt < maxRetries) {
 			destroyQuietly(res.bodyStream);
-			await sleep(waitForRetry(res.headers, attempt));
+			await sleep(waitForRetry(res.headers, attempt), opts.signal);
 			continue;
 		}
 		// Explicit 2xx window — the transport's mechanical mirror of the
@@ -1370,7 +1380,7 @@ async function fetchCollect(
 
 			// ── 429 Too Many Requests ───────────────────────────
 			if (status === 429 && attempt < maxRetries) {
-				await sleep(waitForRetry(respHeaders, attempt));
+				await sleep(waitForRetry(respHeaders, attempt), opts?.signal);
 				continue; // retry
 			}
 
@@ -1407,7 +1417,7 @@ async function fetchCollect(
 				...(finalUrl === url ? {} : { finalUrl }),
 			};
 		} catch (err) {
-			await retryOrThrow(err, attempt, maxRetries);
+			await retryOrThrow(err, attempt, maxRetries, opts?.signal);
 			continue;
 		}
 	}
