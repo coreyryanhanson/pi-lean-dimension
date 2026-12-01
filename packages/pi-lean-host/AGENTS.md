@@ -346,11 +346,12 @@ speculatively.
   stripped top-level and nested like `fresh`, `paginate`+`saveTo` is an
   explicit error). The executor (`downloadRestGet`, `core/helpers.ts`) owns
   the file: pre-dispatch destination checks, unique per-run
-  `<saveTo>.<pid>.<n>.part` temp opened truncate, `renameSync` on completion,
-  abort-unlink; a failed transfer never destroys a pre-existing file. The
-  transport stays a pure request/response layer: `FetchOptions.sink?: Writable`
-  is the only download surface it sees — no stream, file path, or `saveTo`
-  vocabulary crosses the boundary. Sink mode forces the manual redirect loop
+  `<saveTo>.<pid>.<n>.<rand>.part` temp opened exclusively (`wx`, mode 0600),
+  `renameSync` on completion, abort-unlink; a failed transfer never destroys
+  a pre-existing file. The transport stays a pure request/response layer:
+  `FetchOptions.sink?: Writable` is the only download surface it sees — no
+  stream, file path, or `saveTo` vocabulary crosses the boundary. Sink mode
+  forces the manual redirect loop
   (hop-drain discipline; the per-hop SSRF check stays scoped to
   `guardRedirects || hasAuth`), skips all four cache arms (`!opts.sink`),
   arms the abort timer for time-to-headers only (`FetchOptions.signal`,

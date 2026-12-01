@@ -13,8 +13,8 @@
  *    leftover), relative saveTo against the pi process's cwd, two
  *    concurrent runs to one saveTo (both complete; last rename wins), a
  *    mid-stream failure and a cancellation (temp gone, nothing renamed),
- *    a fetch that rejects before the temp's open could land (no orphaned
- *    `.part`, pre-existing destination untouched), and a budget stop
+ *    a rejection with zero bytes written still unlinks the temp and leaves
+ *    the destination untouched, and a budget stop
  *    reporting on-disk bytes rather than the counter's pre-destroy count
  *  - status handling, one ordering: checkResponseStatus's excerpt
  *    rendering first, then the explicit 2xx window (a 304 is a named
@@ -444,10 +444,8 @@ describe("download write mechanics", () => {
 		expect(readFileSync(dest, "utf-8")).toBe("precious");
 	});
 
-	it("a fetch that rejects before the temp's open could land leaves no orphaned .part and touches no pre-existing file", async () => {
+	it("a rejection with zero bytes written still unlinks the temp and leaves the destination untouched", async () => {
 		vi.mocked(fetchUrl).mockImplementation(async () => {
-			// Rejects in microtask time — an already-aborted signal's real
-			// transport does the same, before the temp file's open completes.
 			throw new Error("instant rejection");
 		});
 		const dest = saveToPath("instant-reject.bin");

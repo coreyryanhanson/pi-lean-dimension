@@ -11,6 +11,9 @@
  *  - Retry-on-429 with exponential backoff + `Retry-After` support
  *  - Configurable timeout
  *  - Automatic charset decoding from Content-Type
+ *  - Sink mode (`FetchOptions.sink`): stream the body to a caller-supplied
+ *    Writable — manual redirect loop with hop-drain, cache arms skipped,
+ *    abort timer scoped to time-to-headers
  *
  * Caching is per-URL, module-level (in-memory map). The cache is
  * transparent to callers; each URL is cached independently.
@@ -430,10 +433,10 @@ export class TransportRefusalError extends Error {
 }
 
 /**
- * Pass-through byte counter — the byte-count source for both consumers of
- * the decompress chain (the sink pipe and the error-excerpt decoder), so
- * `bytes` is the DECOMPRESSED size (legitimately different from the wire's
- * Content-Length on a compressed transfer).
+ * Pass-through byte counter for the decompress chain — `bytes` is the
+ * DECOMPRESSED size (legitimately different from the wire's Content-Length
+ * on a compressed transfer); the stop bound compares against it. The
+ * download executor sizes the finished file with statSync instead.
  *
  * The `stop` bound's cap-vs-budget semantics are defined on FetchOptions.stop.
  */
@@ -635,6 +638,21 @@ async function pipeBodyToSink(
 		if (err instanceof BudgetReachedError) return;
 		throw err;
 	}
+}
+
+/**
+ * Charset for body decoding — the Content-Type parameter, else the
+ * caller's fallback, else utf-8. Shared by the collect decode and the
+ * sink-mode error-excerpt decode.
+ */
+function resolveCharset(
+	headers: Record<string, string>,
+	fallback?: string,
+): string {
+	const match = (headers["content-type"] ?? "").match(
+		/charset\s*=\s*([^\s;]+)/i,
+	);
+	return match?.[1] ?? fallback ?? "utf-8";
 }
 
 function decodeBuffer(buf: Buffer, charset: string): string {
@@ -857,12 +875,9 @@ interface SingleGetArgs {
  * cleared on return, so it covers time-to-headers only; a multi-minute
  * body transfer must not die at the total timeout — mid-body stalls are
  * undici's bodyTimeout, not this timer). Redirects are NOT followed here —
- * the caller decides whether to follow and guard them. The `RequestOutcome`
- * union return is selected internally by `sinkMode`; the redirect loop's
- * overloads give its sink/collect call sites precise types, and the one
- * direct collect call (no loop) narrows the impossible sink arm defensively.
+ * the caller decides whether to follow and guard them.
  */
-async function singleGet(args: SingleGetArgs): Promise<RequestOutcome> {
+async function requestOnce(args: SingleGetArgs): Promise<RequestOutcome> {
 	if (args.timeoutMs <= 0) throw new Error("Request timeout");
 	const ac = new AbortController();
 	const timer = setTimeout(
@@ -911,6 +926,21 @@ async function singleGet(args: SingleGetArgs): Promise<RequestOutcome> {
 	}
 }
 
+/**
+ * Mode-static wrappers over requestOnce: a call site's sinkMode decides the
+ * outcome type, so callers never narrow the union at runtime (mirrors the
+ * redirect loop's overloads).
+ */
+function singleGet(
+	args: SingleGetArgs & { sinkMode: true },
+): Promise<SinkOutcome>;
+function singleGet(
+	args: SingleGetArgs & { sinkMode?: false | undefined },
+): Promise<CollectOutcome>;
+async function singleGet(args: SingleGetArgs): Promise<RequestOutcome> {
+	return requestOnce(args);
+}
+
 /** Host of a URL, or null when unparseable — treated as cross-domain (strip). */
 function hostOf(url: string): string | null {
 	try {
@@ -952,7 +982,7 @@ export function stripSecretQueryParams(
 ): string {
 	if (!secretQueryParamNames || secretQueryParamNames.size === 0) return url;
 	// ponytail: URL() throws on malformed input; pass through unmodified —
-	// singleGet will surface the real fetch error anyway.
+	// requestOnce will surface the real fetch error anyway.
 	let u: URL;
 	try {
 		u = new URL(url);
@@ -1040,7 +1070,7 @@ async function getWithGuardedRedirects(
 			if (redactPathSecret) hopUrl = redactPathSecret(hopUrl);
 		}
 		const remaining = timeoutMs - (Date.now() - startTime);
-		const res = await singleGet({
+		const res = await requestOnce({
 			url: hopUrl,
 			headers: hopHeaders,
 			timeoutMs: remaining,
@@ -1055,7 +1085,7 @@ async function getWithGuardedRedirects(
 		if (!loc) return res; // redirect with no Location — return as-is
 		// This hop's body is abandoned — destroy it before continuing; in sink
 		// mode the stream would otherwise hold the socket (collect mode's
-		// singleGet already consumed it).
+		// requestOnce already consumed it).
 		if (res.kind === "sink") destroyQuietly(res.bodyStream);
 		// Resolve against hopUrl, not current — a relative redirect inherits
 		// the base's query string, and current still carries the secret params
@@ -1124,16 +1154,17 @@ export async function fetchUrl(
 }
 
 /**
- * Shared request prologue for both fetch modes: auth classification, cache
- * key, and request headers (User-Agent default). The cache lookups (fresh
- * hit, If-None-Match) live in fetchCollect's own body — sink mode has no
- * cache interaction at all.
+ * Shared request prologue for both fetch modes: auth classification, the
+ * redirect-loop gate, cache key, and request headers (User-Agent default).
+ * The cache lookups (fresh hit, If-None-Match) live in fetchCollect's own
+ * body — sink mode has no cache interaction at all.
  */
 function prepareRequest(
 	url: string,
 	opts?: FetchOptions,
 ): {
 	hasAuth: boolean;
+	guardHops: boolean;
 	key: string;
 	reqHeaders: Record<string, string>;
 } {
@@ -1160,7 +1191,12 @@ function prepareRequest(
 		reqHeaders["user-agent"] =
 			`pi-lean-host/${HOST_UA_VERSION} (+https://github.com/coreyryanhanson/pi-lean-dimension)`;
 	}
-	return { hasAuth, key: cacheKey(url, opts), reqHeaders };
+	return {
+		hasAuth,
+		guardHops: (opts?.guardRedirects ?? false) || hasAuth,
+		key: cacheKey(url, opts),
+		reqHeaders,
+	};
 }
 
 /**
@@ -1187,8 +1223,7 @@ async function fetchToSink(
 ): Promise<FetchResult> {
 	const timeout = opts.timeout ?? DEFAULT_TIMEOUT;
 	const maxRetries = opts.maxRetries ?? DEFAULT_MAX_RETRIES;
-	const { hasAuth, reqHeaders } = prepareRequest(url, opts);
-	const guardHops = (opts.guardRedirects ?? false) || hasAuth;
+	const { guardHops, reqHeaders } = prepareRequest(url, opts);
 	const stop = opts.stop;
 	const startTime = Date.now();
 
@@ -1273,9 +1308,7 @@ async function fetchToSink(
 	// reason) and return it. The excerpt is a bounded collect, so the
 	// abandoned body never outlives this arm.
 	const prefix = await collectExcerpt(final.bodyStream);
-	const contentType = final.headers["content-type"] ?? "";
-	const charsetMatch = contentType.match(/charset\s*=\s*([^\s;]+)/i);
-	const charset = charsetMatch?.[1] ?? opts.fallbackCharset ?? "utf-8";
+	const charset = resolveCharset(final.headers, opts.fallbackCharset);
 	return {
 		status: final.status,
 		headers: final.headers,
@@ -1298,20 +1331,22 @@ async function fetchCollect(
 ): Promise<FetchResult> {
 	const timeout = opts?.timeout ?? DEFAULT_TIMEOUT;
 	const maxRetries = opts?.maxRetries ?? DEFAULT_MAX_RETRIES;
-	const { hasAuth, key, reqHeaders } = prepareRequest(url, opts);
+	const { hasAuth, guardHops, key, reqHeaders } = prepareRequest(url, opts);
 
 	// ── cache hit ───────────────────────────────────────────────
-	if (!opts?.fresh && !hasAuth) {
-		const entry = cache.get(key);
-		if (entry && _now() < entry.expiresAt) {
-			return {
-				status: 200,
-				headers: {},
-				body: entry.body,
-				cached: true,
-				...(entry.finalUrl === undefined ? {} : { finalUrl: entry.finalUrl }),
-			};
-		}
+	// One cache read serves both arms (fresh hit and If-None-Match) — the
+	// map can't change between them in this synchronous pass.
+	const cachedEntry = !opts?.fresh && !hasAuth ? cache.get(key) : undefined;
+	if (cachedEntry && _now() < cachedEntry.expiresAt) {
+		return {
+			status: 200,
+			headers: {},
+			body: cachedEntry.body,
+			cached: true,
+			...(cachedEntry.finalUrl === undefined
+				? {}
+				: { finalUrl: cachedEntry.finalUrl }),
+		};
 	}
 
 	// The entry being revalidated, captured at If-None-Match time. The 304
@@ -1321,27 +1356,23 @@ async function fetchCollect(
 	// 304's empty body as the response.
 	let revalidate: CacheEntry | undefined;
 
-	if (!opts?.fresh && !hasAuth) {
-		const entry = cache.get(key);
-		if (entry?.etag) {
-			reqHeaders["If-None-Match"] = entry.etag;
-			revalidate = entry;
-		}
+	if (cachedEntry?.etag) {
+		reqHeaders["If-None-Match"] = cachedEntry.etag;
+		revalidate = cachedEntry;
 	}
 
 	const startTime = Date.now();
-	const useLoop = (opts?.guardRedirects ?? false) || hasAuth;
 
 	const final = await runAttempts<CollectOutcome>(
 		{ startTime, timeout, maxRetries, signal: opts?.signal },
 		async (attempt, remainingMs) => {
-			const res = useLoop
+			const res = guardHops
 				? await getWithGuardedRedirects({
 						url,
 						headers: reqHeaders,
 						startTime,
 						timeoutMs: timeout,
-						guardHops: useLoop,
+						guardHops,
 						signal: opts?.signal,
 						secretHeaderNames: opts?.secretHeaderNames,
 						secretQueryParamNames: opts?.secretQueryParamNames,
@@ -1354,15 +1385,6 @@ async function fetchCollect(
 						dispatcher: redirectAgent,
 						signal: opts?.signal,
 					});
-
-			// Neither branch runs sink mode here (no `sink` option was passed),
-			// so the outcome is always a collected body — but singleGet's union
-			// return can't prove that at the ternary. Defensive destroy keeps the
-			// impossible arm from holding the socket.
-			if (res.kind === "sink") {
-				destroyQuietly(res.bodyStream);
-				throw new Error("collect fetch received a stream outcome");
-			}
 
 			if (res.status === 429 && attempt < maxRetries) {
 				// The body is already buffered here; nothing to destroy — sink
@@ -1414,9 +1436,7 @@ async function fetchCollect(
 	}
 
 	// ── decode & cache (2xx only) ───────────────────────
-	const contentType = respHeaders["content-type"] ?? "";
-	const charsetMatch = contentType.match(/charset\s*=\s*([^\s;]+)/i);
-	const charset = charsetMatch?.[1] ?? opts?.fallbackCharset ?? "utf-8";
+	const charset = resolveCharset(respHeaders, opts?.fallbackCharset);
 	const body = decodeBuffer(
 		decompressBody(rawBody, respHeaders["content-encoding"]),
 		charset,

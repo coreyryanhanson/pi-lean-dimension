@@ -1189,7 +1189,9 @@ export interface RestGetOptions extends SecretAuthOpts {
  *    the guide's `responseShape`.
  * 10. Post-response transform (optional).
  *
- * @returns The parsed response data and response headers.
+ * @returns The parsed response data and response headers — or, on a
+ *          download-class call, file metadata (`file.path/bytes/contentType`)
+ *          with no parsed body.
  */
 export async function restGet(
 	apiHost: string,

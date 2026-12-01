@@ -829,9 +829,7 @@ describe("sink mode — stop bounds (cap / budget / preflight)", () => {
 			await srv.stop();
 		}
 	});
-});
 
-describe("sink mode — stop-bound boundaries", () => {
 	it("a body of EXACTLY cap bytes is legal — the transform matches the preflight's `>` comparison", async () => {
 		const srv = await startSinkServer((_req, res) => {
 			res.writeHead(200, { "content-type": "application/octet-stream" });

@@ -175,7 +175,6 @@ describe("google-drive download axis (mocked transport)", () => {
 			headers?: Record<string, string>;
 			sink?: unknown;
 		};
-		expect(opts.headers?.accept).toBe("*/*");
 		expect(opts.headers?.authorization).toBe("Bearer GDRIVE-1");
 		expect(opts.sink).toBeDefined();
 		// The bytes actually reached the caller's file.

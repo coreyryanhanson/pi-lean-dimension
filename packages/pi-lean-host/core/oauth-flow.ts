@@ -112,7 +112,7 @@ export function buildAuthorizeUrl(
 			throw new Error(
 				`authorizeParams key '${collision}' collides with a built-in authorize URL parameter ` +
 					`(${OAUTH2_AUTHORIZE_URL_BUILTINS.join(", ")}) — remove it; the flow sets that value itself.`,
-				);
+			);
 		}
 		for (const [key, value] of Object.entries(auth.authorizeParams)) {
 			url.searchParams.set(key, value);
