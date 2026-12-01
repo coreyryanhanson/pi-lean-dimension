@@ -39,6 +39,78 @@ function allElements(result: AriaParseResult): AriaCachedNode[] {
 	return entries;
 }
 
+// ─── JSON escape unescaping in accessible names ───────────────
+
+describe("parseSnapshot — JSON escapes in names", () => {
+	it("unescapes escaped quotes in quoted names", () => {
+		const node = singleElement('- link "say \\"hi\\" now"');
+		expect(node.name).toBe('say "hi" now');
+	});
+
+	it("unescapes escaped backslashes", () => {
+		const node = singleElement('- button "C:\\\\path"');
+		expect(node.name).toBe("C:\\path");
+	});
+
+	it("unescapes escaped tabs", () => {
+		const node = singleElement('- textbox "Name:\\tJohn"');
+		expect(node.name).toBe("Name:\tJohn");
+	});
+
+	it("unescapes unicode control-char escapes", () => {
+		const node = singleElement('- button "a\\u0001b"');
+		expect(node.name).toBe("a\u0001b");
+	});
+
+	it("unescapes escaped newlines", () => {
+		const node = singleElement('- link "two\\nlines"');
+		expect(node.name).toBe("two\nlines");
+	});
+
+	it("unwraps a single-quoted key (name containing #)", () => {
+		const node = singleElement("- 'button \"Issue #42\" [ref=e1]'");
+		expect(node.name).toBe("Issue #42");
+		expect(node.props).toEqual(["ref=e1"]);
+	});
+
+	it("leaves plain names untouched", () => {
+		expect(singleElement('- link "Plain link"').name).toBe("Plain link");
+	});
+
+	it("renders a newline-containing name on a single line", () => {
+		const result = parseSnapshot('- link "two\\nlines"');
+		expect(result.text.split("\n")).toHaveLength(1);
+	});
+});
+
+// ─── brackets in names vs props ─────────────────────────────────
+
+describe("parseSnapshot — brackets in names and props", () => {
+	it("keeps brackets inside a quoted name", () => {
+		const node = singleElement('- button "Learn more [beta]"');
+		expect(node.name).toBe("Learn more [beta]");
+		expect(node.props).toEqual([]);
+	});
+
+	it("still parses trailing props after a quoted name", () => {
+		const node = singleElement('- checkbox "Remember me" [checked] [level=2]');
+		expect(node.name).toBe("Remember me");
+		expect(node.props).toEqual(["checked", "level=2"]);
+	});
+
+	it("parses props after the role when there is no name", () => {
+		const node = singleElement("- button [disabled]");
+		expect(node.name).toBe("");
+		expect(node.props).toEqual(["disabled"]);
+	});
+
+	it("keeps brackets in colon-text names", () => {
+		const node = singleElement("- button : see [1] reference");
+		expect(node.name).toBe("see [1] reference");
+		expect(node.props).toEqual([]);
+	});
+});
+
 // ─── occurrenceIndex — unique elements ────────────────────────────
 
 describe("parseSnapshot — occurrenceIndex", () => {

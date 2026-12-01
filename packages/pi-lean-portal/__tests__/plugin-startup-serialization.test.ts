@@ -1,14 +1,8 @@
 /**
- * Regression test: the extension factory registers node plugins via dynamic
- * import inside one async IIFE whose imports are awaited sequentially.
- *
- * Concurrent dynamic imports of backends that share a module (e.g. both
- * remote-attach backends importing backends/playwright-base/remote-attach.ts)
- * race in the TS loader — the later caller receives a partially-initialized
- * module record and the backend fails with "Class extends value undefined".
- * The fixtures pin the serialization: each entry module records its
- * evaluation window in a shared trace, and the test asserts the windows
- * never interleave.
+ * Pins sequential node-plugin registration: concurrent dynamic imports of
+ * backends that share a module race in the TS loader ("Class extends value
+ * undefined"). Fixture entry modules record their evaluation windows in a
+ * shared trace; the test asserts the windows never interleave.
  */
 
 import { describe, it, expect, beforeAll, afterAll } from "vitest";

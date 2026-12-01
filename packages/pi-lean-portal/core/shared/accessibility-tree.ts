@@ -92,7 +92,7 @@ export function parseSnapshot(snap: string): AriaParseResult {
 		if (INFORMATIONAL_ROLES.has(role)) {
 			const indent = "  ".repeat(depth);
 			const icon = roleIcon(role);
-			const namePart = name ? ` "${truncate(name, 80)}"` : "";
+			const namePart = renderName(name);
 			outLines.push(`${indent}${icon}${role}${namePart}`);
 			continue;
 		}
@@ -138,7 +138,7 @@ export function parseSnapshot(snap: string): AriaParseResult {
 		const indent = "  ".repeat(depth);
 		const icon = roleIcon(role);
 		const refTag = `@${ref}`;
-		const namePart = name ? ` "${truncate(name, 80)}"` : "";
+		const namePart = renderName(name);
 		const propStr = props.length > 0 ? ` [${props.join(", ")}]` : "";
 
 		outLines.push(`${indent}${refTag} ${icon}${role}${namePart}${propStr}`);
@@ -208,36 +208,63 @@ interface ParsedLine {
 
 function parseLine(line: string): ParsedLine | null {
 	if (!line.startsWith("- ")) return null;
-	const content = line.slice(2).trim();
+	let content = line.slice(2).trim();
 
-	const props: string[] = [];
-	const cleaned = content
-		.replace(/\[([^\]]+)\]/g, (_m, capture) => {
-			props.push(capture.trim());
-			return "";
-		})
-		.trim();
+	// yamlEscapeKeyIfNeeded single-quotes the whole key when the name needs YAML
+	// quoting (e.g. contains " #" or "{}"), with internal quotes doubled — strip
+	// and un-double so the key parses like any other line.
+	if (content.startsWith("'")) {
+		const sq = content.match(/^'(.*)'/);
+		if (sq) content = (sq[1] ?? "").replace(/''/g, "'");
+	}
 
-	const match = cleaned.match(/^([a-zA-Z_-]+)\s*/);
-	if (!match) return null;
+	const roleMatch = content.match(/^([a-zA-Z_-]+)\s*/);
+	if (!roleMatch) return null;
 
-	const role = (match[1] ?? "").toLowerCase();
-	const remainder = cleaned.slice(match[0].length).trim();
+	const role = (roleMatch[1] ?? "").toLowerCase();
+	let remainder = content.slice(roleMatch[0].length).trim();
 	let name = "";
+	let props: string[] = [];
 
-	// Quoted name: "name" or "name":
-	const nameMatch = remainder.match(/^"((?:[^"\\]|\\.)*)"\s*:?\s*/);
+	// Playwright emits `- role "name" [prop] [prop]` (props always trail the
+	// name) or `- role: text` (no inline props). Parse in that order so
+	// brackets inside names are not mistaken for props.
+	const nameMatch = remainder.match(/^"((?:[^"\\]|\\.)*)"\s*/);
 	if (nameMatch) {
-		name = nameMatch[1] ?? "";
+		// ariaSnapshot writes names with JSON.stringify; unescape so getByRole matches the live DOM.
+		name = nameMatch[1] ? unescapeName(nameMatch[1]) : "";
+		remainder = remainder.slice(nameMatch[0].length);
+		props = extractTrailingProps(remainder);
+	} else if (remainder.startsWith(":")) {
+		// Colon-text format: ": text content" — no props on the line.
+		name = remainder.slice(1).trim().slice(0, 100);
 	} else {
-		// Colon-text format: ": text content"
-		const textMatch = remainder.match(/^:\s*(.*)/);
-		if (textMatch) {
-			name = (textMatch[1] ?? "").trim().slice(0, 100);
-		}
+		props = extractTrailingProps(remainder);
 	}
 
 	return { role, name, props };
+}
+
+/** Consume leading `[prop]` groups from a line tail. */
+function extractTrailingProps(tail: string): string[] {
+	const props: string[] = [];
+	let rest = tail.trim();
+	while (rest.startsWith("[")) {
+		const end = rest.indexOf("]");
+		if (end === -1) break;
+		props.push(rest.slice(1, end).trim());
+		rest = rest.slice(end + 1).trim();
+	}
+	return props;
+}
+
+/** Playwright writes accessible names with JSON.stringify — JSON is the decoder (falls back on escapes the name regex admits but JSON rejects, e.g. \q). */
+function unescapeName(raw: string): string {
+	try {
+		return JSON.parse(`"${raw}"`);
+	} catch {
+		return raw;
+	}
 }
 
 function countLeadingSpaces(s: string): number {
@@ -254,6 +281,16 @@ export function roleIcon(role: string): string {
 function truncate(s: string, max: number): string {
 	if (s.length <= max) return s;
 	return s.slice(0, max - 1) + "…";
+}
+
+/** Quotes a node name for the rendered tree — re-escapes the JSON-decoded
+ *  name so a newline can't split the one-line-per-node format. */
+function renderName(name: string): string {
+	if (!name) return "";
+	const escaped = truncate(name, 80).replace(/[\\"\n]/g, (c) =>
+		c === "\n" ? "\\n" : `\\${c}`,
+	);
+	return ` "${escaped}"`;
 }
 
 /**

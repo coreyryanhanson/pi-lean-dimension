@@ -13,6 +13,7 @@ Role sets and icons are loaded from the shared ``browser-data.json``
 implementations never drift.
 """
 
+import json
 import re
 from dataclasses import dataclass, field
 
@@ -62,6 +63,19 @@ def _truncate(s: str, max_len: int) -> str:
     return s[: max_len - 1] + "\u2026"  # …
 
 
+def _render_name(name: str) -> str:
+    """Quotes a node name for the rendered tree — re-escapes the JSON-decoded
+    name so a newline can't split the one-line-per-node format."""
+    if not name:
+        return ""
+    escaped = re.sub(
+        r'[\\"\n]',
+        lambda m: "\\n" if m.group(0) == "\n" else "\\" + m.group(0),
+        _truncate(name, 80),
+    )
+    return f' "{escaped}"'
+
+
 # ─── Line parser ──────────────────────────────────────────────────────
 
 
@@ -87,31 +101,63 @@ def _parse_line(line: str) -> _ParsedLine | None:
         return None
     content = line[2:].strip()
 
-    # Extract bracketed props like [level=1, checked]
-    props: list[str] = []
-    cleaned = re.sub(
-        r"\[([^\]]+)\]", lambda m: props.append(m.group(1).strip()) or "", content
-    ).strip()
+    # yamlEscapeKeyIfNeeded single-quotes the whole key when the name needs YAML
+    # quoting (e.g. contains " #" or "{}"), with internal quotes doubled — strip
+    # and un-double so the key parses like any other line.
+    if content.startswith("'"):
+        sq = re.match(r"^'(.*)'", content)
+        if sq:
+            content = sq.group(1).replace("''", "'")
 
-    match = re.match(r"^([a-zA-Z_-]+)\s*", cleaned)
+    match = re.match(r"^([a-zA-Z_-]+)\s*", content)
     if not match:
         return None
 
     role = match.group(1).lower()
-    remainder = cleaned[match.end() :].strip()
+    remainder = content[match.end() :].strip()
     name = ""
+    props: list[str] = []
 
-    # Quoted name: "name" or "name":
-    qmatch = re.match(r'^"((?:[^"\\]|\\.)*)"\s*:?\s*', remainder)
+    # Playwright emits `- role "name" [prop] [prop]` (props always trail the
+    # name) or `- role: text` (no inline props). Parse in that order so
+    # brackets inside names are not mistaken for props.
+    qmatch = re.match(r'^"((?:[^"\\]|\\.)*)"\s*', remainder)
     if qmatch:
-        name = qmatch.group(1)
+        # ariaSnapshot writes names with JSON.stringify; unescape so the name matches the live DOM.
+        name = _unescape_name(qmatch.group(1))
+        props = _extract_trailing_props(remainder[qmatch.end() :])
+    elif remainder.startswith(":"):
+        # Colon-text format: : text content — no props on the line.
+        name = remainder[1:].strip()[:100]
     else:
-        # Colon-text format: : text content
-        tmatch = re.match(r"^:\s*(.*)", remainder)
-        if tmatch:
-            name = tmatch.group(1).strip()[:100]
+        props = _extract_trailing_props(remainder)
 
     return _ParsedLine(role=role, name=name, props=props)
+
+
+def _extract_trailing_props(tail: str) -> list[str]:
+    """Consume leading ``[prop]`` groups from a line tail."""
+    props: list[str] = []
+    rest = tail.strip()
+    while rest.startswith("["):
+        end = rest.find("]")
+        if end == -1:
+            break
+        props.append(rest[1:end].strip())
+        rest = rest[end + 1 :].strip()
+    return props
+
+
+def _unescape_name(raw: str) -> str:
+    """Playwright writes accessible names with JSON.stringify — JSON is the decoder.
+
+    Falls back to the raw text on escapes the name regex admits but JSON
+    rejects (e.g. ``\\q``).
+    """
+    try:
+        return json.loads(f'"{raw}"')
+    except ValueError:
+        return raw
 
 
 # ─── Main parser ──────────────────────────────────────────────────────
@@ -172,7 +218,7 @@ def parse_snapshot(snap: str) -> AriaParseResult:
         if role in INFORMATIONAL_ROLES:
             indent = "  " * depth
             icon = _role_icon(role)
-            name_part = f' "{_truncate(name, 80)}"' if name else ""
+            name_part = _render_name(name)
             out_lines.append(f"{indent}{icon}{role}{name_part}")
             continue
 
@@ -218,7 +264,7 @@ def parse_snapshot(snap: str) -> AriaParseResult:
         indent = "  " * depth
         icon = _role_icon(role)
         ref_tag = f"@{ref}"
-        name_part = f' "{_truncate(name, 80)}"' if name else ""
+        name_part = _render_name(name)
         prop_str = f" [{', '.join(props)}]" if props else ""
 
         out_lines.append(f"{indent}{ref_tag} {icon}{role}{name_part}{prop_str}")

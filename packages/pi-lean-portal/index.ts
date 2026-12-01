@@ -5,6 +5,7 @@ import {
 	loadFullConfig,
 	DEFAULT_BACKEND_ROOTS,
 	invalidateConfigCache,
+	type ResolvedPluginConfig,
 } from "./core/plugin-config.js";
 import { ChromiumPlugin } from "./backends/chromium/index.js";
 import { PythonPluginAdapter } from "./backends/python-adapter.js";
@@ -40,15 +41,91 @@ import {
 // Extension entry point
 // ============================================================
 
-// Completion signal for the factory's serialized plugin-registration IIFE
-// (rationale at the registration site below). session_start awaits it so the
-// startup notification never observes a half-registered registry; exposed
-// as a getter (not a mutable export) so tests can await it too.
+/** Resolves when the factory's serialized plugin registration completes. */
 let registrationPromise: Promise<void> = Promise.resolve();
 
 /** The factory's latest plugin-registration completion signal. */
 export function registrationDone(): Promise<void> {
 	return registrationPromise;
+}
+
+// Bumped on every factory invocation; a superseded registration run stops
+// instead of re-registering into the registry the new invocation cleared.
+let registrationGeneration = 0;
+
+async function registerConfiguredPlugins(
+	validConfigs: ResolvedPluginConfig[],
+): Promise<void> {
+	const gen = ++registrationGeneration;
+	for (const { detection, ...config } of validConfigs) {
+		// A newer factory invocation (e.g. /resume re-running the cached
+		// factory after pluginRegistry.clear()) supersedes this one.
+		if (gen !== registrationGeneration) return;
+		if (detection.type === "node") {
+			// Node-based backend — dynamically import the detected plugin.
+			try {
+				const mod: any = await import(detection.entryPoint);
+				// Superseded while this import was in flight — do not register into
+				// the registry the new invocation just cleared.
+				if (gen !== registrationGeneration) return;
+				const PluginClass: new () => import("./core/plugin-api.js").BrowserPlugin =
+					mod.default;
+				if (!PluginClass || typeof PluginClass !== "function") {
+					throw new Error(
+						`Plugin '${config.name}' (${detection.entryPoint}) must export a default class implementing BrowserPlugin`,
+					);
+				}
+				const plugin = new PluginClass();
+				pluginRegistry.register(plugin, config);
+				plugin.init?.(config.config).catch((err: unknown) => {
+					console.error(
+						`[pi-lean-portal] Failed to init plugin '${config.name}':`,
+						err,
+					);
+				});
+			} catch (err: unknown) {
+				console.error(
+					`[pi-lean-portal] Failed to load Node plugin '${config.name}' (dir: '${config.dir}'): ${err instanceof Error ? err.message : String(err)}`,
+				);
+			}
+		} else if (detection.type === "python") {
+			// Python-based backend via JSON-RPC bridge
+			const bridgeConfig: PythonBridgeConfig = {
+				bridgeScript: detection.entryPoint,
+			};
+			// Merge any user-provided config overrides
+			if (config.config) {
+				const userConfig = config.config as Partial<PythonBridgeConfig>;
+				if (userConfig.pythonPath) bridgeConfig.pythonPath = userConfig.pythonPath;
+				if (userConfig.pythonArgs) bridgeConfig.pythonArgs = userConfig.pythonArgs;
+				if (userConfig.capabilities)
+					bridgeConfig.capabilities = userConfig.capabilities;
+				if (userConfig.transportTimeoutMs)
+					bridgeConfig.transportTimeoutMs = userConfig.transportTimeoutMs;
+			}
+			const adapter = new PythonPluginAdapter(config.name, bridgeConfig);
+			try {
+				pluginRegistry.register(adapter, config);
+			} catch (err) {
+				console.error(
+					`[pi-lean-portal] Failed to register Python plugin '${config.name}':`,
+					err,
+				);
+			}
+			adapter.init(config.config).catch((err: unknown) => {
+				console.error(
+					`[pi-lean-portal] Failed to init Python plugin '${config.name}':`,
+					err,
+				);
+			});
+		} else {
+			// Exhaustiveness guard — PluginType is currently "node" | "python"
+			const _exhaustive: never = detection.type;
+			console.warn(
+				`[pi-lean-portal] Plugin '${config.name}' has unknown type '${_exhaustive as string}'.`,
+			);
+		}
+	}
 }
 
 export default function (pi: ExtensionAPI) {
@@ -107,84 +184,16 @@ export default function (pi: ExtensionAPI) {
 	}
 
 	// ── Second pass: load and register plugins ───────────────────
-	// Node plugins register asynchronously (after dynamic import resolves).
-	// Python plugins register synchronously here.
-	// The pre-seeded ordering ensures all plugins keep their configured
-	// position regardless of when register() is called.
-	//
-	// Registration runs inside one async IIFE: node-plugin imports are
-	// awaited sequentially because concurrent dynamic imports of backends
-	// that share a module (e.g. both remote-attach backends importing
-	// playwright-base/remote-attach) race in the TS loader — the later
-	// caller can receive a partially-initialized module record and fail
-	// with "Class extends value undefined". The factory stays synchronous
-	// (pi invokes it that way); the IIFE serializes without changing its
-	// signature.
-	registrationPromise = (async () => {
-		for (const { detection, ...config } of validConfigs) {
-			if (detection.type === "node") {
-				// Node-based backend — dynamically import the detected plugin.
-				try {
-					const mod: any = await import(detection.entryPoint);
-					const PluginClass: new () => import("./core/plugin-api.js").BrowserPlugin =
-						mod.default;
-					if (!PluginClass || typeof PluginClass !== "function") {
-						throw new Error(
-							`Plugin '${config.name}' (${detection.entryPoint}) must export a default class implementing BrowserPlugin`,
-						);
-					}
-					const plugin = new PluginClass();
-					pluginRegistry.register(plugin, config);
-					plugin.init?.(config.config).catch((err: unknown) => {
-						console.error(
-							`[pi-lean-portal] Failed to init plugin '${config.name}':`,
-							err,
-						);
-					});
-				} catch (err: unknown) {
-					console.error(
-						`[pi-lean-portal] Failed to load Node plugin '${config.name}' (dir: '${config.dir}'): ${err instanceof Error ? err.message : String(err)}`,
-					);
-				}
-			} else if (detection.type === "python") {
-				// Python-based backend via JSON-RPC bridge
-				const bridgeConfig: PythonBridgeConfig = {
-					bridgeScript: detection.entryPoint,
-				};
-				// Merge any user-provided config overrides
-				if (config.config) {
-					const userConfig = config.config as Partial<PythonBridgeConfig>;
-					if (userConfig.pythonPath) bridgeConfig.pythonPath = userConfig.pythonPath;
-					if (userConfig.pythonArgs) bridgeConfig.pythonArgs = userConfig.pythonArgs;
-					if (userConfig.capabilities)
-						bridgeConfig.capabilities = userConfig.capabilities;
-					if (userConfig.transportTimeoutMs)
-						bridgeConfig.transportTimeoutMs = userConfig.transportTimeoutMs;
-				}
-				const adapter = new PythonPluginAdapter(config.name, bridgeConfig);
-				try {
-					pluginRegistry.register(adapter, config);
-				} catch (err) {
-					console.error(
-						`[pi-lean-portal] Failed to register Python plugin '${config.name}':`,
-						err,
-					);
-				}
-				adapter.init(config.config).catch((err: unknown) => {
-					console.error(
-						`[pi-lean-portal] Failed to init Python plugin '${config.name}':`,
-						err,
-					);
-				});
-			} else {
-				// Exhaustiveness guard — PluginType is currently "node" | "python"
-				const _exhaustive: never = detection.type;
-				console.warn(
-					`[pi-lean-portal] Plugin '${config.name}' has unknown type '${_exhaustive as string}'.`,
-				);
-			}
-		}
-	})();
+	// Node-plugin imports are awaited sequentially inside
+	// registerConfiguredPlugins(): concurrent dynamic imports of backends that
+	// share a module (e.g. both remote-attach backends importing
+	// playwright-base/remote-attach) race in the TS loader — the later caller
+	// can receive a partially-initialized module record and fail with "Class
+	// extends value undefined". The factory stays synchronous (pi invokes it
+	// that way); the async helper serializes without changing its signature.
+	// The pre-seeded ordering keeps the user's configured position regardless
+	// of when each register() lands.
+	registrationPromise = registerConfiguredPlugins(validConfigs);
 
 	// --- Register tools ---------------------------------------------
 	// Patch the browser-navigate strategy description with the actually

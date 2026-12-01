@@ -69,6 +69,61 @@ class TestParseLine:
         assert result.role == "menu-item"
         assert result.name == "Save"
 
+    def test_unescapes_escaped_quotes_in_name(self) -> None:
+        result = _parse_line('- link "say \\"hi\\" now"')
+        assert result is not None
+        assert result.name == 'say "hi" now'
+
+    def test_unescapes_escaped_backslash_in_name(self) -> None:
+        result = _parse_line('- button "C:\\\\path"')
+        assert result is not None
+        assert result.name == "C:\\path"
+
+    def test_unescapes_escaped_tab_in_name(self) -> None:
+        result = _parse_line('- textbox "Name:\\tJohn"')
+        assert result is not None
+        assert result.name == "Name:\tJohn"
+
+    def test_unescapes_unicode_control_char_escape_in_name(self) -> None:
+        result = _parse_line('- button "a\\u0001b"')
+        assert result is not None
+        assert result.name == "a\u0001b"
+
+    def test_unescapes_escaped_newline_in_name(self) -> None:
+        result = _parse_line('- link "two\\nlines"')
+        assert result is not None
+        assert result.name == "two\nlines"
+
+    def test_unwraps_single_quoted_key(self) -> None:
+        result = _parse_line("- 'button \"Issue #42\" [ref=e1]'")
+        assert result is not None
+        assert result.name == "Issue #42"
+        assert result.props == ["ref=e1"]
+
+    def test_keeps_brackets_inside_quoted_name(self) -> None:
+        result = _parse_line('- button "Learn more [beta]"')
+        assert result is not None
+        assert result.name == "Learn more [beta]"
+        assert result.props == []
+
+    def test_parses_trailing_props_after_quoted_name(self) -> None:
+        result = _parse_line('- checkbox "Remember me" [checked] [level=2]')
+        assert result is not None
+        assert result.name == "Remember me"
+        assert result.props == ["checked", "level=2"]
+
+    def test_parses_props_after_role_without_name(self) -> None:
+        result = _parse_line("- button [disabled]")
+        assert result is not None
+        assert result.name == ""
+        assert result.props == ["disabled"]
+
+    def test_keeps_brackets_in_colon_text_name(self) -> None:
+        result = _parse_line("- button : see [1] reference")
+        assert result is not None
+        assert result.name == "see [1] reference"
+        assert result.props == []
+
     def test_not_a_dash_line(self) -> None:
         assert _parse_line("  button") is None
 
@@ -79,13 +134,6 @@ class TestParseLine:
         # "- " with nothing after — no role, returns None
         result = _parse_line("- ")
         assert result is None
-
-    def test_name_with_escaped_quote(self) -> None:
-        # Playwright's aria snapshot does not produce escaped quotes.
-        # This is a known limitation of the current regex-based parser.
-        result = _parse_line('- button "Say \\"Hello\\""')
-        assert result is not None
-        assert result.role == "button"
 
 
 # ═════════════════════════════════════════════════════════════════════
@@ -149,6 +197,11 @@ class TestParseSnapshotSingle:
         assert result.count == 1
         assert "@e1" in result.text
         assert "🔗" in result.text
+
+    def test_renders_newline_containing_name_on_single_line(self) -> None:
+        snap = '- link "two\\nlines"'
+        result = parse_snapshot(snap)
+        assert len(result.text.split("\n")) == 1
 
 
 # ── Multiple elements, indentation, hierarchy ─────────────────────

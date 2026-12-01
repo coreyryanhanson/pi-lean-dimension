@@ -121,6 +121,22 @@
 
 ### Fixed
 
+- **`pi-lean-portal` — click/type works on elements whose accessible name
+  the parsers mis-read** — names with JSON escapes (`\"`, `\t`, `\uXXXX`),
+  brackets (`Learn more [beta]`), or characters that make Playwright wrap
+  the snapshot key in single quotes (`#`, `{}`) were mis-parsed: escapes
+  stayed literal, bracketed tails were stripped as props, or quoted keys
+  were dropped — in every case the `getByRole` locator missed and the
+  interaction timed out after 5 s. Parsers now JSON-decode names, parse in
+  emission order (role, quoted name, trailing props), and unwrap
+  single-quoted keys (Node + Python bridge).
+- **`pi-lean-portal` — node plugins no longer race at startup** — node
+  plugins were imported concurrently, and when two configured backends
+  shared a module the later import could receive a
+  partially-initialized module record and fail with `Class extends value
+  undefined`. Imports are now awaited sequentially; a superseded
+  registration run (`/resume`) stops instead of re-registering into the
+  cleared registry.
 - **`pi-lean-portal` — Camoufox evals no longer fail after a challenge-page
   settle** — a challenge page can settle-navigate between a snapshot and
   the next eval, destroying the `mw:` context (`Execution context was
