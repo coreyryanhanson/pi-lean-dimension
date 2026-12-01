@@ -798,6 +798,17 @@ interface SinkOutcome {
 
 type RequestOutcome = CollectOutcome | SinkOutcome;
 
+interface SingleGetArgs {
+	url: string;
+	headers: Record<string, string>;
+	/** Milliseconds for this request's abort timer (time-to-headers scope). */
+	timeoutMs: number;
+	dispatcher: Dispatcher;
+	/** Sink mode: return the live body stream un-collected, headers-only. */
+	sinkMode?: boolean | undefined;
+	signal?: AbortSignal | undefined;
+}
+
 /**
  * One GET request with its own abort timer. Returns status, parsed headers,
  * and — collect mode — the raw collected body, or — sink mode — the body
@@ -805,55 +816,36 @@ type RequestOutcome = CollectOutcome | SinkOutcome;
  * cleared on return, so it covers time-to-headers only; a multi-minute
  * body transfer must not die at the total timeout — mid-body stalls are
  * undici's bodyTimeout, not this timer). Redirects are NOT followed here —
- * the caller decides whether to follow and guard them.
+ * the caller decides whether to follow and guard them. The `RequestOutcome`
+ * union return is selected internally by `sinkMode`; mode-precise typing at
+ * the mode-static call sites is provided by the redirect loop's overloads.
  */
-function singleGet(
-	url: string,
-	reqHeaders: Record<string, string>,
-	timeoutMs: number,
-	dispatcher: Dispatcher,
-	sinkMode: true,
-	signal?: AbortSignal,
-): Promise<SinkOutcome>;
-function singleGet(
-	url: string,
-	reqHeaders: Record<string, string>,
-	timeoutMs: number,
-	dispatcher: Dispatcher,
-	sinkMode?: false,
-	signal?: AbortSignal,
-): Promise<CollectOutcome>;
-async function singleGet(
-	url: string,
-	reqHeaders: Record<string, string>,
-	timeoutMs: number,
-	dispatcher: Dispatcher,
-	sinkMode = false,
-	signal?: AbortSignal,
-): Promise<RequestOutcome> {
-	if (timeoutMs <= 0) throw new Error("Request timeout");
+async function singleGet(args: SingleGetArgs): Promise<RequestOutcome> {
+	if (args.timeoutMs <= 0) throw new Error("Request timeout");
 	const ac = new AbortController();
 	const timer = setTimeout(
 		() => ac.abort(new Error("Request timeout")),
-		timeoutMs,
+		args.timeoutMs,
 	);
 	// Compose the caller's cancellation signal with the timeout controller:
 	// either aborting kills the request (connect, redirect hops, and the
 	// mid-body stream alike — undici releases the socket).
-	const abortSignal = signal ? AbortSignal.any([ac.signal, signal]) : ac.signal;
+	const abortSignal = args.signal
+		? AbortSignal.any([ac.signal, args.signal])
+		: ac.signal;
 	try {
-		const resp = await request(url, {
+		const resp = await request(args.url, {
 			method: "GET",
-			headers: reqHeaders,
+			headers: args.headers,
 			signal: abortSignal,
-			dispatcher,
+			dispatcher: args.dispatcher,
 		});
 		// The redirect interceptor records the hop chain in context.history;
 		// its last entry is where the response actually came from. No history
 		// (no interceptor / no redirect) means the URL is unchanged.
 		const history = (resp.context as { history?: URL[] } | null)?.history;
-		const finalUrl = history?.at(-1) ? String(history.at(-1)) : url;
-		if (sinkMode) {
+		const finalUrl = history?.at(-1) ? String(history.at(-1)) : args.url;
+		if (args.sinkMode) {
 			// Headers-only: hand the body stream back un-collected. The timer's
 			// finally below runs on return — before the caller pipes — so the
 			// total timeout never governs the body transfer.
@@ -949,42 +941,42 @@ export function stripSecretQueryParams(
  * host. In sink mode each abandoned redirect hop's body is destroyed
  * before the loop continues — undici holds the socket otherwise.
  */
+interface RedirectLoopArgs {
+	url: string;
+	headers: Record<string, string>;
+	/** Run start (epoch ms from Date.now()) — each hop's remaining timeout. */
+	startTime: number;
+	timeoutMs: number;
+	guardHops: boolean;
+	/** Sink mode: return the final hop's live body stream un-collected. */
+	sinkMode?: boolean | undefined;
+	signal?: AbortSignal | undefined;
+	secretHeaderNames?: Set<string> | undefined;
+	secretQueryParamNames?: Set<string> | undefined;
+	redactPathSecret?: ((url: string) => string) | undefined;
+}
+
 function getWithGuardedRedirects(
-	url: string,
-	reqHeaders: Record<string, string>,
-	startTime: number,
-	timeoutMs: number,
-	guardHops: boolean,
-	sinkMode: true,
-	signal: AbortSignal | undefined,
-	secretHeaderNames?: Set<string>,
-	secretQueryParamNames?: Set<string>,
-	redactPathSecret?: (url: string) => string,
+	args: RedirectLoopArgs & { sinkMode: true },
 ): Promise<SinkOutcome>;
 function getWithGuardedRedirects(
-	url: string,
-	reqHeaders: Record<string, string>,
-	startTime: number,
-	timeoutMs: number,
-	guardHops: boolean,
-	sinkMode?: false,
-	signal?: AbortSignal,
-	secretHeaderNames?: Set<string>,
-	secretQueryParamNames?: Set<string>,
-	redactPathSecret?: (url: string) => string,
+	args: RedirectLoopArgs & { sinkMode?: false | undefined },
 ): Promise<CollectOutcome>;
 async function getWithGuardedRedirects(
-	url: string,
-	reqHeaders: Record<string, string>,
-	startTime: number,
-	timeoutMs: number,
-	guardHops: boolean,
-	sinkMode = false,
-	signal?: AbortSignal,
-	secretHeaderNames?: Set<string>,
-	secretQueryParamNames?: Set<string>,
-	redactPathSecret?: (url: string) => string,
+	args: RedirectLoopArgs,
 ): Promise<RequestOutcome> {
+	const {
+		url,
+		headers: reqHeaders,
+		startTime,
+		timeoutMs,
+		guardHops,
+		sinkMode,
+		signal,
+		secretHeaderNames,
+		secretQueryParamNames,
+		redactPathSecret,
+	} = args;
 	let current = url;
 	const originalHost = hostOf(url);
 	for (let hops = 0; hops <= MAX_REDIRECTS; hops++) {
@@ -1004,23 +996,14 @@ async function getWithGuardedRedirects(
 			if (redactPathSecret) hopUrl = redactPathSecret(hopUrl);
 		}
 		const remaining = timeoutMs - (Date.now() - startTime);
-		const res = sinkMode
-			? await singleGet(
-					hopUrl,
-					hopHeaders,
-					remaining,
-					noRedirectAgent,
-					true,
-					signal,
-				)
-			: await singleGet(
-					hopUrl,
-					hopHeaders,
-					remaining,
-					noRedirectAgent,
-					false,
-					signal,
-				);
+		const res = await singleGet({
+			url: hopUrl,
+			headers: hopHeaders,
+			timeoutMs: remaining,
+			dispatcher: noRedirectAgent,
+			sinkMode,
+			signal,
+		});
 		const isRedirect =
 			res.status >= 300 && res.status < 400 && res.status !== 304;
 		if (!isRedirect || hops === MAX_REDIRECTS) return res;
@@ -1170,18 +1153,18 @@ async function fetchToSink(
 		if (remaining <= 0) throw new Error("Request timeout");
 		let res: SinkOutcome;
 		try {
-			res = await getWithGuardedRedirects(
+			res = await getWithGuardedRedirects({
 				url,
-				reqHeaders,
+				headers: reqHeaders,
 				startTime,
-				timeout,
+				timeoutMs: timeout,
 				guardHops,
-				true,
-				opts.signal,
-				opts.secretHeaderNames,
-				opts.secretQueryParamNames,
-				opts.redactPathSecret,
-			);
+				sinkMode: true,
+				signal: opts.signal,
+				secretHeaderNames: opts.secretHeaderNames,
+				secretQueryParamNames: opts.secretQueryParamNames,
+				redactPathSecret: opts.redactPathSecret,
+			});
 		} catch (err) {
 			await retryOrThrow(err, attempt, maxRetries, opts.signal);
 			continue;
@@ -1315,26 +1298,33 @@ async function fetchCollect(
 
 		try {
 			const res = useLoop
-				? await getWithGuardedRedirects(
+				? await getWithGuardedRedirects({
 						url,
-						reqHeaders,
+						headers: reqHeaders,
 						startTime,
-						timeout,
+						timeoutMs: timeout,
 						guardHops,
-						false,
-						opts?.signal,
-						opts?.secretHeaderNames,
-						opts?.secretQueryParamNames,
-						opts?.redactPathSecret,
-					)
-				: await singleGet(
+						signal: opts?.signal,
+						secretHeaderNames: opts?.secretHeaderNames,
+						secretQueryParamNames: opts?.secretQueryParamNames,
+						redactPathSecret: opts?.redactPathSecret,
+					})
+				: await singleGet({
 						url,
-						reqHeaders,
-						remaining,
-						redirectAgent,
-						false,
-						opts?.signal,
-					);
+						headers: reqHeaders,
+						timeoutMs: remaining,
+						dispatcher: redirectAgent,
+						signal: opts?.signal,
+					});
+
+			// Neither branch runs sink mode here (no `sink` option was passed),
+			// so the outcome is always a collected body — but singleGet's union
+			// return can't prove that at the ternary. Defensive destroy keeps the
+			// impossible arm from holding the socket.
+			if (res.kind === "sink") {
+				destroyQuietly(res.bodyStream);
+				throw new Error("collect fetch received a stream outcome");
+			}
 
 			const {
 				status,
