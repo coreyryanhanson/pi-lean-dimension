@@ -5,10 +5,10 @@
  * and ends it, returning `body: ""`.
  *
  * Covers:
- *  - pre-dispatch destination checks: empty saveTo, missing parent dir,
+ *  - pre-dispatch destination checks: no saveTo (omitted and empty-string
+ *    inputs hit the same guard), missing parent dir,
  *    destination-is-a-directory, cap ≤ 0 (disk pressure) — each before any
- *    request is observed (the fully-missing-saveTo case is covered
- *    end-to-end by the google-drive axis test)
+ *    request is observed
  *  - write mechanics: unique per-run temp + rename observed (no `.part`
  *    leftover), relative saveTo against the pi process's cwd, two
  *    concurrent runs to one saveTo (both complete; last rename wins), a
@@ -230,14 +230,22 @@ function statfsFree(bytes: number): (path: string) => StatsFs {
 // ═══════════════════════════════════════════════════════════════════
 
 describe("download destination checks (pre-dispatch)", () => {
-	it("a declared download op with an empty saveTo → structured HelperError naming the param, before any request", async () => {
+	it("a download op with no saveTo (omitted or empty) → structured HelperError naming the param, before any request", async () => {
 		mockSinkFetch({ body: BINARY });
-		await expect(
-			restGet("https://fixture.test", DOWNLOAD_OP, { id: "1" }, GUIDE, {
-				saveTo: "",
-			}),
-		).rejects.toMatchObject({ field: "saveTo" });
-		expect(vi.mocked(fetchUrl)).not.toHaveBeenCalled();
+		for (const [opts, found] of [
+			[{}, "missing"],
+			[{ saveTo: "" }, "an empty string"],
+		] as const) {
+			await expect(
+				restGet("https://fixture.test", DOWNLOAD_OP, { id: "1" }, GUIDE, opts),
+			).rejects.toMatchObject({
+				name: "HelperError",
+				field: "saveTo",
+				found,
+				fix: "pass saveTo: <path>",
+			});
+			expect(vi.mocked(fetchUrl)).not.toHaveBeenCalled();
+		}
 	});
 
 	it("a missing parent directory → structured HelperError with the create-first fix, before any request", async () => {

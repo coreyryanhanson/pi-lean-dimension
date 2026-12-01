@@ -7,8 +7,6 @@
  *    `authorizeParams` pair — the mint-time refresh-token precondition);
  *  - `download: true` + `saveTo` → the body streams to the caller's file
  *    and the result is metadata (`file.path/bytes/contentType`);
- *  - a flagged op without `saveTo` → structured `HelperError` naming the
- *    param, before any request;
  *  - a sibling text op on the same guide stays inline — the download flag
  *    is per-op, not per-guide;
  *  - the download ops' omitted-`accept` parses to the star-slash-star
@@ -182,27 +180,6 @@ describe("google-drive download axis (mocked transport)", () => {
 		expect(opts.sink).toBeDefined();
 		// The bytes actually reached the caller's file.
 		expect(readFileSync(saveTo)).toEqual(BYTES);
-	});
-
-	it("a flagged download op without saveTo → structured HelperError naming the param, before any request", async () => {
-		mockSinkFetch({ mode: "binary" });
-
-		const { guides } = await setupRecipes(["google-drive"]);
-		const guide = guides["google-drive"]!;
-
-		await expect(
-			resolveOpForExecution(
-				guide,
-				findOp(guide, "filesDownload"),
-				"google-drive",
-				{ userParams: { fileId: "fid1" } },
-			),
-		).rejects.toMatchObject({
-			name: "HelperError",
-			field: "saveTo",
-			fix: "pass saveTo: <path>",
-		});
-		expect(vi.mocked(fetchUrl)).not.toHaveBeenCalled();
 	});
 
 	it("the sibling text op stays inline (JSON result, no file)", async () => {
