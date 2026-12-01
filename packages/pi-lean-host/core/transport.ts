@@ -817,8 +817,9 @@ interface SingleGetArgs {
  * body transfer must not die at the total timeout — mid-body stalls are
  * undici's bodyTimeout, not this timer). Redirects are NOT followed here —
  * the caller decides whether to follow and guard them. The `RequestOutcome`
- * union return is selected internally by `sinkMode`; mode-precise typing at
- * the mode-static call sites is provided by the redirect loop's overloads.
+ * union return is selected internally by `sinkMode`; the redirect loop's
+ * overloads give its sink/collect call sites precise types, and the one
+ * direct collect call (no loop) narrows the impossible sink arm defensively.
  */
 async function singleGet(args: SingleGetArgs): Promise<RequestOutcome> {
 	if (args.timeoutMs <= 0) throw new Error("Request timeout");
@@ -927,20 +928,6 @@ export function stripSecretQueryParams(
 	return changed ? u.toString() : url;
 }
 
-/**
- * Follow redirects manually. GET-only, so method is preserved across
- * 301/302/303/307/308 trivially. Returns the final response; a redirect to
- * a blocked host throws before it is fetched — but only when `guardHops`
- * is set: the guard's contract scopes it to server-supplied URLs and
- * auth-bearing requests (`guardRedirects || hasAuth`). Sink mode forces
- * this loop for hop-drain discipline WITHOUT extending the guard — a
- * credential-free download may follow a redirect to a private host exactly
- * as undici's auto-redirect would have. Store-injected secrets are
- * stripped on cross-domain hops unconditionally (a no-op on the empty
- * secret sets a no-auth call carries) so a key can't attach to a different
- * host. In sink mode each abandoned redirect hop's body is destroyed
- * before the loop continues — undici holds the socket otherwise.
- */
 interface RedirectLoopArgs {
 	url: string;
 	headers: Record<string, string>;
@@ -956,6 +943,22 @@ interface RedirectLoopArgs {
 	redactPathSecret?: ((url: string) => string) | undefined;
 }
 
+/**
+ * Follow redirects manually. GET-only, so method is preserved across
+ * 301/302/303/307/308 trivially. Returns the final response; a redirect to
+ * a blocked host throws before it is fetched — but only when `guardHops`
+ * is set: the guard's contract scopes it to server-supplied URLs and
+ * auth-bearing requests (`guardRedirects || hasAuth`). Sink mode forces
+ * this loop for hop-drain discipline WITHOUT extending the guard — a
+ * credential-free download may follow a redirect to a private host exactly
+ * as undici's auto-redirect would have. Store-injected secrets are
+ * stripped on cross-domain hops unconditionally (a no-op on the empty
+ * secret sets a no-auth call carries) so a key can't attach to a different
+ * host. In sink mode each abandoned redirect hop's body is destroyed
+ * before the loop continues — undici holds the socket otherwise. The two
+ * overloads keep mode-static call sites (sink vs collect) precisely typed
+ * while the single union-returning implementation runs either mode.
+ */
 function getWithGuardedRedirects(
 	args: RedirectLoopArgs & { sinkMode: true },
 ): Promise<SinkOutcome>;
