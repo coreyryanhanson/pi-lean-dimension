@@ -485,6 +485,100 @@ describe("sink mode — non-2xx excerpt", () => {
 	});
 });
 
+describe("abort signal (tool-call cancellation)", () => {
+	it("collect mode: aborting mid-request rejects before the timeout and releases the socket", async () => {
+		const srv = await startSinkServer(() => {
+			// Never respond — without a signal this call would hang out its
+			// full 30 s timeout.
+		});
+		try {
+			const ac = new AbortController();
+			const pending = fetchUrl(srv.url("/f"), { signal: ac.signal });
+			setTimeout(() => ac.abort(), 50);
+			const start = Date.now();
+			await expect(pending).rejects.toThrow();
+			expect(Date.now() - start).toBeLessThan(5_000); // not the timeout
+			// undici released the socket — the server saw the connection close.
+			await sleep(100);
+			expect(srv.socketCloses("/f")).toBe(1);
+		} finally {
+			await srv.stop();
+		}
+	});
+
+	it("sink mode: aborting mid-body rejects and releases the socket", async () => {
+		const srv = await startSinkServer((_req, res) => {
+			res.writeHead(200, { "content-type": "application/octet-stream" });
+			let i = 0;
+			const t = setInterval(() => {
+				if (res.destroyed) {
+					clearInterval(t);
+					return;
+				}
+				if (i++ > 100) {
+					clearInterval(t);
+					res.end(Buffer.alloc(100));
+					return;
+				}
+				res.write(Buffer.alloc(100));
+			}, 100);
+			res.socket?.on("close", () => clearInterval(t));
+		});
+		try {
+			const { sink } = makeMemSink();
+			const ac = new AbortController();
+			const pending = fetchUrl(srv.url("/f"), { sink, signal: ac.signal });
+			setTimeout(() => ac.abort(), 150); // mid-body
+			await expect(pending).rejects.toThrow();
+			await sleep(100);
+			expect(srv.socketCloses("/f")).toBe(1);
+		} finally {
+			await srv.stop();
+		}
+	});
+
+	it("an already-aborted signal rejects immediately, no request observed", async () => {
+		const srv = await startSinkServer((_req, res) => {
+			res.writeHead(200, { "content-type": "application/octet-stream" });
+			res.end("x");
+		});
+		try {
+			const ac = new AbortController();
+			ac.abort();
+			const { sink } = makeMemSink();
+			await expect(
+				fetchUrl(srv.url("/f"), { sink, signal: ac.signal }),
+			).rejects.toThrow();
+			expect(srv.requestCount("/f")).toBe(0);
+		} finally {
+			await srv.stop();
+		}
+	});
+
+	it("a cancel during a 429 backoff sleep is observed at the next attempt (sleep not preempted)", async () => {
+		const srv = await startSinkServer((_req, res) => {
+			res.writeHead(429, { "content-type": "text/plain" });
+			res.end("slow down");
+		});
+		try {
+			const ac = new AbortController();
+			const pending = fetchUrl(srv.url("/f"), { signal: ac.signal });
+			// Abort while the 1 s backoff sleep (attempt 0) is running.
+			setTimeout(() => ac.abort(), 200);
+			const start = Date.now();
+			await expect(pending).rejects.toThrow();
+			// The backoff sleep ran to completion (~1 s), then the next attempt
+			// observed the abort immediately — no full second fetch.
+			const elapsed = Date.now() - start;
+			expect(elapsed).toBeGreaterThanOrEqual(900);
+			expect(elapsed).toBeLessThan(3_000);
+			expect(srv.requestCount("/f")).toBeLessThan(2);
+		} finally {
+			await srv.stop();
+		}
+	});
+});
+
 describe("sink mode — terminal mid-body failure", () => {
 	it("a mid-body socket reset surfaces with exactly one request observed", async () => {
 		const srv = await startSinkServer((_req, res) => {

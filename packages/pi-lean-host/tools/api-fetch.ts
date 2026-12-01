@@ -94,7 +94,7 @@ export const apiFetchTool = defineTool({
 		),
 	}),
 
-	async execute(_toolCallId, params, _signal, _onUpdate, ctx) {
+	async execute(_toolCallId, params, signal, _onUpdate, ctx) {
 		const sessionKey = ctx?.sessionManager?.getSessionId?.() ?? "api-default";
 		const { domain, operation } = params as {
 			domain: string;
@@ -197,6 +197,9 @@ export const apiFetchTool = defineTool({
 			if (userParams) execOpts.userParams = userParams;
 			if (gatherAll !== undefined) execOpts.gatherAll = gatherAll;
 			if (fresh !== undefined) execOpts.fresh = fresh;
+			// pi's tool-call cancellation signal — previously discarded, which
+			// left a call uncancellable for up to its timeout.
+			if (signal) execOpts.signal = signal;
 			outcome = await resolveOpForExecution(guide, op, helperDirName, execOpts);
 		} catch (err) {
 			if (err instanceof HelperError) {

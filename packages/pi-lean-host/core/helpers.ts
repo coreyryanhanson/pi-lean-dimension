@@ -573,6 +573,9 @@ interface FetchWithOptsArgs {
 	hasQuerySecret?: boolean | undefined;
 	/** Injected query-secret names — redacted from every surfaced URL. */
 	secretQueryParamNames?: Set<string> | undefined;
+	/** Caller's abort signal (tool-call cancellation), forwarded to the
+	 *  transport's composed request signal. */
+	signal?: AbortSignal | undefined;
 	/** Path secrets present — cache-skip + guarded redirects. */
 	hasPathSecret?: boolean | undefined;
 	/** Redaction closure for cross-domain redirect hops. */
@@ -595,6 +598,7 @@ function fetchWithOpts(
 		opts.secretQueryParamNames = args.secretQueryParamNames;
 	if (args.hasPathSecret) opts.hasPathSecret = true;
 	if (args.redactPathSecret) opts.redactPathSecret = args.redactPathSecret;
+	if (args.signal) opts.signal = args.signal;
 	return fetchUrl(url, opts);
 }
 
@@ -786,6 +790,8 @@ export interface RestGetOptions extends SecretAuthOpts {
 	transformFn?: TransformFn | undefined;
 	/** Guide directory name — transform context domain / helper routing. */
 	dirName?: string | undefined;
+	/** Caller's abort signal (tool-call cancellation). */
+	signal?: AbortSignal | undefined;
 }
 
 /**
@@ -857,6 +863,7 @@ export async function restGet(
 		accept,
 		fresh: opts?.fresh,
 		fallbackCharset: shape.charset,
+		signal: opts?.signal,
 	});
 
 	// 7. Check HTTP status before attempting to parse the body.
@@ -920,6 +927,9 @@ export interface PaginateOptions extends SecretAuthOpts {
 	transformFn?: TransformFn | undefined;
 	/** Guide directory name — transform context domain / helper routing. */
 	dirName?: string | undefined;
+	/** Caller's abort signal (tool-call cancellation), honored by every
+	 *  page fetch — a cancelled walk stops at the in-flight page. */
+	signal?: AbortSignal | undefined;
 }
 
 /**
@@ -1127,6 +1137,7 @@ export async function paginate(
 			fresh: opts?.fresh,
 			guardRedirects: guardThisFetch,
 			fallbackCharset: shape.charset,
+			signal: opts?.signal,
 		});
 
 		// Check HTTP status before attempting to parse. Secret values scrubbed

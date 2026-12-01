@@ -55,6 +55,10 @@ export interface ResolveOpOptions {
 	fresh?: boolean;
 	/** paginate: bypass the nextLink SSRF guard (test hook only). */
 	skipSsrfGuard?: boolean;
+	/** Caller's abort signal (tool-call cancellation), threaded to the
+	 *  executors' fetches — a cancelled call aborts the in-flight request
+	 *  instead of waiting out its timeout. */
+	signal?: AbortSignal | undefined;
 }
 
 /** Store-injected auth opts, forwarded to the executor and reused by the
@@ -228,6 +232,7 @@ export async function resolveOpForExecution(
 			transformFn: transformFn ?? undefined,
 			dirName: helperDirName,
 			...(opts?.fresh === undefined ? {} : { fresh: opts.fresh }),
+			...(opts?.signal === undefined ? {} : { signal: opts.signal }),
 		});
 		return {
 			ok: true,
@@ -244,6 +249,7 @@ export async function resolveOpForExecution(
 			...(opts?.skipSsrfGuard ? { skipSsrfGuard: true } : {}),
 			...(opts?.gatherAll === undefined ? {} : { gatherAll: opts.gatherAll }),
 			...(opts?.fresh === undefined ? {} : { fresh: opts.fresh }),
+			...(opts?.signal === undefined ? {} : { signal: opts.signal }),
 			transformFn: transformFn ?? undefined,
 			dirName: helperDirName,
 		};

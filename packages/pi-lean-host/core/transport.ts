@@ -155,6 +155,12 @@ export interface FetchOptions {
 	 *  that serve e.g. ISO-8859-1 bytes without a charset parameter. An
 	 *  explicit header charset always takes precedence. */
 	fallbackCharset?: string;
+	/** Caller's abort signal (tool-call cancellation). Composed with the
+	 *  per-request timeout controller, so cancellation aborts connect,
+	 *  redirect hops, and the mid-body stream alike — undici releases the
+	 *  socket. Accepted in both modes: a cancelled collect-mode call was
+	 *  previously uncancellable for up to its full timeout. */
+	signal?: AbortSignal;
 }
 
 export interface FetchResult {
@@ -615,6 +621,7 @@ async function singleGet(
 	timeoutMs: number,
 	dispatcher: Dispatcher,
 	sinkMode = false,
+	signal?: AbortSignal,
 ): Promise<RequestOutcome> {
 	if (timeoutMs <= 0) throw new Error("Request timeout");
 	const ac = new AbortController();
@@ -622,11 +629,15 @@ async function singleGet(
 		() => ac.abort(new Error("Request timeout")),
 		timeoutMs,
 	);
+	// Compose the caller's cancellation signal with the timeout controller:
+	// either aborting kills the request (connect, redirect hops, and the
+	// mid-body stream alike — undici releases the socket).
+	const abortSignal = signal ? AbortSignal.any([ac.signal, signal]) : ac.signal;
 	try {
 		const resp = await request(url, {
 			method: "GET",
 			headers: reqHeaders,
-			signal: ac.signal,
+			signal: abortSignal,
 			dispatcher,
 		});
 		// The redirect interceptor records the hop chain in context.history;
@@ -735,6 +746,7 @@ async function getWithGuardedRedirects(
 	timeoutMs: number,
 	guardHops: boolean,
 	sinkMode: boolean,
+	signal: AbortSignal | undefined,
 	secretHeaderNames?: Set<string>,
 	secretQueryParamNames?: Set<string>,
 	redactPathSecret?: (url: string) => string,
@@ -764,6 +776,7 @@ async function getWithGuardedRedirects(
 			remaining,
 			noRedirectAgent,
 			sinkMode,
+			signal,
 		);
 		const isRedirect =
 			res.status >= 300 && res.status < 400 && res.status !== 304;
@@ -918,11 +931,19 @@ export async function fetchUrl(
 						timeout,
 						guardHops,
 						sinkMode,
+						opts?.signal,
 						opts?.secretHeaderNames,
 						opts?.secretQueryParamNames,
 						opts?.redactPathSecret,
 					)
-				: await singleGet(url, reqHeaders, remaining, redirectAgent, sinkMode);
+				: await singleGet(
+						url,
+						reqHeaders,
+						remaining,
+						redirectAgent,
+						sinkMode,
+						opts?.signal,
+					);
 
 			if (sinkMode) {
 				// ── sink mode: the try closes at headers ───────────
