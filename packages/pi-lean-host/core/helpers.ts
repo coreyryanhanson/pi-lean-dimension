@@ -49,6 +49,7 @@ import {
 	wireParamName,
 } from "./path-template.js";
 import type { TransformFn } from "./local-helpers.js"; // type-only — no runtime import (flat dependency direction)
+import { isDownloadClass } from "./api-guide-types.js";
 import type {
 	ApiGuide,
 	DateParamFormat,
@@ -1239,12 +1240,11 @@ export async function restGet(
 	// uses its charset.)
 	const shape = operation.parse ?? guide.responseShape;
 
-	// 6. Download arm — a declared download op, or any call with saveTo
-	// (explicit caller intent wins: saveTo present ⇒ the download arm runs
-	// and parse/errorPath/transform are skipped for this call, declared or
-	// not). saveTo is resolved here (relative ⇒ the pi process's cwd at
+	// 6. Download arm — a download-class call (isDownloadClass: a declared
+	// download op, or any call with saveTo — explicit caller intent wins).
+	// saveTo is resolved here (relative ⇒ the pi process's cwd at
 	// call time); the destination checks run inside the arm BEFORE dispatch.
-	if (operation.download === true || opts?.saveTo !== undefined) {
+	if (isDownloadClass(operation, opts?.saveTo)) {
 		if (opts?.saveTo === undefined || opts.saveTo === "") {
 			throw new HelperError(
 				"saveTo",

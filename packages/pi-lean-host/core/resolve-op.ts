@@ -37,7 +37,7 @@ import {
 	canonicalStoreDomain,
 	OAuthTokenMissingError,
 } from "./auth.js";
-import type { ApiGuide, ExecutorVia, Operation } from "./api-guide-types.js";
+import { isDownloadClass, type ApiGuide, type ExecutorVia, type Operation } from "./api-guide-types.js";
 
 // ═══════════════════════════════════════════════════════════════════
 // Types
@@ -146,11 +146,11 @@ export async function resolveOpForExecution(
 	//    dispatch; the executor owns the invocation + its try/catch (a throw
 	//    never escapes — it surfaces as a non-blocking transformWarning).
 	//    Skipped on a download-class call: the download arm skips the
-	//    transform by declaration (saveTo present or op.download) — loading
-	//    it would only produce the no-helper warning for a transform that
-	//    will never run. The local PRE-call helper (step 1) still runs: it
-	//    builds the params the download URL needs.
-	const downloadClass = op.download === true || opts?.saveTo !== undefined;
+	//    transform by declaration (isDownloadClass) — loading it would only
+	//    produce the no-helper warning for a transform that will never run.
+	//    The local PRE-call helper (step 1) still runs: it builds the params
+	//    the download URL needs.
+	const downloadClass = isDownloadClass(op, opts?.saveTo);
 	const transformFn =
 		op.transform === true && !downloadClass
 			? await loadTransform(helperDirName)

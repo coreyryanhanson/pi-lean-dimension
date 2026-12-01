@@ -19,6 +19,18 @@ import type { Guide } from "./guide-loader.js";
  */
 export const GATHER_ALL_MAX_FALLBACK = 1000;
 
+/** A download-class call: a declared `download: true` op, or any call with
+ *  `saveTo` (explicit caller intent wins — saveTo present ⇒ the download
+ *  arm runs and parse/errorPath/transform are skipped for this call).
+ *  The one definition used by both resolve-op (transform-load gate) and
+ *  the executor (arm dispatch). */
+export function isDownloadClass(
+	op: Operation,
+	saveTo?: string | undefined,
+): boolean {
+	return op.download === true || saveTo !== undefined;
+}
+
 /**
  * The schema version of the guide recipe format. Enforced by the hard gate:
  * a guide whose schemaVersion is stale (< current) fails to parse and routes
