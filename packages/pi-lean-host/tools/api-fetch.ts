@@ -222,8 +222,8 @@ export const apiFetchTool = defineTool({
 			if (gatherAll !== undefined) execOpts.gatherAll = gatherAll;
 			if (fresh !== undefined) execOpts.fresh = fresh;
 			if (saveTo !== undefined) execOpts.saveTo = saveTo;
-			// pi's tool-call cancellation signal — previously discarded, which
-			// left a call uncancellable for up to its timeout.
+			// pi's tool-call cancellation signal — aborting the call kills the
+			// in-flight request at every stage (connect, hops, body, backoff).
 			if (signal) execOpts.signal = signal;
 			outcome = await resolveOpForExecution(guide, op, helperDirName, execOpts);
 		} catch (err) {
@@ -508,10 +508,10 @@ function cutAtNewline(s: string, limit: number): number {
 function formatJsonSnippet(json: string, sessionKey: string): string {
 	const tooLarge = json.length > INLINE_LIMIT;
 	const cut = tooLarge ? cutAtNewline(json, INLINE_LIMIT) : json.length;
-	const snippet = tooLarge ? json.slice(0, cut) + "\n…" : json;
+	const snippet = tooLarge ? `${json.slice(0, cut)}\n…` : json;
 	if (!tooLarge) return snippet;
 	const spill = spillResponse(json, sessionKey);
-	return snippet + "\n" + formatSpillNotice(spill, json.length);
+	return `${snippet}\n${formatSpillNotice(spill, json.length)}`;
 }
 
 function formatResult(

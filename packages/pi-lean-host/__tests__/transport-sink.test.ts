@@ -453,8 +453,8 @@ describe("sink mode — non-2xx excerpt", () => {
 
 	it("decodes a WIRE-truncated gzipped error body (> 8 KB wire) instead of rendering mojibake", async () => {
 		// A poorly-compressible body so the WIRE gzip stream exceeds the
-		// excerpt cap — the truncated stream makes sync inflate throw, which
-		// used to fall back to rendering the raw gzip bytes.
+		// excerpt cap — the truncated stream makes sync inflate throw, and the
+		// decoder must fail past that instead of rendering the raw gzip bytes.
 		const noise = Buffer.from(randomBytes(600 * 1024)).toString("base64");
 		const page = Buffer.from(
 			JSON.stringify({ error: "upstream_failure", detail: noise }),

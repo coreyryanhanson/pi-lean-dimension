@@ -3,9 +3,8 @@
  *
  * Both api-probe and api-fetch (/api verify) hit the same real-world 403
  * reality: an authenticated-but-forbidden response whose body carries the
- * server's own reason. One classifier keeps the two paths from drifting —
- * probe used to surface the server message while fetch threw a bare status,
- * which made plan-gated 403s read as recipe bugs.
+ * server's own reason. One classifier keeps the two paths from drifting
+ * and keeps plan-gated 403s from reading as recipe bugs.
  */
 
 /** Structured "plan not authorized" signal — a 403 whose extracted reason

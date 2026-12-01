@@ -2085,8 +2085,8 @@ function validateOperation(
 	// declaring them together is a contradiction; a pagination block and
 	// gatherAllMax are paginate machinery with no walk to configure here
 	// (gatherAllMax is parser-read for any op today, so it is equally dead).
-	// Only newly dead combinations are refused — pre-existing tolerance for
-	// those keys on plain restGet ops is out of scope.
+	// Tolerance for these keys on plain restGet ops is deliberate — do not
+	// extend this refusal to them.
 	if (download === true) {
 		if (via !== "restGet") {
 			return fail(

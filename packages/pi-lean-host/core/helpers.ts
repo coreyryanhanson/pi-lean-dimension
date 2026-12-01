@@ -794,13 +794,12 @@ function buildExecutorEnv(
 }
 
 // ═══════════════════════════════════════════════════════════════════
-// ─────────── Download write layer (see section note below) ───────────
-// The executor owns the file; the transport never writes. This is the
-// plain download arm, the first of exactly two writers feeding the
-// transport's one shared decompress/count chain: a unique per-run temp
-// opened truncate, the transport pipes the body into it, and renameSync
-// lands it on the destination at stream end. A failed or interrupted
-// transfer never destroys a pre-existing file at the target path.
+// ─────────── Download write layer ───────────
+// The executor owns the file; the transport never writes. The download
+// arm writes a unique per-run temp, the transport pipes the body into
+// it through the shared decompress/count chain, and renameSync lands it
+// on the destination at stream end. A failed or interrupted transfer
+// never destroys a pre-existing file at the target path.
 
 /** Clamp for filesystems whose free-space report cannot be trusted
  *  (overlayfs and some container stacks over-report) — set above the

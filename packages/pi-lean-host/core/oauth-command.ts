@@ -558,8 +558,7 @@ const OMIT_SECRET = "(omit — PKCE public client)";
 
 /**
  * `/api oauth init <domain>` — provision a token WITHOUT an oauth2 guide.
- * The interactive grant's bootstrap previously required authoring a
- * throwaway draft guide first; the wizard dissolves that asymmetry with
+ * The wizard dissolves the author-a-draft-guide-first asymmetry with
  * client-credentials (which probe mint-on-demand already solved). The wizard collects flow facts (grant, tokenUrl, authorizeUrl,
  * store-NAME credentials) into a synthetic oauth2 auth and feeds the
  * EXISTING flow machinery (`mintAuthCodeToken` / `resolveAccessToken`) —
