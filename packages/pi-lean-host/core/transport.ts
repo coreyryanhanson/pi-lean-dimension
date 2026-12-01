@@ -32,7 +32,14 @@
 
 import { readFileSync } from "node:fs";
 import { request, Agent, interceptors, type Dispatcher } from "undici";
-import { gunzipSync, inflateRawSync, inflateSync } from "node:zlib";
+import {
+	createGunzip,
+	gunzipSync,
+	inflateRawSync,
+	inflateSync,
+} from "node:zlib";
+import { Transform, type Writable } from "node:stream";
+import { pipeline } from "node:stream/promises";
 import { ssrfGuard } from "./ssrf-guard.js";
 
 // User-Agent version tracks the package version (no release-script edit needed).
@@ -79,6 +86,19 @@ export interface FetchOptions {
 	maxRetries?: number;
 	/** Skip cache (force fresh fetch). */
 	fresh?: boolean;
+	/**
+	 * Sink-mode signal: a caller-supplied writable the response body is piped
+	 * into (download transfers — the executor layer opens the file and supplies
+	 * the writable; the transport never sees a path or owns a file). Absent
+	 * (collect mode, the default) = today's buffered behavior, byte for byte.
+	 * In sink mode: the request rides the manual redirect loop (intermediate
+	 * hop bodies are drained), the cache arms are all skipped, the abort timer
+	 * covers time-to-headers only, and the resolved result carries `bytes`
+	 * (decompressed size) with `body: ""` — nothing stream-like crosses this
+	 * public boundary; every abandoned body is destroy()ed by the transport,
+	 * the stream's sole owner.
+	 */
+	sink?: Writable;
 	/** SSRF-check each redirect target before following it. Use it for
 	 *  server-supplied URLs (paginate nextLink) — a malicious API can 302
 	 *  to an internal host, and when auth headers ship the Authorization
@@ -145,6 +165,9 @@ export interface FetchResult {
 	cached: boolean;
 	/** Final URL after redirects — present only when at least one hop occurred. */
 	finalUrl?: string;
+	/** Decompressed byte count — present only in sink mode (the body was piped
+	 *  into `opts.sink`, not collected; `body` is "" there). */
+	bytes?: number;
 }
 
 // ═══════════════════════════════════════════════════════════════════
@@ -360,6 +383,123 @@ function decompressBody(buf: Buffer, encoding: string | undefined): Buffer {
 	return buf;
 }
 
+/**
+ * Header-time refusal in sink mode: a response the pipe must not start on
+ * (unsupported Content-Encoding; — in a later change — an over-cap
+ * Content-Length). Thrown before any byte reaches the sink, inside the
+ * retry loop's try, so it is classified by fetchUrl's deny-list
+ * (non-transient — a refusal re-evaluated from headers alone can never
+ * succeed on retry). The download executor catches it and maps it to a
+ * structured HelperError; the transport itself never throws executor
+ * vocabulary.
+ */
+export class TransportRefusalError extends Error {
+	code: "contentEncoding" | "lengthOverCap";
+	constructor(
+		code: "contentEncoding" | "lengthOverCap",
+		message: string,
+	) {
+		super(message);
+		this.name = "TransportRefusalError";
+		this.code = code;
+	}
+}
+
+/**
+ * Pass-through byte counter — the download writers' count source. Counts
+ * the bytes flowing through the decompress chain, so `bytes` is the
+ * DECOMPRESSED size (legitimately different from the wire's
+ * Content-Length on a compressed transfer). A later change adds the
+ * executor-supplied effective-cap / byte-budget stop bounds; the counter
+ * is the one choke point both download writers feed through.
+ */
+class ByteCountingTransform extends Transform {
+	bytes = 0;
+	_transform(
+		chunk: Buffer,
+		_enc: BufferEncoding,
+		cb: (err?: Error | null, data?: Buffer) => void,
+	): void {
+		this.bytes += chunk.length;
+		cb(null, chunk);
+	}
+}
+
+/** Capped prefix collected from an abandoned non-2xx body — the
+ *  error-rendering excerpt (~8 KB, the error-body convention). */
+const EXCERPT_BYTES = 8 * 1024;
+
+/**
+ * Destroy an abandoned response body. Undici's body emits UND_ERR_ABORTED
+ * on the stream's error event when destroyed unconsumed — the destroy is
+ * deliberate (the transport is the stream's sole owner), so the error
+ * event is swallowed; an unhandled 'error' would crash the process.
+ */
+function destroyQuietly(
+	stream: Dispatcher.ResponseData["body"] | undefined | null,
+): void {
+	if (!stream) return;
+	stream.once("error", () => {});
+	stream.destroy();
+}
+
+/**
+ * Collect a bounded prefix of a response body, then destroy the stream —
+ * the transport is the body's sole owner and never leaves it abandoned.
+ * Used in sink mode for non-2xx responses: no pipe happens there, but the
+ * checkResponseStatus excerpt must still work, so the prefix is decoded
+ * by the caller with the negotiated charset.
+ */
+async function collectExcerpt(
+	body: Dispatcher.ResponseData["body"],
+	maxBytes: number = EXCERPT_BYTES,
+): Promise<Buffer> {
+	const chunks: Buffer[] = [];
+	let total = 0;
+	try {
+		for await (const chunk of body) {
+			const buf = Buffer.from(chunk);
+			chunks.push(buf);
+			total += buf.length;
+			if (total >= maxBytes) break;
+		}
+	} finally {
+		destroyQuietly(body);
+	}
+	return Buffer.concat(chunks);
+}
+
+/**
+ * Sink-mode pipe: run the response body through the shared
+ * decompress/count chain into the caller's writable, resolving with the
+ * decompressed byte count. Decode policy (fail-closed, sink-specific):
+ * gzip/x-gzip via createGunzip, identity/absent as the no-ops they are —
+ * any other Content-Encoding was already refused at header time by the
+ * caller (the pipe has no parse step to fail loudly, so pass-through of
+ * an undecodable body would be silent corruption).
+ *
+ * Called AFTER fetchUrl's retry loop has exited, outside its try: a
+ * mid-body error (socket reset, sink ENOSPC) surfaces past the
+ * transient-retry catch and is terminal — the stream is never re-issued
+ * into a partially written sink. pipeline() destroys every stream in the
+ * chain on error, including the sink.
+ */
+async function pipeBodyToSink(
+	bodyStream: Dispatcher.ResponseData["body"],
+	headers: Record<string, string>,
+	sink: Writable,
+): Promise<number> {
+	const counter = new ByteCountingTransform();
+	const enc = headers["content-encoding"]?.toLowerCase().trim();
+	const gunzip = enc === "gzip" || enc === "x-gzip" ? createGunzip() : null;
+	if (gunzip) {
+		await pipeline(bodyStream, gunzip, counter, sink);
+	} else {
+		await pipeline(bodyStream, counter, sink);
+	}
+	return counter.bytes;
+}
+
 function decodeBuffer(buf: Buffer, charset: string): string {
 	const cs = charset.toLowerCase().replace(/[^a-z0-9_-]/g, "");
 	if (cs === "utf-8" || cs === "utf8" || cs === "") {
@@ -447,21 +587,35 @@ export function waitForRetry(
 }
 
 /**
+ * One request outcome. Collect mode fills `rawBody` (the buffered,
+ * still-compressed body); sink mode fills `bodyStream` (the undici body
+ * stream, returned after headers — the caller pipes it into the sink or
+ * destroys it; it is never left abandoned).
+ */
+interface RequestOutcome {
+	status: number;
+	headers: Record<string, string>;
+	rawBody?: Buffer;
+	bodyStream?: Dispatcher.ResponseData["body"];
+	finalUrl: string;
+}
+
+/**
  * One GET request with its own abort timer. Returns status, parsed headers,
- * and the raw collected body. Redirects are NOT followed here — the caller
- * decides whether to follow and guard them.
+ * and — collect mode — the raw collected body, or — sink mode — the body
+ * stream itself, returned immediately after headers (the abort timer is
+ * cleared on return, so it covers time-to-headers only; a multi-minute
+ * body transfer must not die at the total timeout — mid-body stalls are
+ * undici's bodyTimeout, not this timer). Redirects are NOT followed here —
+ * the caller decides whether to follow and guard them.
  */
 async function singleGet(
 	url: string,
 	reqHeaders: Record<string, string>,
 	timeoutMs: number,
 	dispatcher: Dispatcher,
-): Promise<{
-	status: number;
-	headers: Record<string, string>;
-	rawBody: Buffer;
-	finalUrl: string;
-}> {
+	sinkMode = false,
+): Promise<RequestOutcome> {
 	if (timeoutMs <= 0) throw new Error("Request timeout");
 	const ac = new AbortController();
 	const timer = setTimeout(
@@ -479,11 +633,23 @@ async function singleGet(
 		// its last entry is where the response actually came from. No history
 		// (no interceptor / no redirect) means the URL is unchanged.
 		const history = (resp.context as { history?: URL[] } | null)?.history;
+		const finalUrl = history?.at(-1) ? String(history.at(-1)) : url;
+		if (sinkMode) {
+			// Headers-only: hand the body stream back un-collected. The timer's
+			// finally below runs on return — before the caller pipes — so the
+			// total timeout never governs the body transfer.
+			return {
+				status: resp.statusCode,
+				headers: parseHeaders(resp.headers),
+				bodyStream: resp.body,
+				finalUrl,
+			};
+		}
 		return {
 			status: resp.statusCode,
 			headers: parseHeaders(resp.headers),
 			rawBody: await collectBody(resp.body),
-			finalUrl: history?.at(-1) ? String(history.at(-1)) : url,
+			finalUrl,
 		};
 	} finally {
 		clearTimeout(timer);
@@ -549,27 +715,30 @@ export function stripSecretQueryParams(
 }
 
 /**
- * Follow redirects manually, SSRF-checking each target. Used for
- * server-supplied URLs (paginate nextLink) and — forced — any auth-bearing
- * request. GET-only, so method is preserved across 301/302/303/307/308
- * trivially. Returns the final response; a redirect to a blocked host
- * throws before it is fetched. Store-injected secrets are stripped on
- * cross-domain hops so a key can't attach to a different host.
+ * Follow redirects manually. GET-only, so method is preserved across
+ * 301/302/303/307/308 trivially. Returns the final response; a redirect to
+ * a blocked host throws before it is fetched — but only when `guardHops`
+ * is set: the guard's contract scopes it to server-supplied URLs and
+ * auth-bearing requests (`guardRedirects || hasAuth`). Sink mode forces
+ * this loop for hop-drain discipline WITHOUT extending the guard — a
+ * credential-free download may follow a redirect to a private host exactly
+ * as undici's auto-redirect would have. Store-injected secrets are
+ * stripped on cross-domain hops unconditionally (a no-op on the empty
+ * secret sets a no-auth call carries) so a key can't attach to a different
+ * host. In sink mode each abandoned redirect hop's body is destroyed
+ * before the loop continues — undici holds the socket otherwise.
  */
 async function getWithGuardedRedirects(
 	url: string,
 	reqHeaders: Record<string, string>,
 	startTime: number,
 	timeoutMs: number,
+	guardHops: boolean,
+	sinkMode: boolean,
 	secretHeaderNames?: Set<string>,
 	secretQueryParamNames?: Set<string>,
 	redactPathSecret?: (url: string) => string,
-): Promise<{
-	status: number;
-	headers: Record<string, string>;
-	rawBody: Buffer;
-	finalUrl: string;
-}> {
+): Promise<RequestOutcome> {
 	let current = url;
 	const originalHost = hostOf(url);
 	for (let hops = 0; hops <= MAX_REDIRECTS; hops++) {
@@ -589,22 +758,34 @@ async function getWithGuardedRedirects(
 			if (redactPathSecret) hopUrl = redactPathSecret(hopUrl);
 		}
 		const remaining = timeoutMs - (Date.now() - startTime);
-		const res = await singleGet(hopUrl, hopHeaders, remaining, noRedirectAgent);
+		const res = await singleGet(
+			hopUrl,
+			hopHeaders,
+			remaining,
+			noRedirectAgent,
+			sinkMode,
+		);
 		const isRedirect =
 			res.status >= 300 && res.status < 400 && res.status !== 304;
 		if (!isRedirect || hops === MAX_REDIRECTS) return res;
 		const loc = res.headers["location"];
 		if (!loc) return res; // redirect with no Location — return as-is
+		// This hop's body is abandoned — destroy it before continuing (in
+		// collect mode singleGet already consumed it; in sink mode the stream
+		// would otherwise hold the socket).
+		destroyQuietly(res.bodyStream);
 		// Resolve against hopUrl, not current — a relative redirect inherits
 		// the base's query string, and current still carries the secret params
 		// that were just stripped for this hop's fetch.
 		const next = new URL(loc, hopUrl).toString();
-		const guard = ssrfGuard(next);
-		if (!guard.ok) {
-			// Security-control failure is not transient — don't retry.
-			const err = new Error(`Redirect to blocked host: ${guard.reason}`);
-			err.name = "SsrfBlockedError";
-			throw err;
+		if (guardHops) {
+			const guard = ssrfGuard(next);
+			if (!guard.ok) {
+				// Security-control failure is not transient — don't retry.
+				const err = new Error(`Redirect to blocked host: ${guard.reason}`);
+				err.name = "SsrfBlockedError";
+				throw err;
+			}
 		}
 		current = next;
 	}
@@ -675,7 +856,7 @@ export async function fetchUrl(
 
 	// ── cache hit ───────────────────────────────────────────────
 	const key = cacheKey(url, opts);
-	if (!opts?.fresh && !hasAuth) {
+	if (!opts?.fresh && !hasAuth && !opts?.sink) {
 		const entry = cache.get(key);
 		if (entry && _now() < entry.expiresAt) {
 			return { status: 200, headers: {}, body: entry.body, cached: true };
@@ -696,7 +877,7 @@ export async function fetchUrl(
 	// 304's empty body as the response.
 	let revalidate: CacheEntry | undefined;
 
-	if (!opts?.fresh && !hasAuth) {
+	if (!opts?.fresh && !hasAuth && !opts?.sink) {
 		const entry = cache.get(key);
 		if (entry?.etag) {
 			reqHeaders["If-None-Match"] = entry.etag;
@@ -706,32 +887,110 @@ export async function fetchUrl(
 
 	const startTime = Date.now();
 
+	// Sink mode (download transfers): the caller supplied a writable, so the
+	// request rides the manual redirect loop — hop-drain discipline is
+	// enforceable only in code this module owns (undici's auto-redirect
+	// interceptor follows hops invisibly, leaving intermediate bodies
+	// undisposed) — and the cache arms are all skipped (a sink-mode response
+	// has no collected body: nothing to store, nothing to serve). Forcing
+	// the loop is a DRAIN decision, not a guard decision: the per-hop SSRF
+	// check keeps its own contract (server-supplied targets and
+	// auth-bearing requests) — a credential-free download that redirects to
+	// a private host follows it exactly as undici's auto-redirect would.
+	const sink = opts?.sink;
+	const sinkMode = sink !== undefined;
+	const useLoop = (opts?.guardRedirects ?? false) || hasAuth || sinkMode;
+	const guardHops = (opts?.guardRedirects ?? false) || hasAuth;
+
+	// The final 2xx hop of a sink-mode request, held for the post-loop pipe.
+	let sinkOutcome: RequestOutcome | undefined;
+
 	for (let attempt = 0; ; attempt++) {
 		const remaining = timeout - (Date.now() - startTime);
 		if (remaining <= 0) throw new Error("Request timeout");
 
 		try {
-			// Guarded redirects when explicitly requested (server-supplied
-			// nextLink) OR when the request is auth-bearing (hasAuth) — a keyed
-			// call is always SSRF-checked hop-by-hop and its secrets stripped on
-			// cross-domain redirects. Otherwise let undici auto-follow up to 5.
-			const useGuarded = (opts?.guardRedirects ?? false) || hasAuth;
-			const {
-				status,
-				headers: respHeaders,
-				rawBody,
-				finalUrl,
-			} = useGuarded
+			const res = useLoop
 				? await getWithGuardedRedirects(
 						url,
 						reqHeaders,
 						startTime,
 						timeout,
+						guardHops,
+						sinkMode,
 						opts?.secretHeaderNames,
 						opts?.secretQueryParamNames,
 						opts?.redactPathSecret,
 					)
-				: await singleGet(url, reqHeaders, remaining, redirectAgent);
+				: await singleGet(url, reqHeaders, remaining, redirectAgent, sinkMode);
+
+			if (sinkMode) {
+				// ── sink mode: the try closes at headers ───────────
+				// 429 is pre-body (status known at headers): destroy the
+				// abandoned attempt's body — undici holds the socket otherwise
+				// — then retry.
+				if (res.status === 429 && attempt < maxRetries) {
+					destroyQuietly(res.bodyStream);
+					const delay = waitForRetry(res.headers, attempt);
+					await new Promise((r) => setTimeout(r, delay));
+					continue;
+				}
+				// Explicit 2xx window — the transport's mechanical mirror of
+				// the executor's status gate: pipe only on 2xx, so a 304 or a
+				// terminal 3xx with no Location is never written to the sink.
+				if (res.status >= 200 && res.status < 300) {
+					// Header-time decode refusal — the pipe has no parse step
+					// to fail loudly, so an undecodable body must never start
+					// flowing (pass-through would be silent corruption: a br
+					// body written as "the file", bytes reporting the wrong
+					// length). Throws inside the try: the refusal is evaluated
+					// from headers alone and can never succeed on retry, so it
+					// rides the non-transient deny-list below.
+					const enc = res.headers["content-encoding"]
+						?.toLowerCase()
+						.trim();
+					if (
+						enc &&
+						enc !== "identity" &&
+						enc !== "gzip" &&
+						enc !== "x-gzip"
+					) {
+						destroyQuietly(res.bodyStream);
+						throw new TransportRefusalError(
+							"contentEncoding",
+							`Content-Encoding '${enc}' is not supported for downloads (supported: gzip, identity, none)`,
+						);
+					}
+					sinkOutcome = res;
+					break;
+				}
+				// Non-2xx: no pipe — collect the capped error excerpt (decoded
+				// with the negotiated charset so checkResponseStatus's
+				// rendering keeps its reason) and return it. The excerpt is a
+				// bounded collect like collectBody, so it stays inside the try.
+				const prefix = await collectExcerpt(res.bodyStream!);
+				const contentType = res.headers["content-type"] ?? "";
+				const charsetMatch = contentType.match(/charset\s*=\s*([^\s;]+)/i);
+				const charset =
+					charsetMatch?.[1] ?? opts?.fallbackCharset ?? "utf-8";
+				return {
+					status: res.status,
+					headers: res.headers,
+					body: decodeBuffer(
+						decompressBody(prefix, res.headers["content-encoding"]),
+						charset,
+					),
+					cached: false,
+					...(res.finalUrl === url ? {} : { finalUrl: res.finalUrl }),
+				};
+			}
+
+			const {
+				status,
+				headers: respHeaders,
+				rawBody,
+				finalUrl,
+			} = res;
 
 			// ── 304 Not Modified ────────────────────────────────
 			// Gated on !hasAuth like every other cache arm: a keyed request must
@@ -739,8 +998,9 @@ export async function fetchUrl(
 			// from a protocol-violating server that sends a spontaneous 304.
 			// Also gated on !fresh for the same reason: a fresh request must not
 			// receive a cached body, so an unsolicited 304 falls through to the
-			// status check instead.
-			if (status === 304 && !hasAuth && !opts?.fresh) {
+			// status check instead. !sink: a sink-mode response has no collected
+			// body to serve.
+			if (status === 304 && !hasAuth && !opts?.fresh && !opts?.sink) {
 				const entry = revalidate ?? cache.get(key);
 				if (entry) {
 					if (/no-store/i.test(respHeaders["cache-control"] ?? "")) {
@@ -780,11 +1040,11 @@ export async function fetchUrl(
 			const charsetMatch = contentType.match(/charset\s*=\s*([^\s;]+)/i);
 			const charset = charsetMatch?.[1] ?? opts?.fallbackCharset ?? "utf-8";
 			const body = decodeBuffer(
-				decompressBody(rawBody, respHeaders["content-encoding"]),
+				decompressBody(rawBody!, respHeaders["content-encoding"]),
 				charset,
 			);
 
-			if (status >= 200 && status < 300 && !hasAuth) {
+			if (status >= 200 && status < 300 && !hasAuth && !opts?.sink) {
 				const grantMs = effectiveGrant(respHeaders) ?? 0;
 				if (shouldStore(respHeaders, grantMs)) {
 					const entry: CacheEntry = {
@@ -808,12 +1068,13 @@ export async function fetchUrl(
 			};
 		} catch (err) {
 			const e = err instanceof Error ? err : new Error(String(err));
-			// Don't retry on timeout/abort, oversized bodies, or SSRF
-			// blocks — none are transient.
+			// Don't retry on timeout/abort, oversized bodies, SSRF blocks, or
+			// header-time refusals — none are transient.
 			const transient =
 				e.name !== "AbortError" &&
 				e.name !== "BodyTooLargeError" &&
 				e.name !== "SsrfBlockedError" &&
+				e.name !== "TransportRefusalError" &&
 				(e as NodeJS.ErrnoException).code !== "UND_ERR_ABORTED";
 			if (attempt < maxRetries && transient) {
 				const delay = Math.min(1000 * 2 ** attempt, 30_000);
@@ -823,4 +1084,28 @@ export async function fetchUrl(
 			throw e;
 		}
 	}
+
+	// Sink-mode 2xx: pipe after the retry loop, OUTSIDE its try — the
+	// placement that makes mid-body failure terminal. A pipe error caught
+	// inside the loop's catch would be classified transient and re-issued
+	// into the partially written sink (a spliced file renamed as success);
+	// here a mid-body reset, a sink ENOSPC, or any future stream error
+	// surfaces past the catch and is terminal without enumeration. The
+	// loop only exits via break/return/throw, so sinkOutcome is always set
+	// on the fall-through path (sinkMode 2xx break); the guard keeps the
+	// type-checker honest.
+	if (!sinkOutcome || !sink) throw new Error("unreachable: sink outcome missing");
+	const bytes = await pipeBodyToSink(
+		sinkOutcome.bodyStream!,
+		sinkOutcome.headers,
+		sink,
+	);
+	return {
+		status: sinkOutcome.status,
+		headers: sinkOutcome.headers,
+		body: "",
+		cached: false,
+		bytes,
+		...(sinkOutcome.finalUrl === url ? {} : { finalUrl: sinkOutcome.finalUrl }),
+	};
 }
