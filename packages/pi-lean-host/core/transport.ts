@@ -39,11 +39,13 @@ import { readFileSync } from "node:fs";
 import { request, Agent, interceptors, type Dispatcher } from "undici";
 import {
 	createGunzip,
+	createInflate,
+	createInflateRaw,
 	gunzipSync,
 	inflateRawSync,
 	inflateSync,
 } from "node:zlib";
-import { Transform, type Writable } from "node:stream";
+import { Readable, Transform, Writable } from "node:stream";
 import { pipeline } from "node:stream/promises";
 import { ssrfGuard } from "./ssrf-guard.js";
 
@@ -441,9 +443,9 @@ export class TransportRefusalError extends Error {
  *
  * `stop` is the run's stop bound: a cap destroys the pipe with
  * BodyTooLargeError (the executor's disk-pressure error class); a budget
- * stops CLEANLY with a typed BudgetReachedError the pipe resolves as a
- * pass (the verify probe's evidence signal — never surfaced as an
- * oversized-body failure).
+ * stops CLEANLY with a typed BudgetReachedError each consumer resolves as
+ * a pass (the verify probe's evidence signal, the error excerpt's stop —
+ * never surfaced as an oversized-body failure).
  */
 class BudgetReachedError extends Error {
 	constructor(public readonly bytes: number) {
@@ -540,6 +542,73 @@ async function collectExcerpt(
 		destroyQuietly(body);
 	}
 	return Buffer.concat(chunks);
+}
+
+/**
+ * Streaming decode of the truncated error excerpt. The excerpt is a WIRE
+ * prefix (collectExcerpt), so a compressed body is an incomplete stream:
+ * sync inflate throws on it and the raw bytes would render as mojibake —
+ * exactly when the error body is too large to fit the cap, the server's
+ * reason is lost. Streaming inflate recovers whatever the truncated input
+ * yields up to the last complete deflate block; the budget counter bounds
+ * the decompressed output (also capping a small-wire/large-body gzip
+ * bomb). An error after partial output is a pass — the excerpt is what
+ * reached the memory sink; zero output rethrows so the caller falls back
+ * to the raw prefix (a plain-text body behind a wrong Content-Encoding
+ * still renders its reason).
+ */
+async function inflateExcerpt(
+	prefix: Buffer,
+	make: () => Transform,
+): Promise<Buffer> {
+	const chunks: Buffer[] = [];
+	const counter = new ByteCountingTransform({
+		kind: "budget",
+		bytes: EXCERPT_BYTES,
+	});
+	const sink = new Writable({
+		write(chunk, _enc, cb) {
+			chunks.push(chunk);
+			cb();
+		},
+	});
+	try {
+		await pipeline(Readable.from([prefix]), make(), counter, sink);
+	} catch (err) {
+		if (chunks.length === 0) throw err;
+	}
+	return Buffer.concat(chunks);
+}
+
+/**
+ * Decode the sink-mode error excerpt like decompressBody would a complete
+ * body, tolerant of the truncation the excerpt cap introduces.
+ */
+async function decompressExcerpt(
+	prefix: Buffer,
+	encoding: string | undefined,
+): Promise<Buffer> {
+	const enc = encoding?.toLowerCase().trim();
+	if (!enc || enc === "identity") return prefix;
+	// Candidate decoders in decompressBody's sync order — deflate is
+	// ambiguous on the wire (zlib-wrapped vs raw), so try both.
+	const candidates =
+		enc === "gzip" || enc === "x-gzip"
+			? [createGunzip]
+			: enc === "deflate"
+				? [createInflate, createInflateRaw]
+				: [];
+	for (const make of candidates) {
+		try {
+			// Success returns even when empty — a valid empty body is not a
+			// fallback signal. Only a decoder that threw with zero output
+			// falls through to the next candidate, then the raw prefix.
+			return await inflateExcerpt(prefix, make);
+		} catch {
+			// next candidate, then the raw fallback
+		}
+	}
+	return prefix;
 }
 
 /**
@@ -1184,7 +1253,7 @@ async function fetchToSink(
 			status: res.status,
 			headers: res.headers,
 			body: decodeBuffer(
-				decompressBody(prefix, res.headers["content-encoding"]),
+				await decompressExcerpt(prefix, res.headers["content-encoding"]),
 				charset,
 			),
 			cached: false,

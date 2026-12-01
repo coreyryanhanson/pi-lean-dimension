@@ -36,6 +36,7 @@ import {
 } from "node:http";
 import { Writable } from "node:stream";
 import { gzipSync } from "node:zlib";
+import { randomBytes } from "node:crypto";
 
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 
@@ -453,6 +454,92 @@ describe("sink mode — non-2xx excerpt", () => {
 			const r = await fetchUrl(srv.url("/f"), { sink });
 			expect(r.status).toBe(403);
 			expect(JSON.parse(r.body)).toEqual({ error: "plan gated" });
+		} finally {
+			await srv.stop();
+		}
+	});
+
+	it("decodes a WIRE-truncated gzipped error body (> 8 KB wire) instead of rendering mojibake", async () => {
+		// A poorly-compressible body so the WIRE gzip stream exceeds the
+		// excerpt cap — the truncated stream makes sync inflate throw, which
+		// used to fall back to rendering the raw gzip bytes.
+		const noise = Buffer.from(randomBytes(600 * 1024)).toString("base64");
+		const page = Buffer.from(
+			JSON.stringify({ error: "upstream_failure", detail: noise }),
+		);
+		const gz = gzipSync(page);
+		expect(gz.length).toBeGreaterThan(8 * 1024);
+		const srv = await startSinkServer((_req, res) => {
+			res.writeHead(503, {
+				"content-type": "application/json",
+				"content-encoding": "gzip",
+			});
+			res.end(gz);
+		});
+		try {
+			const { sink } = makeMemSink();
+			const r = await fetchUrl(srv.url("/f"), { sink });
+			expect(r.status).toBe(503);
+			// The streaming decoder recovered the decompressed prefix, capped
+			// at the excerpt budget — real text, no replacement chars.
+			expect(r.body).toBe(page.toString("utf-8").slice(0, 8 * 1024));
+		} finally {
+			await srv.stop();
+		}
+	});
+
+	it("a plain-text error body behind a wrong Content-Encoding still renders (raw fallback)", async () => {
+		const srv = await startSinkServer((_req, res) => {
+			res.writeHead(500, {
+				"content-type": "text/plain",
+				"content-encoding": "gzip", // server lies
+			});
+			res.end("backend exploded: disk full");
+		});
+		try {
+			const { sink } = makeMemSink();
+			const r = await fetchUrl(srv.url("/f"), { sink });
+			expect(r.status).toBe(500);
+			expect(r.body).toBe("backend exploded: disk full");
+		} finally {
+			await srv.stop();
+		}
+	});
+
+	it("the excerpt budget caps DEcompressed output (small wire, large body)", async () => {
+		// 2 MB of zeros gzips to a few KB of wire — fits the cap, but the
+		// decompressed size must not reach memory unbounded.
+		const srv = await startSinkServer((_req, res) => {
+			res.writeHead(500, {
+				"content-type": "text/plain",
+				"content-encoding": "gzip",
+			});
+			res.end(gzipSync(Buffer.alloc(2 * 1024 * 1024, 0x61)));
+		});
+		try {
+			const { sink } = makeMemSink();
+			const r = await fetchUrl(srv.url("/f"), { sink });
+			expect(r.status).toBe(500);
+			expect(r.body.length).toBe(8 * 1024);
+			expect(r.body).not.toContain("\uFFFD");
+		} finally {
+			await srv.stop();
+		}
+	});
+
+	it("a valid EMPTY gzip error body decodes to an empty excerpt — success is not a fallback signal", async () => {
+		const srv = await startSinkServer((_req, res) => {
+			res.writeHead(500, {
+				"content-type": "text/plain",
+				"content-encoding": "gzip",
+			});
+			res.end(gzipSync(Buffer.alloc(0)));
+		});
+		try {
+			const { sink } = makeMemSink();
+			const r = await fetchUrl(srv.url("/f"), { sink });
+			expect(r.status).toBe(500);
+			expect(r.body).toBe("");
 		} finally {
 			await srv.stop();
 		}
