@@ -368,6 +368,9 @@ export const apiFetchTool = defineTool({
 				text += `\n⚠ gatherAll ignored — ${operation} is not paginated (via: restGet).`;
 			}
 			if (authFooter) text += `\n${authFooter}`;
+			if (r.finalUrl !== undefined) {
+				text += `\n${formatRequestLine("GET", r.finalUrl)}`;
+			}
 			if (r.cached === true)
 				text += `\n⏱ cache-served (hit or 304-validated) — pass fresh: true to force a full refetch`;
 			return {
@@ -377,6 +380,7 @@ export const apiFetchTool = defineTool({
 					operation,
 					shortName: guide.shortName,
 					via: "restGet",
+					...(r.finalUrl === undefined ? {} : { finalUrl: r.finalUrl }),
 					request: { method: "GET", url: r.url, params: r.params },
 					...(r.cached === true ? { cached: true } : {}),
 					// Output-channel audit: drop response headers that echo a known

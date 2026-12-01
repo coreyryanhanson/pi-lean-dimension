@@ -105,8 +105,9 @@ export interface RestGetResult {
 	 *  its decompressed size. `data` stays undefined on these results — the
 	 *  body went to disk, never into context. */
 	file?: { path: string; bytes: number; contentType: string };
-	/** Final URL after redirects (a download often lands after one — Drive →
-	 *  *.googleusercontent.com). Redacted through both channels. */
+	/** Final URL after redirects — present only when the response landed on
+	 *  a URL other than the requested one (e.g. a version walk or a Drive →
+	 *  *.googleusercontent.com hop). Redacted through both channels. */
 	finalUrl?: string;
 	/** Download-specific warning — e.g. a 2xx whose content-type is JSON-ish
 	 *  (an API response written as if it were the file). Separate from
@@ -1292,6 +1293,15 @@ export async function restGet(
 		headers: result.headers,
 		url,
 		params: query,
+		...(result.finalUrl === undefined
+			? {}
+			: {
+					finalUrl: redactSurfacedUrl(
+						result.finalUrl,
+						secretParamNames,
+						pathValues,
+					),
+				}),
 		...(transformWarning === undefined ? {} : { transformWarning }),
 		...(result.cached ? { cached: true } : {}),
 	};

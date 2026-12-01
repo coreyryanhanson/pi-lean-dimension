@@ -275,6 +275,32 @@ describe("grant-based caching", () => {
 		}
 	});
 
+	it("a redirected response keeps finalUrl on a later cache hit", async () => {
+		const srv = await startCacheServer((_n, _inm, reqUrl) => {
+			if (reqUrl === "/redir-cache") {
+				return { status: 302, headers: { location: "/target" } };
+			}
+			return {
+				status: 200,
+				headers: { "cache-control": "max-age=10" },
+				body: JSON.stringify({ at: "target" }),
+			};
+		});
+		try {
+			atClock(0);
+			const url = `http://127.0.0.1:${srv.port}/redir-cache`;
+			const r1 = await fetchUrl(url);
+			expect(r1.cached).toBe(false);
+			expect(r1.finalUrl).toBe(`http://127.0.0.1:${srv.port}/target`);
+			const r2 = await fetchUrl(url);
+			expect(r2.cached).toBe(true);
+			expect(r2.finalUrl).toBe(r1.finalUrl);
+			expect(srv.requestCount()).toBe(2);
+		} finally {
+			await stopCacheServer(srv);
+		}
+	});
+
 	it("ETag without Cache-Control: never stale; 304 reuses body (cached), 200 replaces it", async () => {
 		const srv = await startCacheServer((n, inm) => {
 			if (n > 1 && inm === '"v1"') {

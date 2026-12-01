@@ -1419,6 +1419,9 @@ operations:
     via: restGet
     path: /redirect
     download: true
+  - name: redirJsonOp
+    via: restGet
+    path: /redirect-json
   - name: queryOp
     via: restGet
     path: /query
@@ -1456,6 +1459,16 @@ Prose.
 			if (pathname === "/redirect") {
 				res.writeHead(302, { Location: "/file.bin" });
 				res.end();
+				return;
+			}
+			if (pathname === "/redirect-json") {
+				res.writeHead(302, { Location: "/json-body" });
+				res.end();
+				return;
+			}
+			if (pathname === "/json-body") {
+				res.writeHead(200, { "Content-Type": "application/json" });
+				res.end(JSON.stringify({ ok: true }));
 				return;
 			}
 			if (pathname === "/query") {
@@ -1532,6 +1545,15 @@ Prose.
 		const body = readFileSync(dest, "utf-8");
 		expect(body).toContain("extra=yes");
 		expect(body).not.toContain("saveTo");
+	});
+
+	it("a redirected non-download restGet surfaces finalUrl in text and details", async () => {
+		const r = (await callDl({
+			domain: "dl.test",
+			operation: "redirJsonOp",
+		})) as any;
+		expect(String(r.details.finalUrl)).toContain("/json-body");
+		expect(contentText(r)).toContain("/json-body");
 	});
 
 	it("a redirected download surfaces details.finalUrl", async () => {

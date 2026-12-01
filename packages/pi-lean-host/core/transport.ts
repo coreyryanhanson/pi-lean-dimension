@@ -217,6 +217,9 @@ interface CacheEntry {
 	 *  revalidate-only when the 304 carries no max-age; because it is
 	 *  re-stamped, a `no-cache` 304's 0 grant survives later bare 304s. */
 	grantMs: number;
+	/** Final URL of the request that populated the entry — preserved so a
+	 *  cache-served response surfaces the same redirect the live fetch did. */
+	finalUrl?: string;
 }
 
 const DEFAULT_TIMEOUT = 30_000;
@@ -1266,9 +1269,15 @@ async function fetchCollect(
 	// ── cache hit ───────────────────────────────────────────────
 	if (!opts?.fresh && !hasAuth) {
 		const entry = cache.get(key);
-		if (entry && _now() < entry.expiresAt) {
-			return { status: 200, headers: {}, body: entry.body, cached: true };
-		}
+			if (entry && _now() < entry.expiresAt) {
+				return {
+					status: 200,
+					headers: {},
+					body: entry.body,
+					cached: true,
+					...(entry.finalUrl === undefined ? {} : { finalUrl: entry.finalUrl }),
+				};
+			}
 	}
 
 	// The entry being revalidated, captured at If-None-Match time. The 304
@@ -1384,6 +1393,7 @@ async function fetchCollect(
 					};
 					const etag = respHeaders["etag"];
 					if (etag) entry.etag = etag;
+					if (finalUrl !== url) entry.finalUrl = finalUrl;
 					evictCacheIfNeeded();
 					cache.set(key, entry);
 				}
