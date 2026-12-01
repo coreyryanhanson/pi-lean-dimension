@@ -934,20 +934,21 @@ async function downloadRestGet(args: DownloadArmArgs): Promise<RestGetResult> {
 			url,
 		);
 	}
+	let destIsDir = false;
 	try {
-		if (statSync(args.saveTo).isDirectory()) {
-			throw new HelperError(
-				"saveTo",
-				`saveTo is an existing directory: ${args.saveTo}`,
-				"a file path",
-				"destination is a directory",
-				"pass a file path, not a directory",
-				url,
-			);
-		}
-	} catch (err) {
-		if (err instanceof HelperError) throw err;
+		destIsDir = statSync(args.saveTo).isDirectory();
+	} catch {
 		// absent destination → created by the open below
+	}
+	if (destIsDir) {
+		throw new HelperError(
+			"saveTo",
+			`saveTo is an existing directory: ${args.saveTo}`,
+			"a file path",
+			"destination is a directory",
+			"pass a file path, not a directory",
+			url,
+		);
 	}
 	let stop: StopBound;
 	if (args.byteBudget === undefined) {

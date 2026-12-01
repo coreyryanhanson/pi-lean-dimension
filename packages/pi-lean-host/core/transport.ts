@@ -1138,12 +1138,12 @@ async function fetchToSink(
 			// refusal: an oversized target is refused before any byte is
 			// written, never discovered after tens of gigabytes are already on
 			// disk. Skipped when the body is actually compressed (gzip/x-gzip —
-			// the wire length is then not the decompressed size; identity and
-			// absence keep the preflight, the counting Transform remains the
-			// sole enforcement point otherwise) and for a budget run (a
-			// budgeted probe is intentionally partial).
+			// the wire length is then not the decompressed size); identity and
+			// absence keep the preflight, and the counting Transform remains
+			// the sole enforcement point for the skipped cases. Also skipped
+			// for a budget run (a budgeted probe is intentionally partial).
 			const clRaw = res.headers["content-length"];
-			const clBytes = clRaw !== undefined ? Number(clRaw) : NaN;
+			const clBytes = clRaw === undefined ? NaN : Number(clRaw);
 			if (
 				stop?.kind === "cap" &&
 				(!enc || enc === "identity") &&
