@@ -852,7 +852,7 @@ describe("/api verify — download budget probe", () => {
 	function mockBudgetFetch(): void {
 		vi.mocked(fetchUrl).mockImplementation(async (_url, opts: any) => {
 			if (opts?.sink) {
-				const budget = opts.byteBudget ?? Infinity;
+				const budget = opts.stop?.bytes ?? Infinity;
 				const chunk = Buffer.alloc(Math.min(budget, 4096), 7);
 				const sliced = chunk.subarray(0, Math.min(chunk.length, budget));
 				await new Promise<void>((resolve, reject) => {
@@ -888,10 +888,9 @@ describe("/api verify — download budget probe", () => {
 		expect(text).toContain("4,096 bytes (restGet)");
 		expect(text).toContain("stamped verified");
 		// The probe is bounded — the verify call site passed the budget and
-		// a fresh temp saveTo, never the cap.
+		// a fresh temp saveTo; the executor resolved it into a budget stop.
 		const call = vi.mocked(fetchUrl).mock.calls.at(-1)!;
-		expect((call[1] as any)?.byteBudget).toBe(1024 * 1024);
-		expect((call[1] as any)?.byteCap).toBeUndefined();
+		expect((call[1] as any)?.stop).toEqual({ bytes: 1024 * 1024, kind: "budget" });
 		// The transport never sees a path — the executor supplies the sink
 		// over the probe temp; the writable's path is the temp location.
 		const sinkPath = ((call[1] as any)?.sink as { path?: string })?.path ?? "";

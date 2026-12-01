@@ -532,7 +532,7 @@ describe("download refusal mapping", () => {
 // ═══════════════════════════════════════════════════════════════════
 
 describe("download cap / budget supply", () => {
-	it("the effective cap is computed from statfs and passed as byteCap", async () => {
+	it("the effective cap is computed from statfs and passed as a cap stop bound", async () => {
 		mockSinkFetch({ body: BINARY });
 		// free = 300 MiB → cap = min(300 MiB − 256 MiB, 8 GiB) = 44 MiB
 		_setStatfsForTest(statfsFree(300 * 1024 * 1024));
@@ -541,7 +541,7 @@ describe("download cap / budget supply", () => {
 			saveTo: dest,
 		});
 		const call = vi.mocked(fetchUrl).mock.calls.at(-1)!;
-		expect(call[1]?.byteCap).toBe(44 * 1024 * 1024);
+		expect(call[1]?.stop).toEqual({ bytes: 44 * 1024 * 1024, kind: "cap" });
 	});
 
 	it("a throwing statfs falls back to the MAX_DOWNLOAD_BYTES clamp", async () => {
@@ -554,10 +554,10 @@ describe("download cap / budget supply", () => {
 			saveTo: dest,
 		});
 		const call = vi.mocked(fetchUrl).mock.calls.at(-1)!;
-		expect(call[1]?.byteCap).toBe(8 * 1024 * 1024 * 1024);
+		expect(call[1]?.stop).toEqual({ bytes: 8 * 1024 * 1024 * 1024, kind: "cap" });
 	});
 
-	it("a byteBudget run replaces the cap: byteBudget is passed and byteCap is not", async () => {
+	it("a byteBudget run resolves the stop bound as a budget, not a cap", async () => {
 		mockSinkFetch({ body: BINARY });
 		_setStatfsForTest(statfsFree(300 * 1024 * 1024)); // would yield a 44 MiB cap
 		const dest = saveToPath("out.bin");
@@ -572,8 +572,7 @@ describe("download cap / budget supply", () => {
 			},
 		);
 		const call = vi.mocked(fetchUrl).mock.calls.at(-1)!;
-		expect(call[1]?.byteBudget).toBe(4);
-		expect(call[1]?.byteCap).toBeUndefined();
+		expect(call[1]?.stop).toEqual({ bytes: 4, kind: "budget" });
 		// The whole body is under the budget, so the full count lands.
 		expect(r.file?.bytes).toBe(BINARY.length);
 	});

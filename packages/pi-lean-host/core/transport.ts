@@ -82,6 +82,12 @@ const MAX_REDIRECTS = 5;
 // Types
 // ═══════════════════════════════════════════════════════════════════
 
+/** The single stop bound for a sink-mode transfer (see FetchOptions.stop). */
+export interface StopBound {
+	bytes: number;
+	kind: "cap" | "budget";
+}
+
 export interface FetchOptions {
 	/** Request timeout in ms (default: 30_000). */
 	timeout?: number;
@@ -166,22 +172,19 @@ export interface FetchOptions {
 	 *  socket. Accepted in both modes: a cancelled collect-mode call was
 	 *  previously uncancellable for up to its full timeout. */
 	signal?: AbortSignal;
-	/** Executor-supplied effective download cap (free-disk-derived), enforced
-	 *  in sink mode only: the counting Transform destroys the pipe with
-	 *  BodyTooLargeError past it, and a Content-Length preflight refuses at
-	 *  header time (TransportRefusalError, code "lengthOverCap") when the
-	 *  declared wire length already exceeds it — before any byte is written.
-	 *  The preflight is skipped when Content-Encoding is present (the wire
-	 *  length is then not the decompressed size) or when a byteBudget is set
-	 *  (a budgeted run is intentionally partial — the budget replaces the cap
-	 *  as this run's stop bound). Absent = no cap (collect mode never
-	 *  consults one). */
-	byteCap?: number;
-	/** Byte-budget stop bound (the /api verify download probe): in sink mode
-	 *  the counting Transform stops CLEANLY once this many bytes have flowed
-	 *  — a pass signal, never BodyTooLargeError — and both the Content-Length
-	 *  preflight and the cap are skipped for the run. */
-	byteBudget?: number;
+	/** The run's single stop bound (sink mode; resolved by the executor).
+	 *  A `cap` — the free-disk-derived download ceiling — destroys the pipe
+	 *  with BodyTooLargeError past it, and a Content-Length preflight
+	 *  refuses at header time (TransportRefusalError, code "lengthOverCap")
+	 *  when the declared wire length already exceeds it — before any byte
+	 *  is written; the preflight is skipped when Content-Encoding is
+	 *  present (the wire length is then not the decompressed size — the
+	 *  counting Transform remains the sole enforcement point). A `budget`
+	 *  (the /api verify download probe) stops CLEANLY at `bytes` — a pass
+	 *  signal, never BodyTooLargeError — and no preflight runs (a budgeted
+	 *  probe is intentionally partial). Absent = no stop bound (collect
+	 *  mode never consults one). */
+	stop?: StopBound;
 }
 
 export interface FetchResult {
@@ -371,7 +374,7 @@ async function collectBody(
 		total += chunk.length;
 		if (total > MAX_BODY_BYTES) {
 			const err = new Error(`Response body exceeded ${MAX_BODY_BYTES} bytes`);
-			err.name = "BodyTooLargeError"; // checked by fetchUrl retry logic
+			err.name = "BodyTooLargeError"; // non-transient in the fetch retry catch
 			throw err;
 		}
 		chunks.push(Buffer.from(chunk));
@@ -413,12 +416,10 @@ function decompressBody(buf: Buffer, encoding: string | undefined): Buffer {
 /**
  * Header-time refusal in sink mode: a response the pipe must not start on
  * (unsupported Content-Encoding, or an over-cap Content-Length). Thrown
- * before any byte reaches the sink, inside the retry loop's try, so it is
- * classified by fetchUrl's deny-list
- * (non-transient — a refusal re-evaluated from headers alone can never
- * succeed on retry). The download executor catches it and maps it to a
- * structured HelperError; the transport itself never throws executor
- * vocabulary.
+ * before any byte reaches the sink, past the retry catch — never retried
+ * (a refusal re-evaluated from headers alone can never succeed). The
+ * download executor catches it and maps it to a structured HelperError;
+ * the transport itself never throws executor vocabulary.
  */
 export class TransportRefusalError extends Error {
 	code: "contentEncoding" | "lengthOverCap";
@@ -433,11 +434,10 @@ export class TransportRefusalError extends Error {
 }
 
 /**
- * Pass-through byte counter — the download writers' count source. Counts
+ * Pass-through byte counter — the download arm's byte-count source. Counts
  * the bytes flowing through the decompress chain, so `bytes` is the
  * DECOMPRESSED size (legitimately different from the wire's
- * Content-Length on a compressed transfer). The one choke point both
- * download writers feed through.
+ * Content-Length on a compressed transfer).
  *
  * `stop` is the run's stop bound: a cap destroys the pipe with
  * BodyTooLargeError (the executor's disk-pressure error class); a budget
@@ -455,7 +455,7 @@ class BudgetReachedError extends Error {
 class ByteCountingTransform extends Transform {
 	bytes = 0;
 	constructor(
-		private readonly stop?: { bytes: number; kind: "cap" | "budget" },
+		private readonly stop?: StopBound,
 	) {
 		super();
 	}
@@ -551,17 +551,16 @@ async function collectExcerpt(
  * caller (the pipe has no parse step to fail loudly, so pass-through of
  * an undecodable body would be silent corruption).
  *
- * Called AFTER fetchUrl's retry loop has exited, outside its try: a
- * mid-body error (socket reset, sink ENOSPC) surfaces past the
- * transient-retry catch and is terminal — the stream is never re-issued
- * into a partially written sink. pipeline() destroys every stream in the
- * chain on error, including the sink.
+ * Called by fetchToSink outside its request try: a mid-body error (socket
+ * reset, sink ENOSPC) surfaces past the retry catch and is terminal — the
+ * stream is never re-issued into a partially written sink. pipeline()
+ * destroys every stream in the chain on error, including the sink.
  */
 async function pipeBodyToSink(
 	bodyStream: Dispatcher.ResponseData["body"],
 	headers: Record<string, string>,
 	sink: Writable,
-	stop?: { bytes: number; kind: "cap" | "budget" },
+	stop?: StopBound,
 ): Promise<number> {
 	const counter = new ByteCountingTransform(stop);
 	try {
@@ -668,19 +667,60 @@ export function waitForRetry(
 	return Math.min(1000 * 2 ** attempt, 30_000);
 }
 
+const sleep = (ms: number): Promise<void> =>
+	new Promise<void>((resolve) => setTimeout(resolve, ms));
+
 /**
- * One request outcome. Collect mode fills `rawBody` (the buffered,
- * still-compressed body); sink mode fills `bodyStream` (the undici body
- * stream, returned after headers — the caller pipes it into the sink or
- * destroys it; it is never left abandoned).
+ * Shared retry-or-throw for both fetch modes' request-phase catch: sleeps
+ * the exponential backoff and returns when the error is transient and
+ * retries remain; rethrows otherwise. Timeouts/aborts, oversized bodies,
+ * SSRF blocks, and header-time refusals are never transient — a re-issued
+ * request cannot succeed.
  */
-interface RequestOutcome {
+async function retryOrThrow(
+	err: unknown,
+	attempt: number,
+	maxRetries: number,
+): Promise<void> {
+	const e = err instanceof Error ? err : new Error(String(err));
+	const transient =
+		e.name !== "AbortError" &&
+		e.name !== "BodyTooLargeError" &&
+		e.name !== "SsrfBlockedError" &&
+		e.name !== "TransportRefusalError" &&
+		(e as NodeJS.ErrnoException).code !== "UND_ERR_ABORTED";
+	if (attempt < maxRetries && transient) {
+		await sleep(Math.min(1000 * 2 ** attempt, 30_000));
+		return;
+	}
+	throw e;
+}
+
+/**
+ * One request outcome — a discriminated union. Collect mode carries the
+ * buffered, still-compressed body; sink mode carries the undici body
+ * stream, returned after headers (the caller pipes it into the sink or
+ * destroys it; it is never left abandoned). Exactly one variant is ever
+ * produced per request; the `kind` tag lets the compiler enforce which
+ * fields exist in which mode.
+ */
+interface CollectOutcome {
+	kind: "collect";
 	status: number;
 	headers: Record<string, string>;
-	rawBody?: Buffer;
-	bodyStream?: Dispatcher.ResponseData["body"];
+	rawBody: Buffer;
 	finalUrl: string;
 }
+
+interface SinkOutcome {
+	kind: "sink";
+	status: number;
+	headers: Record<string, string>;
+	bodyStream: Dispatcher.ResponseData["body"];
+	finalUrl: string;
+}
+
+type RequestOutcome = CollectOutcome | SinkOutcome;
 
 /**
  * One GET request with its own abort timer. Returns status, parsed headers,
@@ -691,6 +731,22 @@ interface RequestOutcome {
  * undici's bodyTimeout, not this timer). Redirects are NOT followed here —
  * the caller decides whether to follow and guard them.
  */
+function singleGet(
+	url: string,
+	reqHeaders: Record<string, string>,
+	timeoutMs: number,
+	dispatcher: Dispatcher,
+	sinkMode: true,
+	signal?: AbortSignal,
+): Promise<SinkOutcome>;
+function singleGet(
+	url: string,
+	reqHeaders: Record<string, string>,
+	timeoutMs: number,
+	dispatcher: Dispatcher,
+	sinkMode?: false,
+	signal?: AbortSignal,
+): Promise<CollectOutcome>;
 async function singleGet(
 	url: string,
 	reqHeaders: Record<string, string>,
@@ -726,6 +782,7 @@ async function singleGet(
 			// finally below runs on return — before the caller pipes — so the
 			// total timeout never governs the body transfer.
 			return {
+				kind: "sink",
 				status: resp.statusCode,
 				headers: parseHeaders(resp.headers),
 				bodyStream: resp.body,
@@ -733,6 +790,7 @@ async function singleGet(
 			};
 		}
 		return {
+			kind: "collect",
 			status: resp.statusCode,
 			headers: parseHeaders(resp.headers),
 			rawBody: await collectBody(resp.body),
@@ -815,14 +873,38 @@ export function stripSecretQueryParams(
  * host. In sink mode each abandoned redirect hop's body is destroyed
  * before the loop continues — undici holds the socket otherwise.
  */
+function getWithGuardedRedirects(
+	url: string,
+	reqHeaders: Record<string, string>,
+	startTime: number,
+	timeoutMs: number,
+	guardHops: boolean,
+	sinkMode: true,
+	signal: AbortSignal | undefined,
+	secretHeaderNames?: Set<string>,
+	secretQueryParamNames?: Set<string>,
+	redactPathSecret?: (url: string) => string,
+): Promise<SinkOutcome>;
+function getWithGuardedRedirects(
+	url: string,
+	reqHeaders: Record<string, string>,
+	startTime: number,
+	timeoutMs: number,
+	guardHops: boolean,
+	sinkMode?: false,
+	signal?: AbortSignal,
+	secretHeaderNames?: Set<string>,
+	secretQueryParamNames?: Set<string>,
+	redactPathSecret?: (url: string) => string,
+): Promise<CollectOutcome>;
 async function getWithGuardedRedirects(
 	url: string,
 	reqHeaders: Record<string, string>,
 	startTime: number,
 	timeoutMs: number,
 	guardHops: boolean,
-	sinkMode: boolean,
-	signal: AbortSignal | undefined,
+	sinkMode = false,
+	signal?: AbortSignal,
 	secretHeaderNames?: Set<string>,
 	secretQueryParamNames?: Set<string>,
 	redactPathSecret?: (url: string) => string,
@@ -846,23 +928,32 @@ async function getWithGuardedRedirects(
 			if (redactPathSecret) hopUrl = redactPathSecret(hopUrl);
 		}
 		const remaining = timeoutMs - (Date.now() - startTime);
-		const res = await singleGet(
-			hopUrl,
-			hopHeaders,
-			remaining,
-			noRedirectAgent,
-			sinkMode,
-			signal,
-		);
+		const res = sinkMode
+			? await singleGet(
+					hopUrl,
+					hopHeaders,
+					remaining,
+					noRedirectAgent,
+					true,
+					signal,
+				)
+			: await singleGet(
+					hopUrl,
+					hopHeaders,
+					remaining,
+					noRedirectAgent,
+					false,
+					signal,
+				);
 		const isRedirect =
 			res.status >= 300 && res.status < 400 && res.status !== 304;
 		if (!isRedirect || hops === MAX_REDIRECTS) return res;
 		const loc = res.headers["location"];
 		if (!loc) return res; // redirect with no Location — return as-is
-		// This hop's body is abandoned — destroy it before continuing (in
-		// collect mode singleGet already consumed it; in sink mode the stream
-		// would otherwise hold the socket).
-		destroyQuietly(res.bodyStream);
+		// This hop's body is abandoned — destroy it before continuing; in sink
+		// mode the stream would otherwise hold the socket (collect mode's
+		// singleGet already consumed it).
+		if (res.kind === "sink") destroyQuietly(res.bodyStream);
 		// Resolve against hopUrl, not current — a relative redirect inherits
 		// the base's query string, and current still carries the secret params
 		// that were just stripped for this hop's fetch.
@@ -916,14 +1007,33 @@ async function getWithGuardedRedirects(
  *  - Other 4xx/5xx status codes are returned as-is without retry.
  *
  * Network errors (DNS, connection refused, timeout) are thrown.
+ *
+ * Sink mode (`opts.sink` set) dispatches to `fetchToSink` instead: the
+ * body streams into the caller-supplied writable — no cache interaction,
+ * and a mid-body failure is terminal.
  */
 export async function fetchUrl(
 	url: string,
 	opts?: FetchOptions,
 ): Promise<FetchResult> {
-	const timeout = opts?.timeout ?? DEFAULT_TIMEOUT;
-	const maxRetries = opts?.maxRetries ?? DEFAULT_MAX_RETRIES;
+	if (opts?.sink) return fetchToSink(url, opts, opts.sink);
+	return fetchCollect(url, opts);
+}
 
+/**
+ * Shared request prologue for both fetch modes: auth classification, cache
+ * key, and request headers (User-Agent default). The cache lookups (fresh
+ * hit, If-None-Match) live in fetchCollect's own body — sink mode has no
+ * cache interaction at all.
+ */
+function prepareRequest(
+	url: string,
+	opts?: FetchOptions,
+): {
+	hasAuth: boolean;
+	key: string;
+	reqHeaders: Record<string, string>;
+} {
 	// Responses to requests carrying caller-specific headers (auth keys,
 	// tokens, …) are private to that caller — never cache or reuse them.
 	// Only the Accept header (content negotiation) is cache-shareable, and
@@ -942,21 +1052,164 @@ export async function fetchUrl(
 		hasAuthHeaders ||
 		(opts?.hasQuerySecret ?? false) ||
 		(opts?.hasPathSecret ?? false);
-
-	// ── cache hit ───────────────────────────────────────────────
-	const key = cacheKey(url, opts);
-	if (!opts?.fresh && !hasAuth && !opts?.sink) {
-		const entry = cache.get(key);
-		if (entry && _now() < entry.expiresAt) {
-			return { status: 200, headers: {}, body: entry.body, cached: true };
-		}
-	}
-
-	// ── request headers ─────────────────────────────────────────
 	const reqHeaders: Record<string, string> = { ...opts?.headers };
 	if (!reqHeaders["user-agent"]) {
 		reqHeaders["user-agent"] =
 			`pi-lean-host/${HOST_UA_VERSION} (+https://github.com/coreyryanhanson/pi-lean-dimension)`;
+	}
+	return { hasAuth, key: cacheKey(url, opts), reqHeaders };
+}
+
+/**
+ * Sink-mode fetch (download transfers): the caller supplied a writable, so
+ * the request rides the manual redirect loop — hop-drain discipline is
+ * enforceable only in code this module owns (undici's auto-redirect
+ * interceptor follows hops invisibly, leaving intermediate bodies
+ * undisposed). Forcing the loop is a DRAIN decision, not a guard decision:
+ * the per-hop SSRF check keeps its own contract (server-supplied targets
+ * and auth-bearing requests) — a credential-free download that redirects
+ * to a private host follows it exactly as undici's auto-redirect would.
+ * The cache arms are all skipped (a sink-mode response has no collected
+ * body: nothing to store, nothing to serve).
+ *
+ * The 2xx pipe runs OUTSIDE the request try: a mid-body error (socket
+ * reset, sink ENOSPC, any future stream error) surfaces past the retry
+ * catch and is terminal — the stream is never re-issued into a partially
+ * written sink.
+ */
+async function fetchToSink(
+	url: string,
+	opts: FetchOptions,
+	sink: Writable,
+): Promise<FetchResult> {
+	const timeout = opts.timeout ?? DEFAULT_TIMEOUT;
+	const maxRetries = opts.maxRetries ?? DEFAULT_MAX_RETRIES;
+	const { hasAuth, reqHeaders } = prepareRequest(url, opts);
+	const guardHops = (opts.guardRedirects ?? false) || hasAuth;
+	const stop = opts.stop;
+	const startTime = Date.now();
+
+	for (let attempt = 0; ; attempt++) {
+		const remaining = timeout - (Date.now() - startTime);
+		if (remaining <= 0) throw new Error("Request timeout");
+		let res: SinkOutcome;
+		try {
+			res = await getWithGuardedRedirects(
+				url,
+				reqHeaders,
+				startTime,
+				timeout,
+				guardHops,
+				true,
+				opts.signal,
+				opts.secretHeaderNames,
+				opts.secretQueryParamNames,
+				opts.redactPathSecret,
+			);
+		} catch (err) {
+			await retryOrThrow(err, attempt, maxRetries);
+			continue;
+		}
+		// 429 is pre-body (status known at headers): destroy the abandoned
+		// attempt's body — undici holds the socket otherwise — then retry.
+		if (res.status === 429 && attempt < maxRetries) {
+			destroyQuietly(res.bodyStream);
+			await sleep(waitForRetry(res.headers, attempt));
+			continue;
+		}
+		// Explicit 2xx window — the transport's mechanical mirror of the
+		// executor's status gate: pipe only on 2xx, so a 304 or a terminal
+		// 3xx with no Location is never written to the sink.
+		if (res.status >= 200 && res.status < 300) {
+			// Header-time decode refusal — the pipe has no parse step to fail
+			// loudly, so an undecodable body must never start flowing
+			// (pass-through would be silent corruption: a br body written as
+			// "the file", bytes reporting the wrong length). Thrown directly:
+			// evaluated from headers alone, a retry can never succeed.
+			const enc = res.headers["content-encoding"]?.toLowerCase().trim();
+			if (enc && enc !== "identity" && enc !== "gzip" && enc !== "x-gzip") {
+				destroyQuietly(res.bodyStream);
+				throw new TransportRefusalError(
+					"contentEncoding",
+					`Content-Encoding '${enc}' is not supported for downloads (supported: gzip, identity, none)`,
+				);
+			}
+			// Content-Length preflight — turns a cap failure into a header-time
+			// refusal: an oversized target is refused before any byte is
+			// written, never discovered after tens of gigabytes are already on
+			// disk. Skipped when Content-Encoding is present (the wire length
+			// is then not the decompressed size — the counting Transform
+			// remains the sole enforcement point) and for a budget run (a
+			// budgeted probe is intentionally partial).
+			const clRaw = res.headers["content-length"];
+			const clBytes = clRaw !== undefined ? Number(clRaw) : NaN;
+			if (
+				stop?.kind === "cap" &&
+				!enc &&
+				clRaw !== undefined &&
+				Number.isFinite(clBytes) &&
+				clBytes > stop.bytes
+			) {
+				destroyQuietly(res.bodyStream);
+				throw new TransportRefusalError(
+					"lengthOverCap",
+					`Content-Length ${clRaw} exceeds the effective download cap of ${stop.bytes} bytes`,
+				);
+			}
+			const bytes = await pipeBodyToSink(
+				res.bodyStream,
+				res.headers,
+				sink,
+				stop,
+			);
+			return {
+				status: res.status,
+				headers: res.headers,
+				body: "",
+				cached: false,
+				bytes,
+				...(res.finalUrl === url ? {} : { finalUrl: res.finalUrl }),
+			};
+		}
+		// Non-2xx: no pipe — collect the capped error excerpt (decoded with
+		// the negotiated charset so checkResponseStatus's rendering keeps its
+		// reason) and return it. The excerpt is a bounded collect, so the
+		// abandoned body never outlives this arm.
+		const prefix = await collectExcerpt(res.bodyStream);
+		const contentType = res.headers["content-type"] ?? "";
+		const charsetMatch = contentType.match(/charset\s*=\s*([^\s;]+)/i);
+		const charset = charsetMatch?.[1] ?? opts.fallbackCharset ?? "utf-8";
+		return {
+			status: res.status,
+			headers: res.headers,
+			body: decodeBuffer(
+				decompressBody(prefix, res.headers["content-encoding"]),
+				charset,
+			),
+			cached: false,
+			...(res.finalUrl === url ? {} : { finalUrl: res.finalUrl }),
+		};
+	}
+}
+
+/**
+ * Collect-mode fetch (the default): buffered body, grant-based cache, ETag
+ * revalidation, 429 retry. See fetchUrl for the behaviour contract.
+ */
+async function fetchCollect(
+	url: string,
+	opts?: FetchOptions,
+): Promise<FetchResult> {
+	const timeout = opts?.timeout ?? DEFAULT_TIMEOUT;
+	const maxRetries = opts?.maxRetries ?? DEFAULT_MAX_RETRIES;
+	const { hasAuth, key, reqHeaders } = prepareRequest(url, opts);
+
+	// ── cache hit ───────────────────────────────────────────────
+	if (!opts?.fresh && !hasAuth) {
+		const entry = cache.get(key);
+		if (entry && _now() < entry.expiresAt) {
+			return { status: 200, headers: {}, body: entry.body, cached: true };
+		}
 	}
 
 	// The entry being revalidated, captured at If-None-Match time. The 304
@@ -966,7 +1219,7 @@ export async function fetchUrl(
 	// 304's empty body as the response.
 	let revalidate: CacheEntry | undefined;
 
-	if (!opts?.fresh && !hasAuth && !opts?.sink) {
+	if (!opts?.fresh && !hasAuth) {
 		const entry = cache.get(key);
 		if (entry?.etag) {
 			reqHeaders["If-None-Match"] = entry.etag;
@@ -975,26 +1228,8 @@ export async function fetchUrl(
 	}
 
 	const startTime = Date.now();
-
-	// Sink mode (download transfers): the caller supplied a writable, so the
-	// request rides the manual redirect loop — hop-drain discipline is
-	// enforceable only in code this module owns (undici's auto-redirect
-	// interceptor follows hops invisibly, leaving intermediate bodies
-	// undisposed) — and the cache arms are all skipped (a sink-mode response
-	// has no collected body: nothing to store, nothing to serve). Forcing
-	// the loop is a DRAIN decision, not a guard decision: the per-hop SSRF
-	// check keeps its own contract (server-supplied targets and
-	// auth-bearing requests) — a credential-free download that redirects to
-	// a private host follows it exactly as undici's auto-redirect would.
-	const sink = opts?.sink;
-	const sinkMode = sink !== undefined;
-	const byteCap = opts?.byteCap;
-	const byteBudget = opts?.byteBudget;
-	const useLoop = (opts?.guardRedirects ?? false) || hasAuth || sinkMode;
-	const guardHops = (opts?.guardRedirects ?? false) || hasAuth;
-
-	// The final 2xx hop of a sink-mode request, held for the post-loop pipe.
-	let sinkOutcome: RequestOutcome | undefined;
+	const useLoop = (opts?.guardRedirects ?? false) || hasAuth;
+	const guardHops = useLoop;
 
 	for (let attempt = 0; ; attempt++) {
 		const remaining = timeout - (Date.now() - startTime);
@@ -1008,7 +1243,7 @@ export async function fetchUrl(
 						startTime,
 						timeout,
 						guardHops,
-						sinkMode,
+						false,
 						opts?.signal,
 						opts?.secretHeaderNames,
 						opts?.secretQueryParamNames,
@@ -1019,97 +1254,9 @@ export async function fetchUrl(
 						reqHeaders,
 						remaining,
 						redirectAgent,
-						sinkMode,
+						false,
 						opts?.signal,
 					);
-
-			if (sinkMode) {
-				// ── sink mode: the try closes at headers ───────────
-				// 429 is pre-body (status known at headers): destroy the
-				// abandoned attempt's body — undici holds the socket otherwise
-				// — then retry.
-				if (res.status === 429 && attempt < maxRetries) {
-					destroyQuietly(res.bodyStream);
-					const delay = waitForRetry(res.headers, attempt);
-					await new Promise((r) => setTimeout(r, delay));
-					continue;
-				}
-				// Explicit 2xx window — the transport's mechanical mirror of
-				// the executor's status gate: pipe only on 2xx, so a 304 or a
-				// terminal 3xx with no Location is never written to the sink.
-				if (res.status >= 200 && res.status < 300) {
-					// Header-time decode refusal — the pipe has no parse step
-					// to fail loudly, so an undecodable body must never start
-					// flowing (pass-through would be silent corruption: a br
-					// body written as "the file", bytes reporting the wrong
-					// length). Throws inside the try: the refusal is evaluated
-					// from headers alone and can never succeed on retry, so it
-					// rides the non-transient deny-list below.
-					const enc = res.headers["content-encoding"]
-						?.toLowerCase()
-						.trim();
-					if (
-						enc &&
-						enc !== "identity" &&
-						enc !== "gzip" &&
-						enc !== "x-gzip"
-					) {
-						destroyQuietly(res.bodyStream);
-						throw new TransportRefusalError(
-							"contentEncoding",
-							`Content-Encoding '${enc}' is not supported for downloads (supported: gzip, identity, none)`,
-						);
-					}
-					// Content-Length preflight — turns a cap failure into a
-					// header-time refusal: an oversized target is refused
-					// before any byte is written, never discovered after tens
-					// of gigabytes are already on disk. Skipped when
-					// Content-Encoding is present (the wire length is then not
-					// the decompressed size — the counting Transform remains
-					// the sole enforcement point) and when a byteBudget is set
-					// (a budgeted run is intentionally partial — the budget
-					// replaces the cap as this run's stop bound, so comparing
-					// the full file's size against it would refuse before the
-					// probe streamed a byte).
-					const clRaw = res.headers["content-length"];
-					const clBytes = clRaw !== undefined ? Number(clRaw) : NaN;
-					if (
-						byteCap !== undefined &&
-						byteBudget === undefined &&
-						!enc &&
-						clRaw !== undefined &&
-						Number.isFinite(clBytes) &&
-						clBytes > byteCap
-					) {
-						destroyQuietly(res.bodyStream);
-						throw new TransportRefusalError(
-							"lengthOverCap",
-							`Content-Length ${clRaw} exceeds the effective download cap of ${byteCap} bytes`,
-						);
-					}
-					sinkOutcome = res;
-					break;
-				}
-				// Non-2xx: no pipe — collect the capped error excerpt (decoded
-				// with the negotiated charset so checkResponseStatus's
-				// rendering keeps its reason) and return it. The excerpt is a
-				// bounded collect like collectBody, so it stays inside the try.
-				const prefix = await collectExcerpt(res.bodyStream!);
-				const contentType = res.headers["content-type"] ?? "";
-				const charsetMatch = contentType.match(/charset\s*=\s*([^\s;]+)/i);
-				const charset =
-					charsetMatch?.[1] ?? opts?.fallbackCharset ?? "utf-8";
-				return {
-					status: res.status,
-					headers: res.headers,
-					body: decodeBuffer(
-						decompressBody(prefix, res.headers["content-encoding"]),
-						charset,
-					),
-					cached: false,
-					...(res.finalUrl === url ? {} : { finalUrl: res.finalUrl }),
-				};
-			}
 
 			const {
 				status,
@@ -1124,9 +1271,8 @@ export async function fetchUrl(
 			// from a protocol-violating server that sends a spontaneous 304.
 			// Also gated on !fresh for the same reason: a fresh request must not
 			// receive a cached body, so an unsolicited 304 falls through to the
-			// status check instead. !sink: a sink-mode response has no collected
-			// body to serve.
-			if (status === 304 && !hasAuth && !opts?.fresh && !opts?.sink) {
+			// status check instead.
+			if (status === 304 && !hasAuth && !opts?.fresh) {
 				const entry = revalidate ?? cache.get(key);
 				if (entry) {
 					if (/no-store/i.test(respHeaders["cache-control"] ?? "")) {
@@ -1156,8 +1302,7 @@ export async function fetchUrl(
 
 			// ── 429 Too Many Requests ───────────────────────────
 			if (status === 429 && attempt < maxRetries) {
-				const delay = waitForRetry(respHeaders, attempt);
-				await new Promise((r) => setTimeout(r, delay));
+				await sleep(waitForRetry(respHeaders, attempt));
 				continue; // retry
 			}
 
@@ -1166,11 +1311,11 @@ export async function fetchUrl(
 			const charsetMatch = contentType.match(/charset\s*=\s*([^\s;]+)/i);
 			const charset = charsetMatch?.[1] ?? opts?.fallbackCharset ?? "utf-8";
 			const body = decodeBuffer(
-				decompressBody(rawBody!, respHeaders["content-encoding"]),
+				decompressBody(rawBody, respHeaders["content-encoding"]),
 				charset,
 			);
 
-			if (status >= 200 && status < 300 && !hasAuth && !opts?.sink) {
+			if (status >= 200 && status < 300 && !hasAuth) {
 				const grantMs = effectiveGrant(respHeaders) ?? 0;
 				if (shouldStore(respHeaders, grantMs)) {
 					const entry: CacheEntry = {
@@ -1193,54 +1338,8 @@ export async function fetchUrl(
 				...(finalUrl === url ? {} : { finalUrl }),
 			};
 		} catch (err) {
-			const e = err instanceof Error ? err : new Error(String(err));
-			// Don't retry on timeout/abort, oversized bodies, SSRF blocks, or
-			// header-time refusals — none are transient.
-			const transient =
-				e.name !== "AbortError" &&
-				e.name !== "BodyTooLargeError" &&
-				e.name !== "SsrfBlockedError" &&
-				e.name !== "TransportRefusalError" &&
-				(e as NodeJS.ErrnoException).code !== "UND_ERR_ABORTED";
-			if (attempt < maxRetries && transient) {
-				const delay = Math.min(1000 * 2 ** attempt, 30_000);
-				await new Promise((r) => setTimeout(r, delay));
-				continue;
-			}
-			throw e;
+			await retryOrThrow(err, attempt, maxRetries);
+			continue;
 		}
 	}
-
-	// Sink-mode 2xx: pipe after the retry loop, OUTSIDE its try — the
-	// placement that makes mid-body failure terminal. A pipe error caught
-	// inside the loop's catch would be classified transient and re-issued
-	// into the partially written sink (a spliced file renamed as success);
-	// here a mid-body reset, a sink ENOSPC, or any future stream error
-	// surfaces past the catch and is terminal without enumeration. The
-	// loop only exits via break/return/throw, so sinkOutcome is always set
-	// on the fall-through path (sinkMode 2xx break); the guard keeps the
-	// type-checker honest.
-	if (!sinkOutcome || !sink) throw new Error("unreachable: sink outcome missing");
-	// The run's stop bound: the budget (a verify probe is intentionally
-	// partial) replaces the cap; the cap applies only to unbounded transfers.
-	const stop =
-		byteBudget !== undefined
-			? { bytes: byteBudget, kind: "budget" as const }
-			: byteCap !== undefined
-				? { bytes: byteCap, kind: "cap" as const }
-				: undefined;
-	const bytes = await pipeBodyToSink(
-		sinkOutcome.bodyStream!,
-		sinkOutcome.headers,
-		sink,
-		stop,
-	);
-	return {
-		status: sinkOutcome.status,
-		headers: sinkOutcome.headers,
-		body: "",
-		cached: false,
-		bytes,
-		...(sinkOutcome.finalUrl === url ? {} : { finalUrl: sinkOutcome.finalUrl }),
-	};
 }

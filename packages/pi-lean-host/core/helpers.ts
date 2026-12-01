@@ -30,6 +30,7 @@ import {
 	redactSecretPathValues,
 	TransportRefusalError,
 	type FetchOptions,
+	type StopBound,
 } from "./transport.js";
 import {
 	fillPathTemplate,
@@ -598,13 +599,10 @@ interface FetchWithOptsArgs {
 	 *  sees a path). Present ⇒ sink mode — the manual redirect loop, cache
 	 *  arms skipped, headers-only abort timing. */
 	sink?: Writable | undefined;
-	/** Executor-supplied effective download cap (free-disk-derived) —
-	 *  enforced by the transport's counting Transform + Content-Length
-	 *  preflight. Skipped entirely when byteBudget is set. */
-	byteCap?: number | undefined;
-	/** Byte-budget stop bound (the /api verify probe) — replaces the cap as
-	 *  the run's stop bound. */
-	byteBudget?: number | undefined;
+	/** The run's single stop bound (sink mode), resolved by the executor
+	 *  from the byte budget (if set) or the free-disk cap — passed through
+	 *  to the transport. */
+	stop?: StopBound | undefined;
 }
 
 function fetchWithOpts(
@@ -625,8 +623,7 @@ function fetchWithOpts(
 	if (args.redactPathSecret) opts.redactPathSecret = args.redactPathSecret;
 	if (args.signal) opts.signal = args.signal;
 	if (args.sink !== undefined) opts.sink = args.sink;
-	if (args.byteCap !== undefined) opts.byteCap = args.byteCap;
-	if (args.byteBudget !== undefined) opts.byteBudget = args.byteBudget;
+	if (args.stop !== undefined) opts.stop = args.stop;
 	return fetchUrl(url, opts);
 }
 
@@ -928,20 +925,24 @@ async function downloadRestGet(args: DownloadArmArgs): Promise<RestGetResult> {
 			url,
 		);
 	}
-	// The budget replaces the cap as this run's stop bound: a budgeted call
-	// is intentionally partial, so the cap (and the Content-Length preflight
-	// the transport derives from it) is not consulted at all.
-	const cap =
-		args.byteBudget === undefined ? computeDownloadCap(args.saveTo) : undefined;
-	if (cap !== undefined && cap <= 0) {
-		throw new HelperError(
-			"saveTo",
-			`Free disk space at ${parent} is below the download headroom (${DOWNLOAD_HEADROOM_BYTES} bytes) — refusing before any transfer`,
-			"a destination with enough free disk space",
-			"free space below headroom",
-			"Free up disk space, or fetch a smaller file.",
-			url,
-		);
+	let stop: StopBound;
+	if (args.byteBudget !== undefined) {
+		// A budgeted call is intentionally partial — the free-disk cap is
+		// not consulted.
+		stop = { bytes: args.byteBudget, kind: "budget" };
+	} else {
+		const cap = computeDownloadCap(args.saveTo);
+		if (cap <= 0) {
+			throw new HelperError(
+				"saveTo",
+				`Free disk space at ${parent} is below the download headroom (${DOWNLOAD_HEADROOM_BYTES} bytes) — refusing before any transfer`,
+				"a destination with enough free disk space",
+				"free space below headroom",
+				"Free up disk space, or fetch a smaller file.",
+				url,
+			);
+		}
+		stop = { bytes: cap, kind: "cap" };
 	}
 
 	// Unique per-run temp, opened truncate ('w') — a run killed mid-transfer
@@ -976,10 +977,7 @@ async function downloadRestGet(args: DownloadArmArgs): Promise<RestGetResult> {
 				accept,
 				fallbackCharset,
 				sink,
-				...(cap === undefined ? {} : { byteCap: cap }),
-				...(args.byteBudget === undefined
-					? {}
-					: { byteBudget: args.byteBudget }),
+				stop,
 				signal,
 			});
 		} catch (err) {
