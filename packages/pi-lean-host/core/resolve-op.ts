@@ -72,7 +72,7 @@ export interface ResolveOpOptions {
 	/** Byte-budget stop bound for the /api verify download probe — the
 	 *  counting Transform stops cleanly at the budget instead of consulting
 	 *  the cap. Executor input, not schema. */
-	downloadBudget?: number | undefined;
+	byteBudget?: number | undefined;
 }
 
 /** Store-injected auth opts, forwarded to the executor and reused by the
@@ -256,9 +256,9 @@ export async function resolveOpForExecution(
 			...(opts?.fresh === undefined ? {} : { fresh: opts.fresh }),
 			...(opts?.signal === undefined ? {} : { signal: opts.signal }),
 			...(opts?.saveTo === undefined ? {} : { saveTo: opts.saveTo }),
-			...(opts?.downloadBudget === undefined
+			...(opts?.byteBudget === undefined
 				? {}
-				: { byteBudget: opts.downloadBudget }),
+				: { byteBudget: opts.byteBudget }),
 		});
 		return {
 			ok: true,

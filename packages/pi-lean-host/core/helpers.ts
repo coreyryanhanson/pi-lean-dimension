@@ -983,7 +983,9 @@ async function downloadRestGet(args: DownloadArmArgs): Promise<RestGetResult> {
 	let sink: WriteStream;
 	try {
 		tempPath = `${args.saveTo}.${process.pid}.${++downloadTempCounter}.${randomBytes(6).toString("hex")}.part`;
-		const fd = openSync(tempPath, "wx");
+		// 0600: downloads are often private payloads; under 'wx' the mode arg is
+		// umask-immune (umask can only clear bits, and 0600 has none to clear).
+		const fd = openSync(tempPath, "wx", 0o600);
 		// createWriteStream drops .path when constructed from an fd — re-attach
 		// it so the stream stays self-describing.
 		sink = createWriteStream(tempPath, { fd });

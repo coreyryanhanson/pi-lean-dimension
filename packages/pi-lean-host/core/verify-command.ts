@@ -300,7 +300,7 @@ export async function handleVerifySubcommand(
 							? {}
 							: {
 									saveTo: join(downloadTemp, "probe.bin"),
-									downloadBudget: VERIFY_DOWNLOAD_BUDGET,
+									byteBudget: VERIFY_DOWNLOAD_BUDGET,
 								}),
 					});
 				} catch (err) {
