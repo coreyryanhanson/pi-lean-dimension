@@ -1,8 +1,8 @@
 /**
  * Download-arm tests (`download: true` / `saveTo`) — executor layer,
  * transport mocked with the sink contract (no stream channel exists to
- * mock, by design): the mock writes the response bytes into `opts.sink`,
- * ends it, and returns `body: ""` with the counted `bytes`.
+ * mock, by design): the mock writes the response bytes into `opts.sink`
+ * and ends it, returning `body: ""`.
  *
  * Covers:
  *  - pre-dispatch destination checks: empty saveTo, missing parent dir,
@@ -113,7 +113,6 @@ function mockSinkFetch(spec: SinkFetchSpec): void {
 				headers: spec.headers ?? {},
 				body: "",
 				cached: false,
-				bytes: buf.length,
 				...(spec.finalUrl === undefined ? {} : { finalUrl: spec.finalUrl }),
 			} satisfies FetchResult;
 		}
@@ -363,7 +362,6 @@ describe("download write mechanics", () => {
 				headers: {},
 				body: "",
 				cached: false,
-				bytes: buf.length,
 			};
 		});
 		const dest = saveToPath("race.bin");
@@ -459,8 +457,7 @@ describe("download write mechanics", () => {
 			sink.on("error", () => {});
 			const chunk = Buffer.alloc(64 * 1024, 1);
 			// Queue more than the writable can flush synchronously, then stop
-			// the way a real budget stop does: destroy (buffered writes are
-			// lost) and resolve with the counter's byte count.
+			// the way a real budget stop does: destroy (buffered writes are lost).
 			for (let i = 0; i < 4; i++) sink.write(chunk);
 			sink.destroy();
 			return {
@@ -468,7 +465,6 @@ describe("download write mechanics", () => {
 				headers: { "content-type": "application/octet-stream" },
 				body: "",
 				cached: false,
-				bytes: 4 * 64 * 1024,
 			} satisfies FetchResult;
 		});
 		const dest = saveToPath("budgeted.bin");

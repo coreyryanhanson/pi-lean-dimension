@@ -15,8 +15,8 @@
  *    substitution while the text op keeps its declared accept.
  *
  * The transport mock honors the sink contract (no stream channel exists
- * to mock, by design): it writes the response bytes into `opts.sink`,
- * ends it, and returns `body: ""` with the counted `bytes`.
+ * to mock, by design): it writes the response bytes into `opts.sink`
+ * and ends it, returning `body: ""`.
  *
  * Executor/cap/terminality mechanics are owned by `__tests__/download.test.ts`
  * and `__tests__/transport-sink.test.ts`; this file proves the fixture
@@ -89,7 +89,6 @@ function mockSinkFetch(
 			headers: spec.headers ?? { "content-type": "audio/mp4" },
 			body: "",
 			cached: false,
-			bytes: BYTES.length,
 			...(spec.finalUrl === undefined ? {} : { finalUrl: spec.finalUrl }),
 		} satisfies FetchResult;
 	});

@@ -467,28 +467,18 @@ export function unsatisfiable(
 
 /** Render unsatisfiable entries exactly as the verify report shows them. */
 function renderForReport(items: Unsatisfiable[]): string[] {
-	return items.map((item) => {
-		switch (item.kind) {
-			case "group":
-				return `one of: ${item.members.join(", ")}`;
-			case "path":
-			case "query":
-				return item.param;
-		}
-	});
+	return items.map((item) =>
+		item.kind === "group"
+			? `one of: ${item.members.join(", ")}`
+			: item.param,
+	);
 }
 
 /** Render unsatisfiable entries as one sentinel key per param. */
 export function renderForSentinels(items: Unsatisfiable[]): string[] {
-	return items.flatMap((item) => {
-		switch (item.kind) {
-			case "group":
-				return item.members;
-			case "path":
-			case "query":
-				return [item.param];
-		}
-	});
+	return items.flatMap((item) =>
+		item.kind === "group" ? item.members : [item.param],
+	);
 }
 
 /** Load the co-located verify.json sidecar, best-effort. */
@@ -533,7 +523,13 @@ function opLine(
 		// A download op's pass evidence is the observed byte count (a
 		// budget-bounded probe wrote them to a since-deleted temp).
 		if (r.file) {
-			return `  ✓ ${name} — ${r.file.bytes.toLocaleString("en-US")} bytes (restGet)${warn}`;
+			// Hitting the budget exactly means the probe was truncated there —
+			// the real file may be larger.
+			const size =
+				r.file.bytes === VERIFY_DOWNLOAD_BUDGET
+					? `≥ ${r.file.bytes.toLocaleString("en-US")} bytes (probe budget)`
+					: `${r.file.bytes.toLocaleString("en-US")} bytes`;
+			return `  ✓ ${name} — ${size} (restGet)${warn}`;
 		}
 		return `  ✓ ${name} — ${op.path} (restGet)${warn}`;
 	}

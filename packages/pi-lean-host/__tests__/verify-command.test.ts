@@ -864,7 +864,6 @@ describe("/api verify — download budget probe", () => {
 					headers: { "content-type": "application/octet-stream" },
 					body: "",
 					cached: false,
-					bytes: sliced.length,
 				};
 			}
 			return {
@@ -899,11 +898,31 @@ describe("/api verify — download budget probe", () => {
 		expect(existsSync(sinkPath)).toBe(false);
 	});
 
+	it("a download that fills the budget exactly renders as a probe-budget floor, not a file size", async () => {
+		vi.mocked(fetchUrl).mockImplementation(async (_url, opts: any) => {
+			if (opts?.sink) {
+				await new Promise<void>((resolve, reject) => {
+					opts.sink.on("error", reject);
+					opts.sink.end(Buffer.alloc(opts.stop?.bytes ?? 0), () => resolve());
+				});
+				return { status: 200, headers: { "content-type": "application/octet-stream" }, body: "", cached: false };
+			}
+			return { status: 200, headers: {}, body: "{}", cached: false };
+		});
+		setupGuide(recipe([opBlock(DOWNLOAD_OP)].join("\n")), {
+			verifyJson: JSON.stringify({ filesDownload: { id: "abc" } }),
+		});
+		const ctx = mockCtx();
+		await handleVerifySubcommand("verify.test", ctx);
+		expect(notifyText(ctx)).toContain("≥ 1,048,576 bytes (probe budget)");
+		expect(notifyText(ctx)).toContain("stamped verified");
+	});
+
 	it("a 0-byte 2xx fails the download op — empty download, no stamp", async () => {
 		vi.mocked(fetchUrl).mockImplementation(async (_url, opts: any) => {
 			if (opts?.sink) {
 				await new Promise<void>((resolve) => opts.sink.end(Buffer.alloc(0), () => resolve()));
-				return { status: 200, headers: {}, body: "", cached: false, bytes: 0 };
+				return { status: 200, headers: {}, body: "", cached: false };
 			}
 			return { status: 200, headers: {}, body: "{}", cached: false };
 		});
