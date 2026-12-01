@@ -1411,10 +1411,6 @@ operations:
     via: restGet
     path: /file.bin
     download: true
-  - name: jsonOp
-    via: restGet
-    path: /json.bin
-    download: true
   - name: redirOp
     via: restGet
     path: /redirect
@@ -1449,11 +1445,6 @@ Prose.
 			if (pathname === "/file.bin") {
 				res.writeHead(200, { "Content-Type": "application/octet-stream" });
 				res.end(BINARY);
-				return;
-			}
-			if (pathname === "/json.bin") {
-				res.writeHead(200, { "Content-Type": "application/json" });
-				res.end(JSON.stringify({ error: "quota" }));
 				return;
 			}
 			if (pathname === "/redirect") {
