@@ -441,11 +441,7 @@ export class TransportRefusalError extends Error {
  * DECOMPRESSED size (legitimately different from the wire's
  * Content-Length on a compressed transfer).
  *
- * `stop` is the run's stop bound: a cap destroys the pipe with
- * BodyTooLargeError (the executor's disk-pressure error class); a budget
- * stops CLEANLY with a typed BudgetReachedError each consumer resolves as
- * a pass (the verify probe's evidence signal, the error excerpt's stop —
- * never surfaced as an oversized-body failure).
+ * The `stop` bound's cap-vs-budget semantics are defined on FetchOptions.stop.
  */
 class BudgetReachedError extends Error {
 	constructor(public readonly bytes: number) {
@@ -641,9 +637,7 @@ async function pipeBodyToSink(
 			await pipeline(bodyStream, counter, sink);
 		}
 	} catch (err) {
-		// A budget stop is a pass, not a failure — the verify probe records
-		// the count as evidence. Still outside the retry loop's try: the stop
-		// is terminal for the request (no re-issue into the sink).
+		// A budget stop is a pass, not a failure — the verify probe's evidence.
 		if (err instanceof BudgetReachedError) return counter.bytes;
 		throw err;
 	}
@@ -1203,14 +1197,9 @@ async function fetchToSink(
 					`Content-Encoding '${enc}' is not supported for downloads (supported: gzip, identity, none)`,
 				);
 			}
-			// Content-Length preflight — turns a cap failure into a header-time
-			// refusal: an oversized target is refused before any byte is
-			// written, never discovered after tens of gigabytes are already on
-			// disk. Skipped when the body is actually compressed (gzip/x-gzip —
-			// the wire length is then not the decompressed size); identity and
-			// absence keep the preflight, and the counting Transform remains
-			// the sole enforcement point for the skipped cases. Also skipped
-			// for a budget run (a budgeted probe is intentionally partial).
+			// Content-Length preflight — refuse an oversized cap run at header
+			// time, before any byte is written (skip conditions per the
+			// FetchOptions.stop contract: compressed bodies, budget runs).
 			const clRaw = res.headers["content-length"];
 			const clBytes = clRaw === undefined ? NaN : Number(clRaw);
 			if (

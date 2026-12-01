@@ -1147,12 +1147,14 @@ export interface RestGetOptions extends SecretAuthOpts {
  * 3. Checks auth dispatch (`none` / `static-key` realized; `oauth2` rejected at parse).
  * 4. Constructs the full URL.
  * 5. Builds the Accept header.
- * 6. Fetches via the transport layer.
- * 7. Checks HTTP status — raises HelperError on 4xx/5xx.
- * 8. Parses the response based on the operation's `parse` override or
+ * 6. Download arm — a declared download op, or any call with `saveTo`:
+ *    streams the body to a temp file and renames onto the destination;
+ *    parse/errorPath/transform are skipped for this call.
+ * 7. Fetches via the transport layer.
+ * 8. Checks HTTP status — raises HelperError on 4xx/5xx.
+ * 9. Parses the response based on the operation's `parse` override or
  *    the guide's `responseShape`.
- *
- * @returns The parsed response data and response headers.
+ * 10. Post-response transform (optional).
  */
 export async function restGet(
 	apiHost: string,
@@ -1204,7 +1206,7 @@ export async function restGet(
 	// uses its charset.)
 	const shape = operation.parse ?? guide.responseShape;
 
-	// 5b. Download arm — a declared download op, or any call with saveTo
+	// 6. Download arm — a declared download op, or any call with saveTo
 	// (explicit caller intent wins: saveTo present ⇒ the download arm runs
 	// and parse/errorPath/transform are skipped for this call, declared or
 	// not). saveTo is resolved here (relative ⇒ the pi process's cwd at
@@ -1238,7 +1240,7 @@ export async function restGet(
 		});
 	}
 
-	// 6. Fetch. Pass the effective shape's charset as a transport fallback
+	// 7. Fetch. Pass the effective shape's charset as a transport fallback
 	//    for servers that omit a Content-Type charset (e.g. legacy Latin-1
 	//    APIs); an explicit header charset always wins.
 	const result = await fetchWithOpts(fetchUrlRaw, {
@@ -1249,7 +1251,7 @@ export async function restGet(
 		signal: opts?.signal,
 	});
 
-	// 7. Check HTTP status before attempting to parse the body.
+	// 8. Check HTTP status before attempting to parse the body.
 	// This turns "Invalid JSON response: <?xml..." into a clean
 	// "Unexpected HTTP 400: El parámetro fecha..." message. Secret values are
 	// scrubbed from the error excerpt so an auth-echo body can't leak a key.
@@ -1257,16 +1259,16 @@ export async function restGet(
 	// upstream of checkResponseStatus) so the secret never reaches the error.
 	checkResponseStatus({ ...result, url }, opts?.secretValues);
 
-	// 8. Parse response using the effective shape resolved above.
+	// 9. Parse response using the effective shape resolved above.
 	let data = parseResponse(result.body, shape);
 
-	// 8b. 200-with-error-envelope check (op.errorPath) — post-parse,
+	// 9b. 200-with-error-envelope check (op.errorPath) — post-parse,
 	// pre-transform: the error envelope is the raw parsed shape.
 	if (operation.errorPath !== undefined) {
 		checkErrorEnvelope(data, operation.errorPath, url, opts?.secretValues);
 	}
 
-	// 9. Post-response transform (optional). When api-fetch supplied a
+	// 10. Post-response transform (optional). When api-fetch supplied a
 	// `transformFn` (op.transform === true), apply it. A throwing transform is
 	// caught: keep the raw `data` and carry a `transformWarning` so the caller
 	// can surface "⚠ Transform failed:" — the op is NOT disabled, so a
