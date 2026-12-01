@@ -763,6 +763,57 @@ async function retryOrThrow(
 }
 
 /**
+ * One attempt's outcome for the shared retry driver: ask for another
+ * attempt after `delayMs`, or hand back the final per-attempt result.
+ */
+type AttemptOutcome<T> =
+	| { kind: "retry"; delayMs: number }
+	| { kind: "done"; value: T };
+
+/**
+ * Shared retry driver for both fetch modes. Owns the attempt loop: the
+ * total-timeout deadline check, the request-phase catch (`retryOrThrow`),
+ * and the retry sleep (abortable — a cancelled call preempts its own
+ * backoff). The callback performs one attempt's request phase and either
+ * asks for a retry (mode-specific teardown happens there — sink destroys
+ * its live stream before asking) or hands back the final outcome.
+ * Everything a mode does after the request phase (decode, cache, pipe)
+ * runs on the returned outcome, outside the driver's catch: those
+ * failures are terminal — never re-issued (a mid-body write must not
+ * resume into a partially written sink; a decode failure cannot be
+ * fixed by fetching the same bytes again).
+ */
+async function runAttempts<T>(
+	args: {
+		startTime: number;
+		timeout: number;
+		maxRetries: number;
+		signal?: AbortSignal | undefined;
+	},
+	attemptFn: (
+		attempt: number,
+		remainingMs: number,
+	) => Promise<AttemptOutcome<T>>,
+): Promise<T> {
+	for (let attempt = 0; ; attempt++) {
+		const remaining = args.timeout - (Date.now() - args.startTime);
+		if (remaining <= 0) throw new Error("Request timeout");
+		let outcome: AttemptOutcome<T>;
+		try {
+			outcome = await attemptFn(attempt, remaining);
+		} catch (err) {
+			await retryOrThrow(err, attempt, args.maxRetries, args.signal);
+			continue;
+		}
+		if (outcome.kind === "retry") {
+			await sleep(outcome.delayMs, args.signal);
+			continue;
+		}
+		return outcome.value;
+	}
+}
+
+/**
  * One request outcome — a discriminated union. Collect mode carries the
  * buffered, still-compressed body; sink mode carries the undici body
  * stream, returned after headers (the caller pipes it into the sink or
@@ -1124,10 +1175,10 @@ function prepareRequest(
  * The cache arms are all skipped (a sink-mode response has no collected
  * body: nothing to store, nothing to serve).
  *
- * The 2xx pipe runs OUTSIDE the request try: a mid-body error (socket
- * reset, sink ENOSPC, any future stream error) surfaces past the retry
- * catch and is terminal — the stream is never re-issued into a partially
- * written sink.
+ * Everything after the request phase runs outside the retry driver's
+ * catch (see runAttempts): a mid-body error (socket reset, sink ENOSPC,
+ * any future stream error) is terminal — the stream is never re-issued
+ * into a partially written sink.
  */
 async function fetchToSink(
 	url: string,
@@ -1141,12 +1192,10 @@ async function fetchToSink(
 	const stop = opts.stop;
 	const startTime = Date.now();
 
-	for (let attempt = 0; ; attempt++) {
-		const remaining = timeout - (Date.now() - startTime);
-		if (remaining <= 0) throw new Error("Request timeout");
-		let res: SinkOutcome;
-		try {
-			res = await getWithGuardedRedirects({
+	const final = await runAttempts<SinkOutcome>(
+		{ startTime, timeout, maxRetries, signal: opts.signal },
+		async (attempt) => {
+			const res = await getWithGuardedRedirects({
 				url,
 				headers: reqHeaders,
 				startTime,
@@ -1158,85 +1207,85 @@ async function fetchToSink(
 				secretQueryParamNames: opts.secretQueryParamNames,
 				redactPathSecret: opts.redactPathSecret,
 			});
-		} catch (err) {
-			await retryOrThrow(err, attempt, maxRetries, opts.signal);
-			continue;
-		}
-		// 429 is pre-body (status known at headers): destroy the abandoned
-		// attempt's body — undici holds the socket otherwise — then retry.
-		if (res.status === 429 && attempt < maxRetries) {
-			destroyQuietly(res.bodyStream);
-			await sleep(waitForRetry(res.headers, attempt), opts.signal);
-			continue;
-		}
-		// Explicit 2xx window — the transport's mechanical mirror of the
-		// executor's status gate: pipe only on 2xx, so a 304 or a terminal
-		// 3xx with no Location is never written to the sink.
-		if (res.status >= 200 && res.status < 300) {
-			// Header-time decode refusal — the pipe has no parse step to fail
-			// loudly, so an undecodable body must never start flowing
-			// (pass-through would be silent corruption: a br body written as
-			// "the file", bytes reporting the wrong length). Thrown directly:
-			// evaluated from headers alone, a retry can never succeed.
-			const enc = res.headers["content-encoding"]?.toLowerCase().trim();
-			if (enc && enc !== "identity" && enc !== "gzip" && enc !== "x-gzip") {
+			// 429 is pre-body (status known at headers): destroy the abandoned
+			// attempt's body — undici holds the socket otherwise — then retry.
+			if (res.status === 429 && attempt < maxRetries) {
 				destroyQuietly(res.bodyStream);
-				throw new TransportRefusalError(
-					"contentEncoding",
-					`Content-Encoding '${enc}' is not supported for downloads (supported: gzip, identity, none)`,
-				);
+				return { kind: "retry", delayMs: waitForRetry(res.headers, attempt) };
 			}
-			// Content-Length preflight — refuse an oversized cap run at header
-			// time, before any byte is written (skip conditions per the
-			// FetchOptions.stop contract: compressed bodies, budget runs).
-			const clRaw = res.headers["content-length"];
-			const clBytes = clRaw === undefined ? NaN : Number(clRaw);
-			if (
-				stop?.kind === "cap" &&
-				(!enc || enc === "identity") &&
-				clRaw !== undefined &&
-				Number.isFinite(clBytes) &&
-				clBytes > stop.bytes
-			) {
-				destroyQuietly(res.bodyStream);
-				throw new TransportRefusalError(
-					"lengthOverCap",
-					`Content-Length ${clRaw} exceeds the effective download cap of ${stop.bytes} bytes`,
-				);
-			}
-			await pipeBodyToSink(
-				res.bodyStream,
-				res.headers,
-				sink,
-				stop,
+			return { kind: "done", value: res };
+		},
+	);
+
+	// Everything below runs once, on the final attempt's outcome, outside
+	// the retry driver's catch — terminal by construction.
+	// Explicit 2xx window — the transport's mechanical mirror of the
+	// executor's status gate: pipe only on 2xx, so a 304 or a terminal
+	// 3xx with no Location is never written to the sink.
+	if (final.status >= 200 && final.status < 300) {
+		// Header-time decode refusal — the pipe has no parse step to fail
+		// loudly, so an undecodable body must never start flowing
+		// (pass-through would be silent corruption: a br body written as
+		// "the file", bytes reporting the wrong length). Thrown directly:
+		// evaluated from headers alone, a retry can never succeed.
+		const enc = final.headers["content-encoding"]?.toLowerCase().trim();
+		if (enc && enc !== "identity" && enc !== "gzip" && enc !== "x-gzip") {
+			destroyQuietly(final.bodyStream);
+			throw new TransportRefusalError(
+				"contentEncoding",
+				`Content-Encoding '${enc}' is not supported for downloads (supported: gzip, identity, none)`,
 			);
-			return {
-				status: res.status,
-				headers: res.headers,
-				body: "",
-				cached: false,
-				...(res.finalUrl === url ? {} : { finalUrl: res.finalUrl }),
-			};
 		}
-		// Non-2xx: no pipe — collect the capped error excerpt (decoded with
-		// the negotiated charset so checkResponseStatus's rendering keeps its
-		// reason) and return it. The excerpt is a bounded collect, so the
-		// abandoned body never outlives this arm.
-		const prefix = await collectExcerpt(res.bodyStream);
-		const contentType = res.headers["content-type"] ?? "";
-		const charsetMatch = contentType.match(/charset\s*=\s*([^\s;]+)/i);
-		const charset = charsetMatch?.[1] ?? opts.fallbackCharset ?? "utf-8";
+		// Content-Length preflight — refuse an oversized cap run at header
+		// time, before any byte is written (skip conditions per the
+		// FetchOptions.stop contract: compressed bodies, budget runs).
+		const clRaw = final.headers["content-length"];
+		const clBytes = clRaw === undefined ? NaN : Number(clRaw);
+		if (
+			stop?.kind === "cap" &&
+			(!enc || enc === "identity") &&
+			clRaw !== undefined &&
+			Number.isFinite(clBytes) &&
+			clBytes > stop.bytes
+		) {
+			destroyQuietly(final.bodyStream);
+			throw new TransportRefusalError(
+				"lengthOverCap",
+				`Content-Length ${clRaw} exceeds the effective download cap of ${stop.bytes} bytes`,
+			);
+		}
+		await pipeBodyToSink(
+			final.bodyStream,
+			final.headers,
+			sink,
+			stop,
+		);
 		return {
-			status: res.status,
-			headers: res.headers,
-			body: decodeBuffer(
-				await decompressExcerpt(prefix, res.headers["content-encoding"]),
-				charset,
-			),
+			status: final.status,
+			headers: final.headers,
+			body: "",
 			cached: false,
-			...(res.finalUrl === url ? {} : { finalUrl: res.finalUrl }),
+			...(final.finalUrl === url ? {} : { finalUrl: final.finalUrl }),
 		};
 	}
+	// Non-2xx: no pipe — collect the capped error excerpt (decoded with
+	// the negotiated charset so checkResponseStatus's rendering keeps its
+	// reason) and return it. The excerpt is a bounded collect, so the
+	// abandoned body never outlives this arm.
+	const prefix = await collectExcerpt(final.bodyStream);
+	const contentType = final.headers["content-type"] ?? "";
+	const charsetMatch = contentType.match(/charset\s*=\s*([^\s;]+)/i);
+	const charset = charsetMatch?.[1] ?? opts.fallbackCharset ?? "utf-8";
+	return {
+		status: final.status,
+		headers: final.headers,
+		body: decodeBuffer(
+			await decompressExcerpt(prefix, final.headers["content-encoding"]),
+			charset,
+		),
+		cached: false,
+		...(final.finalUrl === url ? {} : { finalUrl: final.finalUrl }),
+	};
 }
 
 /**
@@ -1254,15 +1303,15 @@ async function fetchCollect(
 	// ── cache hit ───────────────────────────────────────────────
 	if (!opts?.fresh && !hasAuth) {
 		const entry = cache.get(key);
-			if (entry && _now() < entry.expiresAt) {
-				return {
-					status: 200,
-					headers: {},
-					body: entry.body,
-					cached: true,
-					...(entry.finalUrl === undefined ? {} : { finalUrl: entry.finalUrl }),
-				};
-			}
+		if (entry && _now() < entry.expiresAt) {
+			return {
+				status: 200,
+				headers: {},
+				body: entry.body,
+				cached: true,
+				...(entry.finalUrl === undefined ? {} : { finalUrl: entry.finalUrl }),
+			};
+		}
 	}
 
 	// The entry being revalidated, captured at If-None-Match time. The 304
@@ -1282,20 +1331,17 @@ async function fetchCollect(
 
 	const startTime = Date.now();
 	const useLoop = (opts?.guardRedirects ?? false) || hasAuth;
-	const guardHops = useLoop;
 
-	for (let attempt = 0; ; attempt++) {
-		const remaining = timeout - (Date.now() - startTime);
-		if (remaining <= 0) throw new Error("Request timeout");
-
-		try {
+	const final = await runAttempts<CollectOutcome>(
+		{ startTime, timeout, maxRetries, signal: opts?.signal },
+		async (attempt, remainingMs) => {
 			const res = useLoop
 				? await getWithGuardedRedirects({
 						url,
 						headers: reqHeaders,
 						startTime,
 						timeoutMs: timeout,
-						guardHops,
+						guardHops: useLoop,
 						signal: opts?.signal,
 						secretHeaderNames: opts?.secretHeaderNames,
 						secretQueryParamNames: opts?.secretQueryParamNames,
@@ -1304,7 +1350,7 @@ async function fetchCollect(
 				: await singleGet({
 						url,
 						headers: reqHeaders,
-						timeoutMs: remaining,
+						timeoutMs: remainingMs,
 						dispatcher: redirectAgent,
 						signal: opts?.signal,
 					});
@@ -1318,89 +1364,85 @@ async function fetchCollect(
 				throw new Error("collect fetch received a stream outcome");
 			}
 
-			const {
-				status,
-				headers: respHeaders,
-				rawBody,
-				finalUrl,
-			} = res;
-
-			// ── 304 Not Modified ────────────────────────────────
-			// Gated on !hasAuth like every other cache arm: a keyed request must
-			// never be served a body cached by an unauthenticated caller, even
-			// from a protocol-violating server that sends a spontaneous 304.
-			// Also gated on !fresh for the same reason: a fresh request must not
-			// receive a cached body, so an unsolicited 304 falls through to the
-			// status check instead.
-			if (status === 304 && !hasAuth && !opts?.fresh) {
-				const entry = revalidate ?? cache.get(key);
-				if (entry) {
-					if (/no-store/i.test(respHeaders["cache-control"] ?? "")) {
-						// A no-store revalidation result must not be stored.
-						cache.delete(key);
-					} else {
-						// Refresh from the 304's own effective grant; fall back to the
-						// grant currently recorded on the entry (a granted entry must
-						// not degrade to revalidate-only when the 304 carries no
-						// max-age), and re-stamp it so the newest grant sticks.
-						const grant304 = effectiveGrant(respHeaders) ?? entry.grantMs;
-						entry.grantMs = grant304;
-						entry.expiresAt = _now() + grant304;
-						// The entry object is mutated in place — cache.get returned the
-						// live reference, so no re-set is needed.
-					}
-					return {
-						status: 200,
-						headers: respHeaders,
-						body: entry.body,
-						cached: true,
-						...(finalUrl === url ? {} : { finalUrl }),
-					};
-				}
-				// No cached entry → fall through to process body.
+			if (res.status === 429 && attempt < maxRetries) {
+				// The body is already buffered here; nothing to destroy — sink
+				// mode is the arm that must tear down its live stream first.
+				return { kind: "retry", delayMs: waitForRetry(res.headers, attempt) };
 			}
+			return { kind: "done", value: res };
+		},
+	);
 
-			// ── 429 Too Many Requests ───────────────────────────
-			if (status === 429 && attempt < maxRetries) {
-				await sleep(waitForRetry(respHeaders, attempt), opts?.signal);
-				continue; // retry
+	// Everything below runs once, on the final attempt's outcome, outside
+	// the retry driver's catch — terminal by construction: decode and cache
+	// failures cannot be fixed by re-issuing the request.
+	const { status, headers: respHeaders, rawBody, finalUrl } = final;
+
+	// ── 304 Not Modified ────────────────────────────────
+	// Gated on !hasAuth like every other cache arm: a keyed request must
+	// never be served a body cached by an unauthenticated caller, even
+	// from a protocol-violating server that sends a spontaneous 304.
+	// Also gated on !fresh for the same reason: a fresh request must not
+	// receive a cached body, so an unsolicited 304 falls through to the
+	// status check instead.
+	if (status === 304 && !hasAuth && !opts?.fresh) {
+		const entry = revalidate ?? cache.get(key);
+		if (entry) {
+			if (/no-store/i.test(respHeaders["cache-control"] ?? "")) {
+				// A no-store revalidation result must not be stored.
+				cache.delete(key);
+			} else {
+				// Refresh from the 304's own effective grant; fall back to the
+				// grant currently recorded on the entry (a granted entry must
+				// not degrade to revalidate-only when the 304 carries no
+				// max-age), and re-stamp it so the newest grant sticks.
+				const grant304 = effectiveGrant(respHeaders) ?? entry.grantMs;
+				entry.grantMs = grant304;
+				entry.expiresAt = _now() + grant304;
+				// The entry object is mutated in place — cache.get returned the
+				// live reference, so no re-set is needed.
 			}
-
-			// ── decode & cache (2xx only) ───────────────────────
-			const contentType = respHeaders["content-type"] ?? "";
-			const charsetMatch = contentType.match(/charset\s*=\s*([^\s;]+)/i);
-			const charset = charsetMatch?.[1] ?? opts?.fallbackCharset ?? "utf-8";
-			const body = decodeBuffer(
-				decompressBody(rawBody, respHeaders["content-encoding"]),
-				charset,
-			);
-
-			if (status >= 200 && status < 300 && !hasAuth) {
-				const grantMs = effectiveGrant(respHeaders) ?? 0;
-				if (shouldStore(respHeaders, grantMs)) {
-					const entry: CacheEntry = {
-						body,
-						expiresAt: _now() + grantMs,
-						grantMs,
-					};
-					const etag = respHeaders["etag"];
-					if (etag) entry.etag = etag;
-					if (finalUrl !== url) entry.finalUrl = finalUrl;
-					evictCacheIfNeeded();
-					cache.set(key, entry);
-				}
-			}
-
 			return {
-				status,
+				status: 200,
 				headers: respHeaders,
-				body,
-				cached: false,
+				body: entry.body,
+				cached: true,
 				...(finalUrl === url ? {} : { finalUrl }),
 			};
-		} catch (err) {
-			await retryOrThrow(err, attempt, maxRetries, opts?.signal);
-			continue;
+		}
+		// No cached entry → fall through to process body.
+	}
+
+	// ── decode & cache (2xx only) ───────────────────────
+	const contentType = respHeaders["content-type"] ?? "";
+	const charsetMatch = contentType.match(/charset\s*=\s*([^\s;]+)/i);
+	const charset = charsetMatch?.[1] ?? opts?.fallbackCharset ?? "utf-8";
+	const body = decodeBuffer(
+		decompressBody(rawBody, respHeaders["content-encoding"]),
+		charset,
+	);
+
+	if (status >= 200 && status < 300 && !hasAuth) {
+		const grantMs = effectiveGrant(respHeaders) ?? 0;
+		if (shouldStore(respHeaders, grantMs)) {
+			const entry: CacheEntry = {
+				body,
+				expiresAt: _now() + grantMs,
+				grantMs,
+			};
+			const etag = respHeaders["etag"];
+			if (etag) entry.etag = etag;
+			if (finalUrl !== url) entry.finalUrl = finalUrl;
+			evictCacheIfNeeded();
+			cache.set(key, entry);
 		}
 	}
+
+	return {
+		status,
+		headers: respHeaders,
+		body,
+		cached: false,
+		...(finalUrl === url ? {} : { finalUrl }),
+	};
 }
