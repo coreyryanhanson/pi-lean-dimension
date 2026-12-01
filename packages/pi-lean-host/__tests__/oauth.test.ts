@@ -143,6 +143,32 @@ describe("buildSyntheticOAuth2Auth", () => {
 			}),
 		).toThrow(/--authorize-url is only valid with --grant authorization_code/);
 	});
+
+	it("rejects authorizeParams on client_credentials (authorization_code-only)", () => {
+		expect(() =>
+			buildSyntheticOAuth2Auth({
+				grant: "client_credentials",
+				tokenUrl: "https://token.example.com/oauth/token",
+				clientId: "client_id",
+				clientSecret: "client_secret",
+				authorizeParams: { access_type: "offline" },
+			}),
+		).toThrow(/--authorize-params is authorization_code-only/);
+	});
+
+	it("copies authorizeParams onto the built auth (authorization_code)", () => {
+		const auth = buildSyntheticOAuth2Auth({
+			grant: "authorization_code",
+			tokenUrl: "https://token.example.com/oauth/token",
+			clientId: "client_id",
+			authorizeUrl: "https://auth.example.com/authorize",
+			authorizeParams: { access_type: "offline", prompt: "consent" },
+		});
+		expect(auth.authorizeParams).toEqual({
+			access_type: "offline",
+			prompt: "consent",
+		});
+	});
 });
 
 describe("resolveAccessToken (client_credentials)", () => {
@@ -378,7 +404,7 @@ describe("resolveAccessToken (client_credentials)", () => {
 			const headers = init.headers as Record<string, string>;
 			const auth = headers["authorization"] ?? headers["Authorization"];
 			expect(auth).toBe(
-				"Basic " + Buffer.from("MY_CLIENT:S3CRET").toString("base64"),
+				`Basic ${Buffer.from("MY_CLIENT:S3CRET").toString("base64")}`,
 			);
 			expect(String(init.body)).not.toContain("client_secret");
 			return tokenResponse({ access_token: "BASIC", expires_in: 3600 });

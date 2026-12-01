@@ -1100,6 +1100,20 @@ describe("probe redirect handling (live localhost)", () => {
 				}),
 			).toBe(false);
 		});
+
+		it("probe mint arm surfaces no authorizeParams (cc-only — asserted absent so the omission cannot silently regress in)", () => {
+			const schema = apiProbeTool.parameters;
+			expect(
+				Check(schema, {
+					apiHost: "https://api.example.com",
+					path: "/items",
+					auth: {
+										secretRefs: { "x-api-key": "k" },
+										authorizeParams: { access_type: "offline" },
+					},
+				}),
+			).toBe(false);
+		});
 	});
 
 	describe("probe inline auth.headerPrefixes", () => {

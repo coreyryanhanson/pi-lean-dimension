@@ -258,7 +258,11 @@ speculatively.
     not extended, so restGet-only guides stay legal); `secretPathRefs`
     collisions and required-only violations are parse errors (see above). (`oauth2`
     parses — see the `GUIDE_SCHEMA_VERSION` section below;
-    `validateOAuth2Auth` enforces its grant invariants.) The same D1 class
+    `validateOAuth2Auth` enforces its grant invariants.) The oauth2 block also
+    carries `authorizeParams` (authorization_code-only extra authorize-URL
+    parameters — mint-time refresh-token availability; built-in-colliding keys
+    are parse errors via a shared predicate `buildAuthorizeUrl` re-checks at
+    mint time). The same D1 class
     guards oauth2 `paramStyle: query`: an op (restGet or paginate) declaring
     `access_token` in its `params` map is a parse error on `auth.paramStyle` —
     the injected token spreads last in `{ ...query, ...secretParams }` and

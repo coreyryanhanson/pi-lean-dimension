@@ -199,6 +199,24 @@ describe("oauth-mint — headless + store precheck", () => {
 		expect(m.ctx.ui.confirm).not.toHaveBeenCalled();
 	});
 
+	it("authorizeParams on client_credentials fails closed before any prompt", async () => {
+		const fetchMock = stubTokenEndpoint(() =>
+			tokenResponse({ access_token: "X" }),
+		);
+		const m = makeToolCtx();
+		await expect(
+			oauthMintTool.execute(
+				"test",
+				{ ...CC_PARAMS_DEFAULTS, authorizeParams: { access_type: "offline" } },
+				undefined,
+				undefined,
+				m.ctx,
+			),
+		).rejects.toThrow(/--authorize-params is authorization_code-only/);
+		expect(m.ctx.ui.confirm).not.toHaveBeenCalled();
+		expect(fetchMock).not.toHaveBeenCalled();
+	});
+
 	it("normalizes the store domain against provisioned parents", async () => {
 		writeSecret("parent.invalid", "client_id", "MY_CLIENT");
 		writeSecret("parent.invalid", "client_secret", "S3CRET");
@@ -533,6 +551,37 @@ describe("oauth-mint — authorization_code arm", () => {
 		expect(text).not.toContain("PASTED");
 	});
 
+	it("authorizeParams threads through the synthetic auth on the authorization_code arm", async () => {
+		writeSecret("mint.invalid", "client_id", "MY_CLIENT");
+		stubTokenEndpoint(() =>
+			tokenResponse({
+				access_token: "APARAMS",
+				refresh_token: "RT",
+				expires_in: 3600,
+			}),
+		);
+		const m = makeToolCtx({ mode: "rpc" });
+		const result = await oauthMintTool.execute(
+			"test",
+			{
+				domain: "mint.invalid",
+				grant: "authorization_code",
+				tokenUrl: TOKEN_URL,
+				clientId: "client_id",
+				authorizeUrl: AUTHORIZE_URL,
+				authorizeParams: { access_type: "offline", prompt: "consent" },
+			},
+			undefined,
+			undefined,
+			m.ctx,
+		);
+		expect(
+			readToken("mint.invalid", "authorization_code", TOKEN_URL)?.accessToken,
+		).toBe("APARAMS");
+		const text = String((result.content[0] as { text: string }).text);
+		expect(text).toContain("mint.invalid");
+	});
+
 	it("paste cancel (after retries) throws the init escape-hatch hint; the pending flow survives", async () => {
 		writeSecret("mint.invalid", "client_id", "MY_CLIENT");
 		const fetchMock = stubTokenEndpoint(() =>
@@ -734,6 +783,19 @@ describe("escapeHatchCommand", () => {
 		});
 		expect(cmd).toContain(
 			"/api oauth init osm.invalid --grant authorization_code --token-url https://t.example/token --authorize-url https://a.example/authorize --client-id client_id --client-secret client_secret --token-endpoint-auth-method client_secret_basic --code <redirect-url-or-code>",
+		);
+	});
+
+	it("serializes authorizeParams into the flag grammar (--authorize-params k=v,k=v)", () => {
+		const cmd = escapeHatchCommand("gdrive.invalid", {
+			grant: "authorization_code",
+			tokenUrl: "https://t.example/token",
+			clientId: "client_id",
+			authorizeUrl: "https://a.example/authorize",
+			authorizeParams: { access_type: "offline", prompt: "consent" },
+		});
+		expect(cmd).toContain(
+			"--authorize-params access_type=offline,prompt=consent --code <redirect-url-or-code>",
 		);
 	});
 });

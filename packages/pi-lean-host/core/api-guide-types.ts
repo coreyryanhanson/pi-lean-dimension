@@ -119,7 +119,8 @@ export interface OAuth2GrantIssue {
 		| "noneWithSecret"
 		| "ccRequiresSecret"
 		| "ccRejectsAuthorizeUrl"
-		| "acRequiresAuthorizeUrl";
+		| "acRequiresAuthorizeUrl"
+		| "authorizeParamsOnCc";
 }
 
 /**
@@ -135,9 +136,15 @@ export function oauth2GrantIssue(fields: {
 	hasClientSecret: boolean;
 	authorizeUrl?: string | undefined;
 	tokenEndpointAuthMethod?: OAuth2TokenEndpointAuthMethod | undefined;
+	authorizeParams?: Record<string, string> | undefined;
 }): OAuth2GrantIssue | null {
-	const { grant, hasClientSecret, authorizeUrl, tokenEndpointAuthMethod } =
-		fields;
+	const {
+		grant,
+		hasClientSecret,
+		authorizeUrl,
+		tokenEndpointAuthMethod,
+		authorizeParams,
+	} = fields;
 	// tokenEndpointAuthMethod: none sends no client credentials (PKCE public
 	// clients) — a declared clientSecret alongside it is a contradiction.
 	if (tokenEndpointAuthMethod === "none" && hasClientSecret) {
@@ -146,8 +153,40 @@ export function oauth2GrantIssue(fields: {
 	if (grant === "client_credentials") {
 		if (!hasClientSecret) return { code: "ccRequiresSecret" };
 		if (authorizeUrl !== undefined) return { code: "ccRejectsAuthorizeUrl" };
+		if (authorizeParams !== undefined)
+			return { code: "authorizeParamsOnCc" };
 	} else if (authorizeUrl === undefined) {
 		return { code: "acRequiresAuthorizeUrl" };
+	}
+	return null;
+}
+
+/**
+ * Authorize-URL parameters `buildAuthorizeUrl` sets itself — reserved
+ * unconditionally. `scope` is a conditional built-in at the URL builder (set
+ * only when the auth declares `scopes`), so a collision rule keyed on
+ * "parameters it sets" would admit an `authorizeParams: { scope: … }`
+ * override on a scope-less guide and silently set a wire scope the
+ * granted-scope bookkeeping never records — hence the unconditional
+ * reservation. Shared by the guide parser (authoring-time rejection) and
+ * `buildAuthorizeUrl` (mint-time throw on every mint path).
+ */
+export const OAUTH2_AUTHORIZE_URL_BUILTINS = [
+	"response_type",
+	"client_id",
+	"redirect_uri",
+	"scope",
+	"state",
+	"code_challenge",
+	"code_challenge_method",
+] as const;
+
+/** The first `authorizeParams` key colliding with a built-in, or null. */
+export function authorizeParamsBuiltInCollision(
+	authorizeParams: Record<string, string>,
+): string | null {
+	for (const key of OAUTH2_AUTHORIZE_URL_BUILTINS) {
+		if (key in authorizeParams) return key;
 	}
 	return null;
 }
@@ -187,6 +226,14 @@ export interface OAuth2Auth {
 	tokenEndpointAuthMethod?: OAuth2TokenEndpointAuthMethod;
 	/** auth-code only (parser-enforced present iff grant === "authorization_code"). */
 	authorizeUrl?: string;
+	/**
+	 * Extra authorize-URL query parameters (authorization_code-only). Exists
+	 * for mint-time refresh-token availability: Google-class providers issue
+	 * no refresh token unless the consent requested one (access_type=offline,
+	 * prompt=consent). Spread into the authorize URL AFTER the built-ins;
+	 * keys colliding with a built-in are rejected (shared predicate).
+	 */
+	authorizeParams?: Record<string, string>;
 	/** Optional revocation endpoint. */
 	revokeUrl?: string;
 }

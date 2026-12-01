@@ -41,6 +41,8 @@ import {
 	isOAuth2TokenEndpointAuthMethod,
 	isListStyle,
 	LIST_STYLES,
+	authorizeParamsBuiltInCollision,
+	OAUTH2_AUTHORIZE_URL_BUILTINS,
 	oauth2GrantIssue,
 	OAUTH2_GRANTS,
 	OAUTH2_TOKEN_ENDPOINT_AUTH_METHODS,
@@ -147,6 +149,7 @@ export const AUTH_ALLOWLISTS: Record<AuthKind, ReadonlySet<string>> = {
 		"paramStyle",
 		"tokenEndpointAuthMethod",
 		"authorizeUrl",
+		"authorizeParams",
 		"revokeUrl",
 	]),
 };
@@ -1250,6 +1253,40 @@ function validateOAuth2Auth(
 		if (typeof au !== "string") return au;
 		authorizeUrl = au;
 	}
+	let authorizeParams: Record<string, string> | undefined;
+	if (a["authorizeParams"] !== undefined) {
+		const raw = a["authorizeParams"];
+		if (
+			typeof raw !== "object" ||
+			raw === null ||
+			Array.isArray(raw) ||
+			!Object.values(raw).every((v) => typeof v === "string")
+		) {
+			return fail(
+				file,
+				"auth.authorizeParams",
+				"a map of string → string (extra authorize-URL query parameters)",
+				describeFound(raw),
+				{ snippet: snippetFor(fm, "auth") },
+			);
+		}
+		authorizeParams = raw as Record<string, string>;
+		// Built-in collision — the shared predicate (same one buildAuthorizeUrl
+		// calls at mint time), so a colliding guide fails at parse/save rather
+		// than at first mint.
+		const collision = authorizeParamsBuiltInCollision(authorizeParams);
+		if (collision !== null) {
+			return fail(
+				file,
+				"auth.authorizeParams",
+				`a key outside the built-in authorize-URL parameters (${OAUTH2_AUTHORIZE_URL_BUILTINS.join(", ")})`,
+				`"${collision}" collides with a built-in`,
+				{
+					fix: `Remove authorizeParams.${collision} — the flow sets that built-in itself.`,
+				},
+			);
+		}
+	}
 	let revokeUrl: string | undefined;
 	if (a["revokeUrl"] !== undefined) {
 		const rv = requireHttpUrl(a["revokeUrl"], "auth.revokeUrl", file, fm);
@@ -1266,6 +1303,7 @@ function validateOAuth2Auth(
 		hasClientSecret: clientSecret !== undefined,
 		authorizeUrl,
 		tokenEndpointAuthMethod,
+		authorizeParams,
 	});
 	if (issue) {
 		switch (issue.code) {
@@ -1311,6 +1349,16 @@ function validateOAuth2Auth(
 						fix: "Add authorizeUrl — the provider's authorization endpoint. The redirect URI is the runtime convention http://127.0.0.1/callback (RFC 8252 §7.3); register it on your OAuth app.",
 					},
 				);
+			case "authorizeParamsOnCc":
+				return fail(
+					file,
+					"auth.authorizeParams",
+					"absent for grant: client_credentials (no authorize URL exists to carry them)",
+					"authorizeParams present",
+					{
+						fix: "Remove authorizeParams — it is authorization_code-only (it customizes the consent-page URL).",
+					},
+				);
 			default: {
 				// Compile-time exhaustiveness tripwire: a new OAuth2GrantIssue
 				// code must extend this switch (the builder's message map is
@@ -1334,6 +1382,7 @@ function validateOAuth2Auth(
 	if (tokenEndpointAuthMethod !== undefined)
 		result.tokenEndpointAuthMethod = tokenEndpointAuthMethod;
 	if (authorizeUrl !== undefined) result.authorizeUrl = authorizeUrl;
+	if (authorizeParams !== undefined) result.authorizeParams = authorizeParams;
 	if (revokeUrl !== undefined) result.revokeUrl = revokeUrl;
 	return result;
 }

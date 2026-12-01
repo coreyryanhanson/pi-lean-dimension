@@ -4,6 +4,17 @@
 
 ### Added
 
+- **`pi-lean-host` — OAuth2 `authorizeParams` (mint-time refresh-token
+  availability)** — new optional `OAuth2Auth.authorizeParams` map
+  (authorization_code-only) spread into the authorize URL after the built-ins,
+  so providers that gate refresh tokens behind consent flags (Google's
+  `access_type=offline` + `prompt=consent`) mint self-healing slots whose
+  one-hour access tokens refresh through the normal lazy path. Declared on
+  guides (parser-validated: string values, built-in-collision rejection via a
+  shared predicate also enforced at `buildAuthorizeUrl` on every mint path)
+  and threaded through both guide-less mint surfaces (`oauth-mint` tool param,
+  `/api oauth init --authorize-params` flag + wizard prompt).
+
 - **`pi-lean-portal` — `/web cookies import [file]`** — imports a Netscape
   `cookies.txt` export into the active profile (`/web profile <name>`
   selects it). Merge-only: collisions are keyed by `name+domain+path`,

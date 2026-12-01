@@ -2179,6 +2179,7 @@ describe("parseApiGuide — auth field allowlist tripwire", () => {
 		);
 		expect([...AUTH_ALLOWLISTS["oauth2"]].sort()).toEqual(
 			[
+				"authorizeParams",
 				"authorizeUrl",
 				"clientId",
 				"clientSecret",
@@ -2192,6 +2193,86 @@ describe("parseApiGuide — auth field allowlist tripwire", () => {
 				"tokenUrl",
 			].sort(),
 		);
+	});
+});
+
+describe("parseApiGuide — oauth2 authorizeParams", () => {
+	const AC_AUTH = `auth:
+  kind: oauth2
+  grant: authorization_code
+  tokenUrl: https://auth.example.com/token
+  clientId: { secret: my_client }
+  authorizeUrl: https://auth.example.com/authorize
+`;
+	const guideWith = (authBlock: string) => `---
+schemaVersion: 1
+domains: [example.com]
+apiHost: https://api.example.com/v1
+${authBlock}operations:
+  - name: search
+    via: restGet
+    path: /search
+---
+Prose body.
+`;
+
+	it("accepts the gdrive pair on authorization_code and lands it on the parsed auth", () => {
+		const guide = expectOk(
+			guideWith(`${AC_AUTH}  authorizeParams:
+    access_type: offline
+    prompt: consent
+`),
+			{ filename: "example.com" },
+		);
+		const auth = guide.auth as { authorizeParams?: Record<string, string> };
+		expect(auth.authorizeParams).toEqual({
+			access_type: "offline",
+			prompt: "consent",
+		});
+	});
+
+	it("rejects authorizeParams on client_credentials (authorization_code-only)", () => {
+		const err = expectErr(
+			guideWith(
+				`auth:
+  kind: oauth2
+  grant: client_credentials
+  tokenUrl: https://auth.example.com/token
+  clientId: { secret: my_client }
+  clientSecret: { secret: client_secret }
+  authorizeParams:
+    access_type: offline
+`,
+			),
+			{ filename: "example.com" },
+		);
+		expect(err.field).toBe("auth.authorizeParams");
+		expect(err.expected).toContain("client_credentials");
+		expect(err.fix).toContain("authorization_code-only");
+	});
+
+	it("rejects non-string values", () => {
+		const err = expectErr(
+			guideWith(`${AC_AUTH}  authorizeParams:
+    access_type: [offline]
+`),
+			{ filename: "example.com" },
+		);
+		expect(err.field).toBe("auth.authorizeParams");
+		expect(err.expected).toContain("string");
+	});
+
+	it("rejects a built-in-colliding key at authoring time (shared predicate)", () => {
+		for (const key of ["scope", "response_type", "state"]) {
+			const err = expectErr(
+				guideWith(`${AC_AUTH}  authorizeParams:
+    ${key}: override
+`),
+				{ filename: "example.com" },
+			);
+			expect(err.field).toBe("auth.authorizeParams");
+			expect(err.found).toContain(`"${key}" collides with a built-in`);
+		}
 	});
 });
 

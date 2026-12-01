@@ -20,7 +20,11 @@
 import { createHash, randomBytes } from "node:crypto";
 import type { ExtensionContext } from "@earendil-works/pi-coding-agent";
 import { getCapabilities, hyperlink } from "@earendil-works/pi-tui";
-import type { OAuth2Auth } from "./api-guide-types.js";
+import {
+	type OAuth2Auth,
+	authorizeParamsBuiltInCollision,
+	OAUTH2_AUTHORIZE_URL_BUILTINS,
+} from "./api-guide-types.js";
 import {
 	exchangeAuthCode,
 	forceRefreshToken,
@@ -98,6 +102,22 @@ export function buildAuthorizeUrl(
 	url.searchParams.set("state", state);
 	url.searchParams.set("code_challenge", challenge);
 	url.searchParams.set("code_challenge_method", "S256");
+	// Guide-declared extras spread AFTER the built-ins — a built-in-colliding
+	// key is rejected first, so the spread can never silently override a
+	// security-bearing built-in. This is the one site every mint path passes
+	// through, so the collision check covers all of them at mint time.
+	if (auth.authorizeParams !== undefined) {
+		const collision = authorizeParamsBuiltInCollision(auth.authorizeParams);
+		if (collision !== null) {
+			throw new Error(
+				`authorizeParams key '${collision}' collides with a built-in authorize URL parameter ` +
+					`(${OAUTH2_AUTHORIZE_URL_BUILTINS.join(", ")}) — remove it; the flow sets that value itself.`,
+				);
+		}
+		for (const [key, value] of Object.entries(auth.authorizeParams)) {
+			url.searchParams.set(key, value);
+		}
+	}
 	return url.toString();
 }
 
