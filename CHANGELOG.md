@@ -17,11 +17,7 @@
   headers-only abort timing, tool-call cancellation unlinking the partial
   temp, and an explicit 2xx window (no 304/redirect page ever written as a
   file). Results are metadata only (`file: {path, bytes, contentType}`);
-  `/api verify` proves download ops with a bounded byte-budget probe. The
-  chunked `via: rangeDownload` executor stays a recorded deferred spec
-  (trigger + full spec in `docs/design/api-byte-download.md`), as do
-  `paginate`+`saveTo`, `api-probe` download support, the Layer 3 inline
-  sniff, and a `deflate`/`br` decode matrix.
+  `/api verify` proves download ops with a bounded byte-budget probe.
 
 - **`pi-lean-host` — OAuth2 `authorizeParams` (mint-time refresh-token
   availability)** — new optional `OAuth2Auth.authorizeParams` map

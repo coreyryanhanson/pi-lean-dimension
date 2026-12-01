@@ -368,14 +368,6 @@ speculatively.
   failure, not a 0-byte file). `/api verify` proves a download op with a
   byte-budget probe (bounded bytes → count → temp deleted in `finally`) —
   no skip category added.
-  - **Deferred by design (named triggers)**: the chunked `via: rangeDownload`
-    executor + its schema surface (`range` block, `RANGE_ALLOWLIST`) — a
-    full spec lives in `docs/design/api-byte-download.md`, trigger: a real
-    recipe's endpoint refuses plain GETs at a needed size and serves `Range`,
-    or a mid-body interruption at an unacceptable restart size;
-    `paginate` + `saveTo`; `api-probe` download support (probe stays
-    inline-only); the Layer 3 inline binary sniff; a `deflate`/`br` download
-    decode matrix.
 - **Response spill** (`core/response-spill.ts`): when `api-fetch` truncates,
   the full JSON is spilled to disk (max 8 files/session, oldest evicted;
   `cleanupAllSpill()` on `session_shutdown`).
