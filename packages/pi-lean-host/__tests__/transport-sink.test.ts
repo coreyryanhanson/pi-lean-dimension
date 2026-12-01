@@ -714,6 +714,28 @@ describe("sink mode — stop bounds (cap / budget / preflight)", () => {
 		}
 	});
 
+	it("Content-Encoding: identity keeps the preflight — identity is the no-encoding value, so the wire length is the payload length", async () => {
+		const srv = await startSinkServer((_req, res) => {
+			res.setHeader("content-type", "application/octet-stream");
+			res.setHeader("content-encoding", "identity");
+			res.setHeader("content-length", "50000");
+			res.end(Buffer.alloc(50_000, 7));
+		});
+		try {
+			const { sink, data } = makeMemSink();
+			await expect(
+				fetchUrl(srv.url("/f"), { sink, stop: { bytes: 1000, kind: "cap" } }),
+			).rejects.toMatchObject({
+				name: "TransportRefusalError",
+				code: "lengthOverCap",
+			});
+			expect(srv.requestCount("/f")).toBe(1);
+			expect(data().length).toBe(0);
+		} finally {
+			await srv.stop();
+		}
+	});
+
 	it("the preflight is skipped when Content-Encoding is present — the counting Transform is the sole enforcement", async () => {
 		const payload = Buffer.alloc(10_000, 7);
 		const gz = gzipSync(payload);

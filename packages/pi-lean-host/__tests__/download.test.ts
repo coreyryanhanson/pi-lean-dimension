@@ -6,11 +6,15 @@
  *
  * Covers:
  *  - pre-dispatch destination checks: missing saveTo, missing parent dir,
- *    cap ≤ 0 (disk pressure) — each before any request is observed
+ *    destination-is-a-directory, cap ≤ 0 (disk pressure) — each before any
+ *    request is observed
  *  - write mechanics: unique per-run temp + rename observed (no `.part`
  *    leftover), relative saveTo against the pi process's cwd, two
  *    concurrent runs to one saveTo (both complete; last rename wins), a
- *    mid-stream failure and a cancellation (temp gone, nothing renamed)
+ *    mid-stream failure and a cancellation (temp gone, nothing renamed),
+ *    a fetch that rejects before the temp's open could land (no orphaned
+ *    `.part`, pre-existing destination untouched), and a budget stop
+ *    reporting on-disk bytes rather than the counter's pre-destroy count
  *  - status handling, one ordering: checkResponseStatus's excerpt
  *    rendering first, then the explicit 2xx window (a 304 is a named
  *    failure, not a success-shaped bytes: 0 result); JSON-on-download
@@ -33,6 +37,7 @@ import {
 	readdirSync,
 	readFileSync,
 	rmSync,
+	statSync,
 	writeFileSync,
 	type StatsFs,
 } from "node:fs";
@@ -260,6 +265,22 @@ describe("download destination checks (pre-dispatch)", () => {
 		expect(vi.mocked(fetchUrl)).not.toHaveBeenCalled();
 	});
 
+	it("a saveTo that is an existing directory → structured HelperError, before any request", async () => {
+		mockSinkFetch({ body: BINARY });
+		const dir = saveToPath("dest-dir");
+		mkdirSync(dir);
+		await expect(
+			restGet("https://fixture.test", DOWNLOAD_OP, { id: "1" }, GUIDE, {
+				saveTo: dir,
+			}),
+		).rejects.toMatchObject({
+			name: "HelperError",
+			field: "saveTo",
+			found: "destination is a directory",
+		});
+		expect(vi.mocked(fetchUrl)).not.toHaveBeenCalled();
+	});
+
 	it("a computed cap ≤ 0 (free space below headroom) refuses with the disk-pressure cause, before any request", async () => {
 		mockSinkFetch({ body: BINARY });
 		_setStatfsForTest(statfsFree(1000)); // 1000 bytes free — far below headroom
@@ -423,6 +444,54 @@ describe("download write mechanics", () => {
 		expect(existsSync(dest)).toBe(false);
 		expect(readdirSync(workDir).filter((f) => f.endsWith(".part"))).toEqual([]);
 		expect(readFileSync(preExisting, "utf-8")).toBe("precious");
+	});
+
+	it("a fetch that rejects before the temp's open could land leaves no orphaned .part and touches no pre-existing file", async () => {
+		vi.mocked(fetchUrl).mockImplementation(async () => {
+			// Rejects in microtask time — an already-aborted signal's real
+			// transport does the same, before the temp file's open completes.
+			throw new Error("instant rejection");
+		});
+		const dest = saveToPath("instant-reject.bin");
+		writeFileSync(dest, "precious");
+		await expect(
+			restGet("https://fixture.test", DOWNLOAD_OP, { id: "1" }, GUIDE, {
+				saveTo: dest,
+			}),
+		).rejects.toThrow("instant rejection");
+		expect(readFileSync(dest, "utf-8")).toBe("precious");
+		expect(readdirSync(workDir).filter((f) => f.endsWith(".part"))).toEqual([]);
+	});
+
+	it("a budget stop reports the bytes that reached disk, not the counter's pre-destroy count", async () => {
+		vi.mocked(fetchUrl).mockImplementation(async (_url, opts) => {
+			const sink = opts!.sink!;
+			sink.on("error", () => {});
+			const chunk = Buffer.alloc(64 * 1024, 1);
+			// Queue more than the writable can flush synchronously, then stop
+			// the way a real budget stop does: destroy (buffered writes are
+			// lost) and resolve with the counter's byte count.
+			for (let i = 0; i < 4; i++) sink.write(chunk);
+			sink.destroy();
+			return {
+				status: 200,
+				headers: { "content-type": "application/octet-stream" },
+				body: "",
+				cached: false,
+				bytes: 4 * 64 * 1024,
+			} satisfies FetchResult;
+		});
+		const dest = saveToPath("budgeted.bin");
+		const result = await restGet(
+			"https://fixture.test",
+			DOWNLOAD_OP,
+			{ id: "1" },
+			GUIDE,
+			{ saveTo: dest, byteBudget: 1024 },
+		);
+		const onDisk = statSync(dest).size;
+		expect(result.file?.bytes).toBe(onDisk);
+		expect(result.file?.bytes).toBeLessThan(4 * 64 * 1024);
 	});
 });
 

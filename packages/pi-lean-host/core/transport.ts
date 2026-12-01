@@ -1137,15 +1137,16 @@ async function fetchToSink(
 			// Content-Length preflight — turns a cap failure into a header-time
 			// refusal: an oversized target is refused before any byte is
 			// written, never discovered after tens of gigabytes are already on
-			// disk. Skipped when Content-Encoding is present (the wire length
-			// is then not the decompressed size — the counting Transform
-			// remains the sole enforcement point) and for a budget run (a
+			// disk. Skipped when the body is actually compressed (gzip/x-gzip —
+			// the wire length is then not the decompressed size; identity and
+			// absence keep the preflight, the counting Transform remains the
+			// sole enforcement point otherwise) and for a budget run (a
 			// budgeted probe is intentionally partial).
 			const clRaw = res.headers["content-length"];
 			const clBytes = clRaw !== undefined ? Number(clRaw) : NaN;
 			if (
 				stop?.kind === "cap" &&
-				!enc &&
+				(!enc || enc === "identity") &&
 				clRaw !== undefined &&
 				Number.isFinite(clBytes) &&
 				clBytes > stop.bytes

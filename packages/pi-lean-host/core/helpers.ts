@@ -18,7 +18,16 @@ function expandAccept(accept: string): string {
  */
 
 import { XMLParser } from "fast-xml-parser";
-import { createWriteStream, renameSync, statfsSync, statSync, unlinkSync, type StatsFs } from "node:fs";
+import {
+	createWriteStream,
+	openSync,
+	renameSync,
+	statfsSync,
+	statSync,
+	unlinkSync,
+	type StatsFs,
+	type WriteStream,
+} from "node:fs";
 import { dirname, isAbsolute, join } from "node:path";
 import type { Writable } from "node:stream";
 import { ssrfGuard } from "./ssrf-guard.js";
@@ -925,12 +934,23 @@ async function downloadRestGet(args: DownloadArmArgs): Promise<RestGetResult> {
 			url,
 		);
 	}
+	try {
+		if (statSync(args.saveTo).isDirectory()) {
+			throw new HelperError(
+				"saveTo",
+				`saveTo is an existing directory: ${args.saveTo}`,
+				"a file path",
+				"destination is a directory",
+				"pass a file path, not a directory",
+				url,
+			);
+		}
+	} catch (err) {
+		if (err instanceof HelperError) throw err;
+		// absent destination → created by the open below
+	}
 	let stop: StopBound;
-	if (args.byteBudget !== undefined) {
-		// A budgeted call is intentionally partial — the free-disk cap is
-		// not consulted.
-		stop = { bytes: args.byteBudget, kind: "budget" };
-	} else {
+	if (args.byteBudget === undefined) {
 		const cap = computeDownloadCap(args.saveTo);
 		if (cap <= 0) {
 			throw new HelperError(
@@ -943,19 +963,36 @@ async function downloadRestGet(args: DownloadArmArgs): Promise<RestGetResult> {
 			);
 		}
 		stop = { bytes: cap, kind: "cap" };
+	} else {
+		// A budgeted call is intentionally partial — the free-disk cap is
+		// not consulted.
+		stop = { bytes: args.byteBudget, kind: "budget" };
 	}
 
 	// Unique per-run temp, opened truncate ('w') — a run killed mid-transfer
 	// leaves an orphaned temp that a later run never re-enters (it gets its
 	// own name and starts from zero), and a pre-existing stale temp at the
-	// same path is truncated, not appended to.
+	// same path is truncated, not appended to. Opened synchronously so an
+	// unwritable destination is refused before dispatch, and the file always
+	// exists before any await — the cleanup unlinks below can never miss it.
 	const tempPath = `${args.saveTo}.${process.pid}.${++downloadTempCounter}.part`;
-	const sink = createWriteStream(tempPath, { flags: "w" });
-	// Swallow boundary: a sink error outside the pipeline (e.g. the deferred
-	// open failing after an early throw) must not crash the process as an
-	// unhandled 'error' event. pipeline() registers its own handlers and
-	// still rejects on every real write error — ENOSPC included.
-	sink.on("error", () => {});
+	let sink: WriteStream;
+	try {
+		const fd = openSync(tempPath, "w");
+		// createWriteStream drops .path when constructed from an fd — re-attach
+		// it so the stream stays self-describing.
+		sink = createWriteStream(tempPath, { fd });
+		sink.path = tempPath;
+	} catch (err) {
+		throw new HelperError(
+			"saveTo",
+			`Cannot create the download temp file: ${err instanceof Error ? err.message : String(err)}`,
+			"a writable destination path",
+			"unwritable",
+			"check the destination path's write permissions",
+			url,
+		);
+	}
 
 	// Cancellation: on abort, unlink the run's temp and surface a clean
 	// cancelled failure (the threaded signal also reaches the transport, so
@@ -1009,6 +1046,10 @@ async function downloadRestGet(args: DownloadArmArgs): Promise<RestGetResult> {
 				url,
 			);
 		}
+		// The file's true size, not the transport's counter — a budget stop
+		// destroys the sink with buffered writes still unflushed, so counter
+		// bytes can exceed what reached disk.
+		const bytes = statSync(tempPath).size;
 		renameSync(tempPath, args.saveTo);
 		renamed = true;
 
@@ -1025,7 +1066,7 @@ async function downloadRestGet(args: DownloadArmArgs): Promise<RestGetResult> {
 			params: query,
 			file: {
 				path: args.saveTo,
-				bytes: result.bytes ?? 0,
+				bytes,
 				contentType,
 			},
 			...(result.finalUrl === undefined
