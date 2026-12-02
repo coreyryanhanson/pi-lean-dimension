@@ -41,6 +41,8 @@ import {
 	isOAuth2TokenEndpointAuthMethod,
 	isListStyle,
 	LIST_STYLES,
+	authorizeParamsBuiltInCollision,
+	OAUTH2_AUTHORIZE_URL_BUILTINS,
 	oauth2GrantIssue,
 	OAUTH2_GRANTS,
 	OAUTH2_TOKEN_ENDPOINT_AUTH_METHODS,
@@ -147,6 +149,7 @@ export const AUTH_ALLOWLISTS: Record<AuthKind, ReadonlySet<string>> = {
 		"paramStyle",
 		"tokenEndpointAuthMethod",
 		"authorizeUrl",
+		"authorizeParams",
 		"revokeUrl",
 	]),
 };
@@ -237,6 +240,7 @@ export const OP_ALLOWLIST: ReadonlySet<string> = new Set([
 	"passthrough",
 	"parse",
 	"errorPath",
+	"download",
 	"pagination",
 	"gatherAllMax",
 ]);
@@ -1250,6 +1254,40 @@ function validateOAuth2Auth(
 		if (typeof au !== "string") return au;
 		authorizeUrl = au;
 	}
+	let authorizeParams: Record<string, string> | undefined;
+	if (a["authorizeParams"] !== undefined) {
+		const raw = a["authorizeParams"];
+		if (
+			typeof raw !== "object" ||
+			raw === null ||
+			Array.isArray(raw) ||
+			!Object.values(raw).every((v) => typeof v === "string")
+		) {
+			return fail(
+				file,
+				"auth.authorizeParams",
+				"a map of string → string (extra authorize-URL query parameters)",
+				describeFound(raw),
+				{ snippet: snippetFor(fm, "auth") },
+			);
+		}
+		authorizeParams = raw as Record<string, string>;
+		// Built-in collision — the shared predicate (same one buildAuthorizeUrl
+		// calls at mint time), so a colliding guide fails at parse/save rather
+		// than at first mint.
+		const collision = authorizeParamsBuiltInCollision(authorizeParams);
+		if (collision !== null) {
+			return fail(
+				file,
+				"auth.authorizeParams",
+				`a key outside the built-in authorize-URL parameters (${OAUTH2_AUTHORIZE_URL_BUILTINS.join(", ")})`,
+				`"${collision}" collides with a built-in`,
+				{
+					fix: `Remove authorizeParams.${collision} — the flow sets that built-in itself.`,
+				},
+			);
+		}
+	}
 	let revokeUrl: string | undefined;
 	if (a["revokeUrl"] !== undefined) {
 		const rv = requireHttpUrl(a["revokeUrl"], "auth.revokeUrl", file, fm);
@@ -1266,6 +1304,7 @@ function validateOAuth2Auth(
 		hasClientSecret: clientSecret !== undefined,
 		authorizeUrl,
 		tokenEndpointAuthMethod,
+		authorizeParams,
 	});
 	if (issue) {
 		switch (issue.code) {
@@ -1311,6 +1350,16 @@ function validateOAuth2Auth(
 						fix: "Add authorizeUrl — the provider's authorization endpoint. The redirect URI is the runtime convention http://127.0.0.1/callback (RFC 8252 §7.3); register it on your OAuth app.",
 					},
 				);
+			case "authorizeParamsOnCc":
+				return fail(
+					file,
+					"auth.authorizeParams",
+					"absent for grant: client_credentials (no authorize URL exists to carry them)",
+					"authorizeParams present",
+					{
+						fix: "Remove authorizeParams — it is authorization_code-only (it customizes the consent-page URL).",
+					},
+				);
 			default: {
 				// Compile-time exhaustiveness tripwire: a new OAuth2GrantIssue
 				// code must extend this switch (the builder's message map is
@@ -1334,6 +1383,7 @@ function validateOAuth2Auth(
 	if (tokenEndpointAuthMethod !== undefined)
 		result.tokenEndpointAuthMethod = tokenEndpointAuthMethod;
 	if (authorizeUrl !== undefined) result.authorizeUrl = authorizeUrl;
+	if (authorizeParams !== undefined) result.authorizeParams = authorizeParams;
 	if (revokeUrl !== undefined) result.revokeUrl = revokeUrl;
 	return result;
 }
@@ -1424,9 +1474,31 @@ function validateOperation(
 	}
 	const pathParams = extractPathTokens(path);
 
-	// accept — any media-type string, default "json"
+	// download — declares "this op returns a byte stream, not data." Read
+	// BEFORE the accept default site: the substitution below keys on
+	// acceptRaw === undefined, a distinction that dies once the default is
+	// applied (Operation.accept is a required field, so the executor cannot
+	// tell an omitted accept from an explicit "json").
+	const downloadRaw = o["download"];
+	let download: boolean | undefined;
+	if (downloadRaw !== undefined) {
+		if (typeof downloadRaw !== "boolean") {
+			return fail(
+				file,
+				fieldPath("download"),
+				"true or omitted",
+				describeFound(downloadRaw),
+			);
+		}
+		download = downloadRaw;
+	}
+
+	// accept — any media-type string, default "json".
+	// A download op with no authored accept gets "*/*" instead of the "json"
+	// default: application/json on a binary endpoint can 406, and an
+	// explicit accept (including json, including */*) is honored verbatim.
 	const acceptRaw = o["accept"];
-	let accept: AcceptType = "json";
+	let accept: AcceptType = download === true ? "*/*" : "json";
 	if (acceptRaw !== undefined) {
 		if (typeof acceptRaw !== "string") {
 			return fail(
@@ -2008,6 +2080,47 @@ function validateOperation(
 		opGatherAllMax = opGatherAllMaxRaw;
 	}
 
+	// download-class shape rules — fail-fast, closed-schema style. The
+	// download executor skips parse/errorPath/transform by declaration, so
+	// declaring them together is a contradiction; a pagination block and
+	// gatherAllMax are paginate machinery with no walk to configure here
+	// (gatherAllMax is parser-read for any op today, so it is equally dead).
+	// Tolerance for these keys on plain restGet ops is deliberate — do not
+	// extend this refusal to them.
+	if (download === true) {
+		if (via !== "restGet") {
+			return fail(
+				file,
+				fieldPath("download"),
+				"a restGet op (a paginate walk has no single body to save)",
+				`via: ${via}`,
+				{
+					fix: `Set via: restGet on operations[${index}] — download is legal only on a single-request op.`,
+				},
+			);
+		}
+		const downloadExclusions: Array<
+			[key: string, present: boolean, reason: string, found: string, fix: string]
+		> = [
+			["parse", parseOverride !== undefined, "the download executor skips parse by declaration", "parse override present", "a download op has no parsed response shape."],
+			["transform", transform === true, "the download executor skips transform by declaration", "transform: true", "there is no parsed data for a transform to run on."],
+			["errorPath", errorPath !== undefined, "the download executor skips errorPath by declaration", "errorPath present", "a download op never parses an error envelope."],
+			["pagination", opPagination !== undefined, "no paginate walk exists to configure", "an op-level pagination block", "a download op is never walked."],
+			["gatherAllMax", opGatherAllMax !== undefined, "gatherAll is paginate machinery — nothing here gathers", "gatherAllMax present", "a download op has no walk to cap."],
+		];
+		for (const [key, present, reason, found, fix] of downloadExclusions) {
+			if (present) {
+				return fail(
+					file,
+					fieldPath(key),
+					`absent on a download: true op (${reason})`,
+					found,
+					{ fix: `Remove operations[${index}].${key} — ${fix}` },
+				);
+			}
+		}
+	}
+
 	const operation: Operation = {
 		name,
 		via,
@@ -2023,6 +2136,7 @@ function validateOperation(
 		...(requiresAnyOf === undefined ? {} : { requiresAnyOf }),
 		...(parseOverride ? { parse: parseOverride } : {}),
 		...(errorPath === undefined ? {} : { errorPath }),
+		...(download === undefined ? {} : { download }),
 		...(opPagination ? { pagination: opPagination } : {}),
 		...(opGatherAllMax === undefined ? {} : { gatherAllMax: opGatherAllMax }),
 	};

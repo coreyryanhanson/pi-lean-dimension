@@ -499,6 +499,7 @@ const INIT_FLAG_NAMES: readonly string[] = [
 	"--scopes",
 	"--token-endpoint-auth-method",
 	"--redirect-uri",
+	"--authorize-params",
 	"--code",
 ];
 
@@ -521,7 +522,35 @@ export function initFlagsFromFields(fields: SyntheticOAuth2Fields): string[] {
 		...(fields.tokenEndpointAuthMethod === undefined
 			? []
 			: [`--token-endpoint-auth-method ${fields.tokenEndpointAuthMethod}`]),
+		...(fields.authorizeParams === undefined
+			? []
+			: [
+					`--authorize-params ${Object.entries(fields.authorizeParams)
+						.map(([k, v]) => `${k}=${v}`)
+						.join(",")}`,
+				]),
 	];
+}
+
+/**
+ * Parse the `--authorize-params` flag value — comma-separated `k=v` pairs —
+ * into the SyntheticOAuth2Fields record. Undefined on any malformed entry
+ * (missing `=`, empty key, empty value) so the caller can notify with usage
+ * instead of provisioning a half-specified flow.
+ */
+export function parseAuthorizeParamsFlag(
+	raw: string,
+): Record<string, string> | undefined {
+	const out: Record<string, string> = {};
+	for (const pair of raw.split(",")) {
+		const eq = pair.indexOf("=");
+		if (eq <= 0) return undefined;
+		const key = pair.slice(0, eq).trim();
+		const value = pair.slice(eq + 1).trim();
+		if (!key || !value) return undefined;
+		out[key] = value;
+	}
+	return Object.keys(out).length > 0 ? out : undefined;
 }
 
 /** Wizard picker option meaning "no client secret" (PKCE public client). */
@@ -529,8 +558,7 @@ const OMIT_SECRET = "(omit — PKCE public client)";
 
 /**
  * `/api oauth init <domain>` — provision a token WITHOUT an oauth2 guide.
- * The interactive grant's bootstrap previously required authoring a
- * throwaway draft guide first; the wizard dissolves that asymmetry with
+ * The wizard provisions directly — no draft guide needed — using
  * client-credentials (which probe mint-on-demand already solved). The wizard collects flow facts (grant, tokenUrl, authorizeUrl,
  * store-NAME credentials) into a synthetic oauth2 auth and feeds the
  * EXISTING flow machinery (`mintAuthCodeToken` / `resolveAccessToken`) —
@@ -581,6 +609,18 @@ async function handleOauthInit(
 	// not silently).
 	const storeDomain = resolveProvisionedParentDomain(domain);
 	const viaFlags = Object.keys(flags).length > 0;
+	const authorizeParamsRaw = flags["--authorize-params"];
+	const authorizeParams =
+		authorizeParamsRaw === undefined
+			? undefined
+			: parseAuthorizeParamsFlag(authorizeParamsRaw);
+	if (authorizeParamsRaw !== undefined && authorizeParams === undefined) {
+		ctx.ui.notify(
+			`⚡ --authorize-params expects comma-separated k=v pairs (e.g. access_type=offline,prompt=consent).\n\n${INIT_USAGE}`,
+			"warning",
+		);
+		return;
+	}
 
 	let fields: SyntheticOAuth2Fields;
 	let wizardRedirectUri: string | undefined;
@@ -617,6 +657,7 @@ async function handleOauthInit(
 							SyntheticOAuth2Fields["tokenEndpointAuthMethod"]
 						>,
 					}),
+			...(authorizeParams === undefined ? {} : { authorizeParams }),
 		};
 	} else if (ctx.hasUI) {
 		const gathered = await wizardFields(ctx, storeDomain);
@@ -898,6 +939,27 @@ async function wizardFields(
 		.split(",")
 		.map((s) => s.trim())
 		.filter(Boolean);
+	// Extra authorize-URL parameters (refresh-token availability — e.g. Google's
+	// access_type=offline + prompt=consent). Empty skips; malformed notifies.
+	const authorizeParamsRaw = await ctx.ui.input(
+		`Authorize-URL parameters for '${storeDomain}' (comma-separated k=v)`,
+		"e.g. access_type=offline,prompt=consent — empty to skip",
+	);
+	if (authorizeParamsRaw === undefined) {
+		cancelled();
+		return undefined;
+	}
+	const authorizeParams =
+		authorizeParamsRaw.trim() === ""
+			? undefined
+			: parseAuthorizeParamsFlag(authorizeParamsRaw);
+	if (authorizeParamsRaw.trim() !== "" && authorizeParams === undefined) {
+		ctx.ui.notify(
+			"⚡ Authorize-URL parameters expect comma-separated k=v pairs (e.g. access_type=offline,prompt=consent).",
+			"warning",
+		);
+		return undefined;
+	}
 	return {
 		fields: {
 			grant: grant as SyntheticOAuth2Fields["grant"],
@@ -906,6 +968,7 @@ async function wizardFields(
 			...(clientSecret === OMIT_SECRET ? {} : { clientSecret: clientSecret! }),
 			authorizeUrl,
 			...(scopes.length > 0 ? { scopes } : {}),
+			...(authorizeParams === undefined ? {} : { authorizeParams }),
 			tokenEndpointAuthMethod,
 		},
 		...(redirectUri === undefined ? {} : { redirectUri }),

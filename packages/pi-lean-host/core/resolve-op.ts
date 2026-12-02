@@ -37,7 +37,12 @@ import {
 	canonicalStoreDomain,
 	OAuthTokenMissingError,
 } from "./auth.js";
-import type { ApiGuide, ExecutorVia, Operation } from "./api-guide-types.js";
+import {
+	isDownloadClass,
+	type ApiGuide,
+	type ExecutorVia,
+	type Operation,
+} from "./api-guide-types.js";
 
 // ═══════════════════════════════════════════════════════════════════
 // Types
@@ -55,6 +60,19 @@ export interface ResolveOpOptions {
 	fresh?: boolean;
 	/** paginate: bypass the nextLink SSRF guard (test hook only). */
 	skipSsrfGuard?: boolean;
+	/** Caller's abort signal (tool-call cancellation), threaded to the
+	 *  executors' fetches — a cancelled call aborts the in-flight request
+	 *  instead of waiting out its timeout. */
+	signal?: AbortSignal | undefined;
+	/** Destination for a download-class call (a `download: true` op, or any
+	 *  op called with saveTo — explicit caller intent wins). Forwarded to
+	 *  the executor; a paginate op with saveTo is rejected at the tool
+	 *  layer (a walk has no single body to save). */
+	saveTo?: string | undefined;
+	/** Byte-budget stop bound for the /api verify download probe — the
+	 *  counting Transform stops cleanly at the budget instead of consulting
+	 *  the cap. Executor input, not schema. */
+	byteBudget?: number | undefined;
 }
 
 /** Store-injected auth opts, forwarded to the executor and reused by the
@@ -132,9 +150,17 @@ export async function resolveOpForExecution(
 	// 2. Post-response transform (op.transform === true). Loaded once before
 	//    dispatch; the executor owns the invocation + its try/catch (a throw
 	//    never escapes — it surfaces as a non-blocking transformWarning).
+	//    Skipped on a download-class call: the download arm skips the
+	//    transform by declaration (isDownloadClass) — loading it would only
+	//    produce the no-helper warning for a transform that will never run.
+	//    The local PRE-call helper (step 1) still runs: it builds the params
+	//    the download URL needs.
+	const downloadClass = isDownloadClass(op, opts?.saveTo);
 	const transformFn =
-		op.transform === true ? await loadTransform(helperDirName) : null;
-	if (op.transform === true && transformFn === null) {
+		op.transform === true && !downloadClass
+			? await loadTransform(helperDirName)
+			: null;
+	if (op.transform === true && transformFn === null && !downloadClass) {
 		console.warn(
 			`⚠ Transform declared but no helper.ts found for ${helperDirName}.`,
 		);
@@ -228,6 +254,11 @@ export async function resolveOpForExecution(
 			transformFn: transformFn ?? undefined,
 			dirName: helperDirName,
 			...(opts?.fresh === undefined ? {} : { fresh: opts.fresh }),
+			...(opts?.signal === undefined ? {} : { signal: opts.signal }),
+			...(opts?.saveTo === undefined ? {} : { saveTo: opts.saveTo }),
+			...(opts?.byteBudget === undefined
+				? {}
+				: { byteBudget: opts.byteBudget }),
 		});
 		return {
 			ok: true,
@@ -244,6 +275,7 @@ export async function resolveOpForExecution(
 			...(opts?.skipSsrfGuard ? { skipSsrfGuard: true } : {}),
 			...(opts?.gatherAll === undefined ? {} : { gatherAll: opts.gatherAll }),
 			...(opts?.fresh === undefined ? {} : { fresh: opts.fresh }),
+			...(opts?.signal === undefined ? {} : { signal: opts.signal }),
 			transformFn: transformFn ?? undefined,
 			dirName: helperDirName,
 		};

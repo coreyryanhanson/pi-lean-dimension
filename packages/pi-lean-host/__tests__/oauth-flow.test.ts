@@ -107,6 +107,32 @@ describe("PKCE pair + authorize URL", () => {
 		expect(url.searchParams.get("code_challenge")).toBe("CHALLENGE");
 		expect(url.searchParams.get("code_challenge_method")).toBe("S256");
 	});
+
+	it("spreads declared authorizeParams after the built-ins (gdrive pair verbatim; built-ins unchanged)", () => {
+		const auth = makeAuthCodeAuth({
+			scopes: ["read"],
+			authorizeParams: { access_type: "offline", prompt: "consent" },
+		});
+		const url = new URL(
+			buildAuthorizeUrl(auth, REDIRECT_URI, "CHALLENGE", "STATE", "MY_CLIENT"),
+		);
+		expect(url.searchParams.get("access_type")).toBe("offline");
+		expect(url.searchParams.get("prompt")).toBe("consent");
+		// Built-ins unchanged by the spread.
+		expect(url.searchParams.get("response_type")).toBe("code");
+		expect(url.searchParams.get("client_id")).toBe("MY_CLIENT");
+		expect(url.searchParams.get("scope")).toBe("read");
+		expect(url.searchParams.get("state")).toBe("STATE");
+	});
+
+	it("rejects an authorizeParams key colliding with a built-in (every mint path passes through here)", () => {
+		for (const key of ["scope", "state", "redirect_uri"]) {
+			const auth = makeAuthCodeAuth({ authorizeParams: { [key]: "override" } });
+			expect(() =>
+				buildAuthorizeUrl(auth, REDIRECT_URI, "CHALLENGE", "STATE", "MY_CLIENT"),
+			).toThrow(new RegExp(`'${key}' collides with a built-in`));
+		}
+	});
 });
 
 // ═══════════════════════════════════════════════════════════════════

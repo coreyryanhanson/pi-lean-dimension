@@ -34,7 +34,14 @@
  */
 
 import type { ExtensionCommandContext } from "@earendil-works/pi-coding-agent";
-import { existsSync, readFileSync, writeFileSync } from "node:fs";
+import {
+	existsSync,
+	mkdtempSync,
+	readFileSync,
+	rmSync,
+	writeFileSync,
+} from "node:fs";
+import { tmpdir } from "node:os";
 import { join } from "node:path";
 import {
 	findGuidesByDomain,
@@ -60,6 +67,13 @@ import {
 	type PaginateResult,
 } from "./helpers.js";
 import type { Operation } from "./api-guide-types.js";
+
+/** Byte-budget for the download probe: a `download: true` op verifies by
+ *  streaming a bounded prefix to a temp file — a pass proves the endpoint
+ *  serves bytes, never a full multi-GB transfer (and a budgeted run skips
+ *  the Content-Length preflight, so a target bigger than free disk space
+ *  still verifies). */
+const VERIFY_DOWNLOAD_BUDGET = 1024 * 1024;
 
 /** Usage + cost note, surfaced by `--help`. */
 function helpText(): string {
@@ -260,56 +274,94 @@ export async function handleVerifySubcommand(
 				: [{ params: supplied, tag: undefined }];
 
 		for (const run of runs) {
-			let outcome: ResolveOpResult;
-			try {
-				outcome = await resolveOpForExecution(guide, op, dirName, {
-					userParams: run.params,
-					// Verify's whole point is a live check — never validate against
-					// a cached body. Auth-bearing ops never touch the cache anyway;
-					// this is belt-and-braces for no-auth guides.
-					fresh: true,
-				});
-			} catch (err) {
-				failed++;
-				const msg =
-					err instanceof HelperError
-						? err.message
-						: err instanceof Error
-							? err.message
-							: String(err);
-				report.push(`  ✗ ${opTag(op.name, run.tag)} — ${msg}`);
-				continue;
+			// Download probe: a `download: true` op verifies by writing a
+			// budget-bounded prefix to a temp file — bytes recorded as pass
+			// evidence, deleted in a finally (a mid-probe failure leaves
+			// nothing behind; the executor's own temp is cleaned on any
+			// pre-rename failure). No full transfer regardless of file size.
+			const isDownload = op.download === true;
+			let downloadTemp: string | undefined;
+			if (isDownload) {
+				// Per-run scratch dir: the probe temp and its rename target must
+				// not collide across concurrent verifies of the same op name —
+				// two sessions, or the same op name in two guides.
+				downloadTemp = mkdtempSync(join(tmpdir(), "pi-lean-host-verify-"));
 			}
-
-			if (!outcome.ok) {
-				if (outcome.reason === "helper_disabled") {
-					// Session-persistent condition — unverifiable this session, not broken.
-					skipped++;
-					report.push(
-						`  ⏭ ${opTag(op.name, run.tag)} — skipped: local helper disabled this session (${outcome.message})`,
-					);
-					// Disabled helpers are session-persistent and deterministic — the
-					// remaining fan-out runs would skip identically, so stop here.
-					break;
-				}
-				if (outcome.reason === "oauth_token_missing") {
-					// Unmintable OAuth2 token — same nudge for every op, so fail once
-					// (the auth precheck will fail-fast before the loop).
+			try {
+				let outcome: ResolveOpResult;
+				try {
+					outcome = await resolveOpForExecution(guide, op, dirName, {
+						userParams: run.params,
+						// Verify's whole point is a live check — never validate against
+						// a cached body. Auth-bearing ops never touch the cache anyway;
+						// this is belt-and-braces for no-auth guides.
+						fresh: true,
+						...(downloadTemp === undefined
+							? {}
+							: {
+									saveTo: join(downloadTemp, "probe.bin"),
+									byteBudget: VERIFY_DOWNLOAD_BUDGET,
+								}),
+					});
+				} catch (err) {
 					failed++;
-					report.push(`  ✗ ${opTag(op.name, run.tag)} — ${outcome.message}`);
+					const msg =
+						err instanceof HelperError
+							? err.message
+							: String(err instanceof Error ? err.message : err);
+					report.push(`  ✗ ${opTag(op.name, run.tag)} — ${msg}`);
 					continue;
 				}
-				// auth_required_not_provisioned — unreachable after the precheck
-				// (auth is per-guide constant); defensive.
-				failed++;
-				report.push(
-					`  ✗ ${opTag(op.name, run.tag)} — requires secret not provisioned: ${outcome.missing.join(", ")}`,
-				);
-				continue;
-			}
 
-			ran++;
-			report.push(opLine(outcome, op, run.tag));
+				if (!outcome.ok) {
+					if (outcome.reason === "helper_disabled") {
+						// Session-persistent condition — unverifiable this session, not broken.
+						skipped++;
+						report.push(
+							`  ⏭ ${opTag(op.name, run.tag)} — skipped: local helper disabled this session (${outcome.message})`,
+						);
+						// Disabled helpers are session-persistent and deterministic — the
+						// remaining fan-out runs would skip identically, so stop here.
+						break;
+					}
+					if (outcome.reason === "oauth_token_missing") {
+						// Unmintable OAuth2 token — same nudge for every op, so fail once
+						// (the auth precheck will fail-fast before the loop).
+						failed++;
+						report.push(`  ✗ ${opTag(op.name, run.tag)} — ${outcome.message}`);
+						continue;
+					}
+					// auth_required_not_provisioned — unreachable after the precheck
+					// (auth is per-guide constant); defensive.
+					failed++;
+					report.push(
+						`  ✗ ${opTag(op.name, run.tag)} — requires secret not provisioned: ${outcome.missing.join(", ")}`,
+					);
+					continue;
+				}
+
+				// Download pass rule: bytes > 0 on a 2xx = pass (a budget-reached
+				// stop is pass evidence by construction); a 0-byte 2xx = failure
+				// naming the empty body. A stream that ended before the budget
+				// records its real count — same rule, smaller number.
+				if (isDownload) {
+					const r = outcome.result as RestGetResult;
+					if (!r.file || r.file.bytes === 0) {
+						failed++;
+						report.push(
+							`  ✗ ${opTag(op.name, run.tag)} — 0-byte 2xx body (empty download)`,
+						);
+						continue;
+					}
+				}
+
+				ran++;
+				report.push(opLine(outcome, op, run.tag));
+			} finally {
+				if (downloadTemp !== undefined) {
+					rmSync(downloadTemp, { recursive: true, force: true });
+				}
+			}
 		}
 	}
 
@@ -415,28 +467,18 @@ export function unsatisfiable(
 
 /** Render unsatisfiable entries exactly as the verify report shows them. */
 function renderForReport(items: Unsatisfiable[]): string[] {
-	return items.map((item) => {
-		switch (item.kind) {
-			case "group":
-				return `one of: ${item.members.join(", ")}`;
-			case "path":
-			case "query":
-				return item.param;
-		}
-	});
+	return items.map((item) =>
+		item.kind === "group"
+			? `one of: ${item.members.join(", ")}`
+			: item.param,
+	);
 }
 
 /** Render unsatisfiable entries as one sentinel key per param. */
 export function renderForSentinels(items: Unsatisfiable[]): string[] {
-	return items.flatMap((item) => {
-		switch (item.kind) {
-			case "group":
-				return item.members;
-			case "path":
-			case "query":
-				return [item.param];
-		}
-	});
+	return items.flatMap((item) =>
+		item.kind === "group" ? item.members : [item.param],
+	);
 }
 
 /** Load the co-located verify.json sidecar, best-effort. */
@@ -478,6 +520,17 @@ function opLine(
 			r.transformWarning === undefined
 				? ""
 				: ` — transform warning: ${r.transformWarning}`;
+		// A download op's pass evidence is the observed byte count (a
+		// budget-bounded probe wrote them to a since-deleted temp).
+		if (r.file) {
+			// Hitting the budget exactly means the probe was truncated there —
+			// the real file may be larger.
+			const size =
+				r.file.bytes === VERIFY_DOWNLOAD_BUDGET
+					? `≥ ${r.file.bytes.toLocaleString("en-US")} bytes (probe budget)`
+					: `${r.file.bytes.toLocaleString("en-US")} bytes`;
+			return `  ✓ ${name} — ${size} (restGet)${warn}`;
+		}
 		return `  ✓ ${name} — ${op.path} (restGet)${warn}`;
 	}
 	const r = outcome.result as PaginateResult;

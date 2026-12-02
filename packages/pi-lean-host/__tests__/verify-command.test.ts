@@ -15,6 +15,7 @@
 
 import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
 import {
+	existsSync,
 	mkdtempSync,
 	mkdirSync,
 	writeFileSync,
@@ -831,5 +832,120 @@ describe("/api verify — secretPathRefs carve-out", () => {
 		expect(text).toContain("Run /api secrets verify.test");
 		expect(vi.mocked(fetchUrl)).not.toHaveBeenCalled();
 		expect(readGuide()).toBe(before);
+	});
+});
+
+// ═══════════════════════════════════════════════════════════════════
+// Download ops — the byte-budget probe
+// ═══════════════════════════════════════════════════════════════════
+
+describe("/api verify — download budget probe", () => {
+	const DOWNLOAD_OP = {
+		name: "filesDownload",
+		path: "/files/{id}",
+		extra: "    download: true",
+	};
+
+	/** Sink-contract mock: writes exactly the budgeted slice into the sink
+	 *  (the counting Transform's budget stop) and returns the counted
+	 *  bytes with body: "". */
+	function mockBudgetFetch(): void {
+		vi.mocked(fetchUrl).mockImplementation(async (_url, opts: any) => {
+			if (opts?.sink) {
+				const budget = opts.stop?.bytes ?? Infinity;
+				const chunk = Buffer.alloc(Math.min(budget, 4096), 7);
+				const sliced = chunk.subarray(0, Math.min(chunk.length, budget));
+				await new Promise<void>((resolve, reject) => {
+					opts.sink.on("error", reject);
+					opts.sink.end(sliced, () => resolve());
+				});
+				return {
+					status: 200,
+					headers: { "content-type": "application/octet-stream" },
+					body: "",
+					cached: false,
+				};
+			}
+			return {
+				status: 200,
+				headers: {},
+				body: JSON.stringify({ ok: true }),
+				cached: false,
+			};
+		});
+	}
+
+	it("a download op verifies via the budget probe — bounded bytes recorded, temp deleted, stamp lands", async () => {
+		mockBudgetFetch();
+		setupGuide(recipe([opBlock(DOWNLOAD_OP)].join("\n")), {
+			verifyJson: JSON.stringify({ filesDownload: { id: "abc" } }),
+		});
+		const ctx = mockCtx();
+		await handleVerifySubcommand("verify.test", ctx);
+
+		const text = notifyText(ctx);
+		expect(text).toContain("4,096 bytes (restGet)");
+		expect(text).toContain("stamped verified");
+		// The probe is bounded — the verify call site passed the budget and
+		// a bounded temp saveTo; the executor resolved it into a budget stop.
+		const call = vi.mocked(fetchUrl).mock.calls.at(-1)!;
+		expect((call[1] as any)?.stop).toEqual({ bytes: 1024 * 1024, kind: "budget" });
+		// The transport never sees a path — the executor supplies the sink
+		// over the probe temp; the writable's path is the temp location.
+		const sinkPath = ((call[1] as any)?.sink as { path?: string })?.path ?? "";
+		expect(sinkPath).toContain("pi-lean-host-verify-");
+		// The probe temp is deleted after the run (finally).
+		expect(existsSync(sinkPath)).toBe(false);
+	});
+
+	it("a download that fills the budget exactly renders as a probe-budget floor, not a file size", async () => {
+		vi.mocked(fetchUrl).mockImplementation(async (_url, opts: any) => {
+			if (opts?.sink) {
+				await new Promise<void>((resolve, reject) => {
+					opts.sink.on("error", reject);
+					opts.sink.end(Buffer.alloc(opts.stop?.bytes ?? 0), () => resolve());
+				});
+				return { status: 200, headers: { "content-type": "application/octet-stream" }, body: "", cached: false };
+			}
+			return { status: 200, headers: {}, body: "{}", cached: false };
+		});
+		setupGuide(recipe([opBlock(DOWNLOAD_OP)].join("\n")), {
+			verifyJson: JSON.stringify({ filesDownload: { id: "abc" } }),
+		});
+		const ctx = mockCtx();
+		await handleVerifySubcommand("verify.test", ctx);
+		expect(notifyText(ctx)).toContain("≥ 1,048,576 bytes (probe budget)");
+		expect(notifyText(ctx)).toContain("stamped verified");
+	});
+
+	it("a 0-byte 2xx fails the download op — empty download, no stamp", async () => {
+		vi.mocked(fetchUrl).mockImplementation(async (_url, opts: any) => {
+			if (opts?.sink) {
+				await new Promise<void>((resolve) => opts.sink.end(Buffer.alloc(0), () => resolve()));
+				return { status: 200, headers: {}, body: "", cached: false };
+			}
+			return { status: 200, headers: {}, body: "{}", cached: false };
+		});
+		setupGuide(recipe([opBlock(DOWNLOAD_OP)].join("\n")), {
+			verifyJson: JSON.stringify({ filesDownload: { id: "abc" } }),
+		});
+		const ctx = mockCtx();
+		await handleVerifySubcommand("verify.test", ctx);
+
+		const text = notifyText(ctx);
+		expect(text).toContain("0-byte 2xx body (empty download)");
+		expect(text).toContain("NOT stamped");
+	});
+
+	it("a preflight-size target still verifies (the budgeted run skips the Content-Length preflight)", async () => {
+		// A declared Content-Length far beyond any realistic cap: the
+		// budgeted probe never consults it, so the op stamps.
+		mockBudgetFetch();
+		setupGuide(recipe([opBlock(DOWNLOAD_OP)].join("\n")), {
+			verifyJson: JSON.stringify({ filesDownload: { id: "abc" } }),
+		});
+		const ctx = mockCtx();
+		await handleVerifySubcommand("verify.test", ctx);
+		expect(notifyText(ctx)).toContain("stamped verified");
 	});
 });

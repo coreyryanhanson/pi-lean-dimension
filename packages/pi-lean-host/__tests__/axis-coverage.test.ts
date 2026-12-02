@@ -10,9 +10,10 @@
  * axis set keeps host green by construction).
  *
  * It encodes the axis-set audit matrix:
- *  - the kept set has exactly the finalized 14 synthetic guides;
- *  - the union covers all seventeen guide-driven axes (incl. the
- *    `errorPath` error-envelope axis owned by dnb);
+ *  - the kept set has exactly the finalized 15 synthetic guides;
+ *  - the union covers all eighteen guide-driven axes (incl. the
+ *    `errorPath` error-envelope axis owned by dnb and the `download`
+ *    byte-download axis owned by google-drive);
  *  - all six pagination styles are present (offset-limit, page, nextLink,
  *    cursor, resumptionToken, tokenBag);
  *  - all three realized auth kinds appear (none, static-key, oauth2).
@@ -53,6 +54,7 @@ const AXIS_DIRS = [
 	"inaturalist",
 	"stripe",
 	"telegram-bot",
+	"google-drive",
 ];
 
 const GUIDES: Record<string, ApiGuide> =
@@ -74,7 +76,7 @@ describe("axis-coverage — kept synthetic axis set", () => {
 	it(`is exactly the finalized ${AXIS_DIRS.length} guides (no drift from the audit)`, () => {
 		const found = Object.keys(GUIDES).sort();
 		expect(found).toEqual([...AXIS_DIRS].sort());
-		expect(found.length).toBe(14);
+		expect(found.length).toBe(15);
 	});
 
 	it("loads with no malformed guides", () => {
@@ -239,6 +241,21 @@ describe("axis-coverage — every guide-driven axis is covered by ≥1 guide", (
 	it("error-envelope (an op declaring errorPath)", () => {
 		expect(allOps.some((o) => o.errorPath !== undefined)).toBe(true);
 	});
+
+	it("download (an op declaring download: true)", () => {
+		expect(allOps.some((o) => o.download === true)).toBe(true);
+	});
+
+	it("authorizeParams (an oauth2 guide declaring the mint-time refresh-token params)", () => {
+		const gdrive = GUIDES["google-drive"];
+		expect(gdrive?.auth.kind).toBe("oauth2");
+		if (gdrive?.auth.kind === "oauth2") {
+			expect(gdrive.auth.authorizeParams).toEqual({
+				access_type: "offline",
+				prompt: "consent",
+			});
+		}
+	});
 });
 
 // Per-guide spot checks — each single-coverage axis maps 1:1 to a guide
@@ -352,6 +369,17 @@ describe("axis-coverage — single-coverage guide ownership", () => {
 		if (GUIDES["twitch"]?.auth.kind === "oauth2") {
 			expect(GUIDES["twitch"].auth.grant).toBe("client_credentials");
 		}
+	});
+
+	it("download is owned by the google-drive guide (both download ops on the production oauth2 combination)", () => {
+		const g = GUIDES["google-drive"];
+		expect(g?.auth.kind).toBe("oauth2");
+		const downloadOps = opOf(g).filter((o) => o.download === true);
+		expect(downloadOps.map((o) => o.name)).toEqual(["filesDownload", "filesExport"]);
+		// All download coverage in the set lives here — single-coverage axis.
+		expect(
+			allOps.filter((o) => o.download === true && !downloadOps.includes(o)),
+		).toEqual([]);
 	});
 
 	it("oauth2-auth-code + multi-grant slot coexistence are owned by the twitch-user guide", () => {

@@ -148,6 +148,16 @@ export const oauthMintTool = defineTool({
 					"Redirect URI registered in the user's OAuth app (authorization_code only; default http://127.0.0.1/callback). Some providers constrain the spelling (Twitch: https or localhost; OSM: unencrypted must be 127.0.0.1) — supply the user's registered URI when it differs from the default. Proposed in the combined endpoint-confirm dialog; the human can change it inline there.",
 			}),
 		),
+		authorizeParams: Type.Optional(
+			Type.Record(
+				Type.String(),
+				Type.String(),
+				{
+					description:
+						"Extra authorize-URL query parameters (authorization_code only) — e.g. { access_type: 'offline', prompt: 'consent' } so the provider issues a refresh token. Values are non-secret URL parameters; keys colliding with built-ins (response_type, client_id, redirect_uri, scope, state, code_challenge, code_challenge_method) are rejected.",
+				},
+			),
+		),
 	}),
 
 	async execute(_toolCallId, params, _signal, _onUpdate, ctx) {
@@ -164,6 +174,7 @@ export const oauthMintTool = defineTool({
 				| "client_secret_post"
 				| "none";
 			redirectUri?: string;
+			authorizeParams?: Record<string, string>;
 		};
 
 		// H1 — one guard at the top; no degraded half-flow.
@@ -185,6 +196,9 @@ export const oauthMintTool = defineTool({
 			...(p.tokenEndpointAuthMethod === undefined
 				? {}
 				: { tokenEndpointAuthMethod: p.tokenEndpointAuthMethod }),
+			...(p.authorizeParams === undefined
+				? {}
+				: { authorizeParams: p.authorizeParams }),
 		};
 		buildSyntheticOAuth2Auth(fields);
 

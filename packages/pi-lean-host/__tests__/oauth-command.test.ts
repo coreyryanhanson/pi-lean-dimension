@@ -20,7 +20,11 @@ import { describe, it, expect, vi, beforeAll, afterAll } from "vitest";
 import { rmSync, mkdtempSync, writeFileSync, mkdirSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { handleOauthSubcommand } from "../core/oauth-command.js";
+import {
+	handleOauthSubcommand,
+	initFlagsFromFields,
+	parseAuthorizeParamsFlag,
+} from "../core/oauth-command.js";
 import { REDIRECT_URI } from "../core/oauth-flow.js";
 import {
 	readToken,
@@ -450,10 +454,11 @@ describe("oauth init — interactive wizard", () => {
 		// Destructure so the paste-prompt implementation can read the queue.
 		const { inputs } = m;
 		// grant (select) → redirect URI (empty = default) → tokenUrl,
-		// authorizeUrl, scopes (empty) + client-id / client-secret (omit) picks —
-		// omitting the secret short-circuits the method prompt.
+		// authorizeUrl, scopes (empty), authorize-params (empty) + client-id /
+		// client-secret (omit) picks — omitting the secret short-circuits the
+		// method prompt.
 		m.selects.push("authorization_code", "client_id", OMIT);
-		m.inputs.push("", TOKEN_URL, AUTHORIZE_URL, "");
+		m.inputs.push("", TOKEN_URL, AUTHORIZE_URL, "", "");
 		// After the queue is exhausted the next input call is the paste prompt;
 		// the pending flow (written before the prompt) holds the state.
 		(m.ctx.ui.input as ReturnType<typeof vi.fn>).mockImplementation(async () => {
@@ -486,9 +491,10 @@ describe("oauth init — interactive wizard", () => {
 		const m = makeCtx({ hasUI: true });
 		const { inputs } = m;
 		// grant (select) → redirect URI (typed override) → tokenUrl,
-		// authorizeUrl, scopes (empty) + client-id / client-secret (omit) picks.
+		// authorizeUrl, scopes (empty), authorize-params (empty) + client-id /
+		// client-secret (omit) picks.
 		m.selects.push("authorization_code", "client_id", OMIT);
-		m.inputs.push(CUSTOM, TOKEN_URL, AUTHORIZE_URL, "");
+		m.inputs.push(CUSTOM, TOKEN_URL, AUTHORIZE_URL, "", "");
 		(m.ctx.ui.input as ReturnType<typeof vi.fn>).mockImplementation(async () => {
 			const queued = inputs.shift();
 			if (queued !== undefined) return queued;
@@ -513,7 +519,7 @@ describe("oauth init — interactive wizard", () => {
 		).toBe(true);
 	});
 
-	it("wizard paste Esc → recovery input: a typed corrected URI restarts in-flow — the seven wizard answers are not re-asked", async () => {
+	it("wizard paste Esc → recovery input: a typed corrected URI restarts in-flow — the eight wizard answers are not re-asked", async () => {
 		writeSecret("wzdr2.invalid", "client_id", "MY_CLIENT");
 		const CUSTOM = "http://localhost:5173/callback";
 		const seenBodies: string[] = [];
@@ -524,9 +530,10 @@ describe("oauth init — interactive wizard", () => {
 		const m = makeCtx({ hasUI: true });
 		const { inputs } = m;
 		// grant (select) → redirect URI (default) → tokenUrl, authorizeUrl,
-		// scopes (empty) + client-id / client-secret (omit) — seven answers.
+		// scopes (empty), authorize-params (empty) + client-id / client-secret
+		// (omit) — eight answers.
 		m.selects.push("authorization_code", "client_id", OMIT);
-		m.inputs.push("", TOKEN_URL, AUTHORIZE_URL, "");
+		m.inputs.push("", TOKEN_URL, AUTHORIZE_URL, "", "");
 		let pasteCalls = 0;
 		let recoveryCalls = 0;
 		(m.ctx.ui.input as ReturnType<typeof vi.fn>).mockImplementation(
@@ -558,14 +565,14 @@ describe("oauth init — interactive wizard", () => {
 			),
 		).toBe(true);
 		// Only the paste was re-asked (Esc at paste → recovery → paste);
-		// the wizard's 3 selects + 4 inputs were never repeated.
+		// the wizard's 3 selects + 5 inputs were never repeated.
 		expect(recoveryCalls).toBe(1);
 		expect(pasteCalls).toBe(2);
 		expect((m.ctx.ui.select as ReturnType<typeof vi.fn>).mock.calls).toHaveLength(
 			3,
 		);
 		expect((m.ctx.ui.input as ReturnType<typeof vi.fn>).mock.calls).toHaveLength(
-			7, // 4 wizard + 2 pastes + 1 recovery
+			8, // 5 wizard + 2 pastes + 1 recovery
 		);
 	});
 
@@ -588,11 +595,12 @@ describe("oauth init — interactive wizard", () => {
 		const m = makeCtx({ hasUI: true });
 		const { inputs } = m;
 		// grant (select) → redirect URI (empty = default) → tokenUrl,
-		// authorizeUrl, scopes (empty) + client-id / client-secret (omit) —
-		// the seven wizard answers. The queue is then exhausted, so the paste
-		// prompt gets undefined (Esc) and so does the recovery input.
+		// authorizeUrl, scopes (empty), authorize-params (empty) + client-id /
+		// client-secret (omit) — the eight wizard answers. The queue is then
+		// exhausted, so the paste prompt gets undefined (Esc) and so does the
+		// recovery input.
 		m.selects.push("authorization_code", "client_id", OMIT);
-		m.inputs.push("", TOKEN_URL, AUTHORIZE_URL, "");
+		m.inputs.push("", TOKEN_URL, AUTHORIZE_URL, "", "");
 		let restarts = 0;
 		(m.ctx.ui.input as ReturnType<typeof vi.fn>).mockImplementation(
 			async (title: string) => {
@@ -611,9 +619,9 @@ describe("oauth init — interactive wizard", () => {
 		);
 		expect(inputs).toHaveLength(0);
 		expect(restarts).toBe(1);
-		// Prompt count: 4 wizard inputs + the paste + the recovery input = 6.
+		// Prompt count: 5 wizard inputs + the paste + the recovery input = 7.
 		expect((m.ctx.ui.input as ReturnType<typeof vi.fn>).mock.calls).toHaveLength(
-			6,
+			7,
 		);
 		expect(m.out()).toContain("Cancelled. Re-run /api oauth init wzdp.invalid");
 		expect(
@@ -769,5 +777,73 @@ describe("handleOauthSubcommand — slot-aware guide-less paths", () => {
 		await handleOauthSubcommand(`${domain} --revoke`, m.ctx);
 		expect(m.out()).toContain("no token.");
 		expect(listSlots(domain)).toHaveLength(0);
+	});
+});
+
+// ═══════════════════════════════════════════════════════════════
+// --authorize-params — mint-time refresh-token availability
+// ═══════════════════════════════════════════════════════════════
+
+describe("oauth init — --authorize-params flag", () => {
+	it("headless start: pairs reach the authorize URL (gdrive pair verbatim)", async () => {
+		writeSecret("ap.invalid", "client_id", "MY_CLIENT");
+		const m = makeCtx();
+		await handleOauthSubcommand(
+			`init ap.invalid --token-url ${TOKEN_URL} --authorize-url ${AUTHORIZE_URL} --client-id client_id --authorize-params access_type=offline,prompt=consent`,
+			m.ctx,
+		);
+		const url = m.out().match(/https?:\/\/\S*code_challenge=\S+/)?.[0] ?? "";
+		expect(url).toContain("access_type=offline");
+		expect(url).toContain("prompt=consent");
+		expect(
+			readPendingFlow("ap.invalid", "authorization_code", TOKEN_URL),
+		).not.toBeNull();
+	});
+
+	it("malformed pairs notify with usage and provision nothing", async () => {
+		writeSecret("apbad.invalid", "client_id", "MY_CLIENT");
+		const m = makeCtx();
+		await handleOauthSubcommand(
+			`init apbad.invalid --token-url ${TOKEN_URL} --authorize-url ${AUTHORIZE_URL} --client-id client_id --authorize-params access_type`,
+			m.ctx,
+		);
+		expect(m.out()).toContain(
+			"--authorize-params expects comma-separated k=v pairs",
+		);
+		expect(
+			readPendingFlow("apbad.invalid", "authorization_code", TOKEN_URL),
+		).toBeNull();
+	});
+
+	it("on client_credentials the shared grant invariant refuses it", async () => {
+		writeSecret("apcc.invalid", "client_id", "MY_CLIENT");
+		writeSecret("apcc.invalid", "client_secret", "S3CRET");
+		stubTokenEndpoint(() => tokenResponse({ access_token: "X" }));
+		const m = makeCtx();
+		await handleOauthSubcommand(
+			`init apcc.invalid --token-url ${TOKEN_URL} --client-id client_id --client-secret client_secret --authorize-params access_type=offline`,
+			m.ctx,
+		);
+		expect(m.out()).toContain("--authorize-params is authorization_code-only");
+		expect(
+			readToken("apcc.invalid", "client_credentials", TOKEN_URL),
+		).toBeNull();
+	});
+});
+
+describe("initFlagsFromFields — authorizeParams round-trip", () => {
+	it("serializes --authorize-params k=v,k=v; the flag parser restores it", () => {
+		const fields = {
+			grant: "authorization_code" as const,
+			tokenUrl: TOKEN_URL,
+			clientId: "client_id",
+			authorizeParams: { access_type: "offline", prompt: "consent" },
+		};
+		const flags = initFlagsFromFields(fields);
+		const ap = flags.find((f) => f.startsWith("--authorize-params"));
+		expect(ap).toBe("--authorize-params access_type=offline,prompt=consent");
+		expect(parseAuthorizeParamsFlag(ap!.slice("--authorize-params ".length))).toEqual(
+			fields.authorizeParams,
+		);
 	});
 });

@@ -53,6 +53,15 @@ describe("waitForRetry (A3)", () => {
 	it("falls back to backoff for a non-numeric, non-date value", () => {
 		expect(waitForRetry({ "retry-after": "garbage" }, 3)).toBe(BACKOFF(3));
 	});
+
+	it("caps a huge delay-seconds Retry-After at the ceiling", () => {
+		expect(waitForRetry({ "retry-after": "3600" }, 0)).toBe(60_000);
+	});
+
+	it("caps a far-future HTTP-date Retry-After at the ceiling", () => {
+		const future = new Date(Date.now() + 3_600_000).toUTCString();
+		expect(waitForRetry({ "retry-after": future }, 0)).toBe(60_000);
+	});
 });
 
 describe("redactSecretParams (transport output-channel audit)", () => {
@@ -269,6 +278,32 @@ describe("grant-based caching", () => {
 			atClock(10_001);
 			const r3 = await fetchUrl(url);
 			expect(r3.cached).toBe(false);
+			expect(srv.requestCount()).toBe(2);
+		} finally {
+			await stopCacheServer(srv);
+		}
+	});
+
+	it("a redirected response keeps finalUrl on a later cache hit", async () => {
+		const srv = await startCacheServer((_n, _inm, reqUrl) => {
+			if (reqUrl === "/redir-cache") {
+				return { status: 302, headers: { location: "/target" } };
+			}
+			return {
+				status: 200,
+				headers: { "cache-control": "max-age=10" },
+				body: JSON.stringify({ at: "target" }),
+			};
+		});
+		try {
+			atClock(0);
+			const url = `http://127.0.0.1:${srv.port}/redir-cache`;
+			const r1 = await fetchUrl(url);
+			expect(r1.cached).toBe(false);
+			expect(r1.finalUrl).toBe(`http://127.0.0.1:${srv.port}/target`);
+			const r2 = await fetchUrl(url);
+			expect(r2.cached).toBe(true);
+			expect(r2.finalUrl).toBe(r1.finalUrl);
 			expect(srv.requestCount()).toBe(2);
 		} finally {
 			await stopCacheServer(srv);

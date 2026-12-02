@@ -258,7 +258,11 @@ speculatively.
     not extended, so restGet-only guides stay legal); `secretPathRefs`
     collisions and required-only violations are parse errors (see above). (`oauth2`
     parses — see the `GUIDE_SCHEMA_VERSION` section below;
-    `validateOAuth2Auth` enforces its grant invariants.) The same D1 class
+    `validateOAuth2Auth` enforces its grant invariants.) The oauth2 block also
+    carries `authorizeParams` (authorization_code-only extra authorize-URL
+    parameters — mint-time refresh-token availability; built-in-colliding keys
+    are parse errors via a shared predicate `buildAuthorizeUrl` re-checks at
+    mint time). The same D1 class
     guards oauth2 `paramStyle: query`: an op (restGet or paginate) declaring
     `access_token` in its `params` map is a parse error on `auth.paramStyle` —
     the injected token spreads last in `{ ...query, ...secretParams }` and
@@ -334,6 +338,38 @@ speculatively.
     on headless so the `0600` file stays the honest default. No `scopes`
     schema — read-only is enforced structurally (only GET
     `restGet`/`paginate`), scoping is behavioral (provision read-only keys).
+- **Byte downloads (`download: true` + `saveTo`)**: a guide flags a `restGet`
+  op `download: true` (restGet-only; exclusive with `parse`/`transform`/
+  `errorPath`/dead `pagination`/`gatherAllMax`; a download op with no authored
+  `accept` parses to `"*/*"` at the parser's default site); the caller passes
+  `saveTo` (also honored on any undeclared op — explicit caller intent wins;
+  stripped top-level and nested like `fresh`, `paginate`+`saveTo` is an
+  explicit error). The executor (`downloadRestGet`, `core/helpers.ts`) owns
+  the file: pre-dispatch destination checks, unique per-run
+  `<saveTo>.<pid>.<n>.<rand>.part` temp opened exclusively (`wx`, default
+  mode — curl parity),
+  `renameSync` on completion, abort-unlink; a failed transfer never destroys
+  a pre-existing file. The transport stays a pure request/response layer:
+  `FetchOptions.sink?: Writable` is the only download surface it sees — no
+  stream, file path, or `saveTo` vocabulary crosses the boundary. Sink mode
+  forces the manual redirect loop
+  (hop-drain discipline; the per-hop SSRF check stays scoped to
+  `guardRedirects || hasAuth`), skips all four cache arms (`!opts.sink`),
+  arms the abort timer for time-to-headers only (`FetchOptions.signal`,
+  threaded end-to-end, composed via `AbortSignal.any`), and pipes the final
+  hop's body through the shared decompress/count chain **after the retry
+  loop's `try` closes** — mid-body failure is terminal by construction, never
+  retried into a partially-written sink. Decode is fail-closed:
+  `{absent, identity, gzip, x-gzip}` decode, anything else a header-time
+  `TransportRefusalError` (`contentEncoding` | `lengthOverCap`) mapped to a
+  structured `HelperError` in the download arm. The cap is the executor's
+  statfs-derived free-disk bound (clamped by `MAX_DOWNLOAD_BYTES`; a budget
+  replaces both cap and Content-Length preflight on a budgeted run). Result
+  is metadata only (`file: {path, bytes, contentType}`, redacted `finalUrl`);
+  the status gate is an explicit 2xx window (a 304/terminal-3xx is a named
+  failure, not a 0-byte file). `/api verify` proves a download op with a
+  byte-budget probe (bounded bytes → count → temp deleted in `finally`) —
+  no skip category added.
 - **Response spill** (`core/response-spill.ts`): when `api-fetch` truncates,
   the full JSON is spilled to disk (max 8 files/session, oldest evicted;
   `cleanupAllSpill()` on `session_shutdown`).
@@ -354,16 +390,24 @@ speculatively.
   `guide-loader.ts` + `guide-store.ts` (multi-valued domain map,
   `findGuidesByDomain` returns `{ guide, dirName }[]`, `invalidateCache()`),
   `resolve-op.ts` (shared guide→helper→transform→auth→dispatch sequence for
-  `api-fetch` + `/api verify` — one implementation, two call sites),
+  `api-fetch` + `/api verify` — one implementation, two call sites; threads
+  `saveTo`, the verify byte-budget, and the tool-call abort signal; skips the
+  post-response transform load on a download-class call while the pre-call
+  local helper still runs),
   `guide-picker.ts` (TUI `SelectList` for N-guide `/api verify` + `/api delete`,
-  headless falls back to text menu), `helpers.ts` (built-in executor helpers),
+  headless falls back to text menu), `helpers.ts` (built-in executor helpers
+  + the plain download arm `downloadRestGet` — run temp as the transport's
+  `sink`, rename on completion, `TransportRefusalError` → `HelperError`
+  mapping shared by `api-fetch` and `/api verify`),
   `local-helpers.ts` (user helper loader), `helpers-command.ts` (`/api helpers`),
   `fs-0600.ts` (shared 0600 JSON writer — `secrets-store.ts` + `oauth-store.ts`),
   `secrets-store.ts` (per-domain secrets store — swappable `SecretStore`
   interface, 0600 file backend, lazy-mkdir-on-write-only, single-key +
   whole-domain delete), `secrets-command.ts` (`/api secrets`),
   `verify-command.ts` (`/api verify` — strict-threshold live verify +
-  `verified:` stamp, `--force`, `verify.json` sidecar),
+  `verified:` stamp, `--force`, `verify.json` sidecar; download ops verify
+  via a bounded byte-budget probe — temp write → bytes → delete in `finally`,
+  no full transfer, no new skip category),
   `verify-stamp` logic lives in `parse-api-guide.ts` (`stampFrontmatterField`),
   `delete-command.ts` (`/api delete` — `rm -rf` + `invalidateCache()`),
   `auth.ts` (static-key secret resolution — headers, query params, and
@@ -391,7 +435,11 @@ speculatively.
   or an ETag validator grant; no fabricated TTL fallback), `no-store`
   never stored, `no-cache` revalidate-only, read/revalidate/304 arms
   gated on `!hasAuth` and `!fresh` (fresh still seeds the store) —
-  the sanctioned way to reach even WAF'd hosts), `path-template.ts` (path
+  the sanctioned way to reach even WAF'd hosts; plus the sink-mode
+  exception: `FetchOptions.sink` (a caller-supplied writable destination —
+  no stream, file path, or `saveTo` vocabulary crosses the boundary) and
+  `FetchOptions.signal` thread through the same request path, collect mode
+  unchanged), `path-template.ts` (path
   templating + the exported `tokenizeJsonPath`, shared by the parser and the
   executor — the parser must never import the executor module),
   `ssrf-guard.ts`, `status-hint.ts` (shared 403 classifier — `serverMessage`
@@ -403,7 +451,9 @@ speculatively.
   `select-picker.ts` (two-column picker + the ✓/○ checklist multi-select),
   `portal-projection.ts`,
   `staging.ts` (shared /tmp staging root for api-learn + api-scaffold drafts).
-- `tools/` — `api-guide.ts`, `api-fetch.ts`, `api-learn.ts` (directory-level
+- `tools/` — `api-guide.ts`, `api-fetch.ts` (incl. the `saveTo` download
+  param — top-level + nested, stripped like `fresh`; one-line file render,
+  `details.file`; the pi abort signal wired through), `api-learn.ts` (directory-level
   staged-file authoring: `{domain, new: true}` → fresh template; fetch-recipe
   stages `guide.md` + present `helper.ts`/`verify.json` siblings to
   `/tmp/pi-lean-host/<slug(shortName)>/`; save takes a `dir` (staged dir path)
@@ -463,6 +513,12 @@ speculatively.
   scrub, fail-closed on missing ref),
   `path-secrets-transport` (path-secret requests skip the cache read,
   write, and 304 arms),
+  `transport-sink` (real-socket sink-mode + abort-signal suite: forced
+  manual loop, hop/retry-body drain, SSRF-scoping split both ways,
+  headers-only timer, cache-arm skips, post-loop terminality),
+  `download` (executor-layer download arm: destination checks, temp/rename
+  mechanics, status ordering, refusal mapping, cap/budget pass-through,
+  accept substitution),
   `api-probe`, `verify-command` (mocked-transport: strict threshold, auth
   precheck, param precheck, `verify.json`, helper-disabled skip),
   `status-hint` (shared 403 classifier: server-message extraction +
@@ -493,13 +549,14 @@ tarball (repo-only); the tests read them from disk.
 The membership is set by the axis-set audit (its matrix is encoded in
 `__tests__/axis-coverage.test.ts`). That test is the regression tripwire
 that pins the set: the kept union must cover every axis and the guide count
-must match (14 guides, auth kinds `none` + `static-key` + `oauth2`).
+must match (15 guides, auth kinds `none` + `static-key` + `oauth2`).
 Co-located mocked-transport tests live only for
 axes **not** consolidated into `__tests__/axis-units.test.ts` (local-helper,
 transform, static-key-auth, multi-recipe-domains, resumptionToken, tokenBag,
 path-secret-auth [`telegram-bot`], oauth2, dotted-key [`frost-sensorthings`], numeric-cursor
 [`wikidata-search`], derived-id negative-index cursor [`inaturalist`],
-boolean hasMorePath [`stripe`], error-envelope [`dnb`]). The `oauth2` axis is carried by the sibling pair `twitch`
+boolean hasMorePath [`stripe`], error-envelope [`dnb`],
+download [`google-drive`]). The `oauth2` axis is carried by the sibling pair `twitch`
 (client_credentials — auto-mint, Bearer + `Client-Id` `secretRefs` merge,
 no-refresh re-mint) + `twitch-user` (authorization_code — fail-closed
 `oauth_token_missing`, multi-grant slot coexistence) on the shared
@@ -507,7 +564,10 @@ no-refresh re-mint) + `twitch-user` (authorization_code — fail-closed
 recipes, grounded in real provider facts but never fetched live. The
 `path-secret-auth` axis is carried by `telegram-bot` (store-backed
 `secretPathRefs` on `telegram.org` — compressed twin of the caritas
-Telegram recipe, same grounding).
+Telegram recipe, same grounding). The `download` axis is carried by
+`google-drive` (oauth2 authorization_code + `authorizeParams` +
+`download: true` — the production combination, probe-verified against the
+real Drive wire behavior; the caritas authoring template).
 No `_shared/`, `WAF-NOTES.md`, or `CONTRIBUTING.md` remain here — those moved
 to caritas along with the real recipes.
 

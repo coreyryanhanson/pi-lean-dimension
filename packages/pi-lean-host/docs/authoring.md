@@ -114,6 +114,7 @@ and copy a domain folder that matches your target.
 | `auth.paramStyle` | guide | `bearer-header` | `bearer-header` \| `query` (sends `?access_token=…`, RFC 6750 §2.3) |
 | `auth.tokenEndpointAuthMethod` | guide | `client_secret_post` | `client_secret_basic` \| `client_secret_post` \| `none` — how the client authenticates at the token endpoint |
 | `auth.authorizeUrl` / `auth.revokeUrl` | guide | — | `authorizeUrl` is auth-code-only (parser-enforced present iff `grant: authorization_code`); `revokeUrl` is an optional revocation endpoint |
+| `auth.authorizeParams` | guide | — | `Record<string, string>` — extra query params spread into the consent/authorize URL (`oauth2`, `authorization_code` only). For providers that gate the refresh token behind consent flags (Google: `access_type: offline` + `prompt: consent`). Values must be strings; a key colliding with a flow built-in (`response_type`, `client_id`, `redirect_uri`, `scope`, `state`, `code_challenge`, `code_challenge_method`) is a parse error — see [OAuth2 consent params](#oauth2-consent-params-authorizeparams) |
 | `pagination.style` | guide / op | required when `via: paginate` | `offset-limit` \| `nextLink` \| `cursor` \| `page` \| `resumptionToken` \| `tokenBag` |
 | `pagination.itemsPath` | guide / op | — | JSON path to the items array in the body |
 | `pagination.totalCountPath` | guide / op | — | optional, any style → server-reported total surfaced as `serverTotal` / `server total: N` |
@@ -123,7 +124,8 @@ and copy a domain folder that matches your target.
 | `operations[].name` | op | — | the `operation` arg `api-fetch` takes |
 | `operations[].via` | op | — | executor: `restGet` \| `paginate` |
 | `operations[].path` | op | — | relative path; `{token}` = inferred path param (no re-declaration); a token declared in `auth.secretPathRefs` is store-filled instead — see [Static-key auth](#static-key-auth-in-the-guide) |
-| `operations[].accept` | op | `json` | `json` \| `xml` \| `<any media-type string>` — request-side `Accept` header (distinct from `responseShape.format`) |
+| `operations[].accept` | op | `json` (`*/*` on download ops) | `json` \| `xml` \| `<any media-type string>` — request-side `Accept` header (distinct from `responseShape.format`). A `download: true` op with no authored `accept` gets `*/*` instead; an explicit value is honored verbatim |
+| `operations[].download` | op | — | `true` declares the op returns a byte stream, not data — the executor streams the body to the caller's `saveTo` path and returns file metadata. `restGet`-only; exclusive with `parse` / `transform` / `errorPath` / `pagination` / `gatherAllMax` (all parse errors). See [Byte downloads](#byte-downloads-download-true) |
 | `operations[].params` | op | `{}` | query params; `{ required?, default?, description?, listStyle? }` per key — unknown keys are a parse error (typo tripwire) |
 | `operations[].params.<p>.listStyle` | op | — | multi-value serialization for an **array** value: `comma` joins with `,` (`id=a,b`), `repeat` fans out one pair per element (`id=a&id=b`), `bracket` fans out with the wire key dressed with `[]` (`id[]=a&id[]=b`). Absent = single-valued. Scalars ignore it entirely. An array on a non-`listStyle` param (or on a passthrough/date param) is a runtime error — pass a scalar or declare a style. A comma-bearing element on `comma` is rejected (the joined wire form is ambiguous). Empty arrays are rejected (the param would be silently dropped), as are non-scalar (`string \| number \| boolean`) elements. An array `default` follows the same rules at parse time (non-empty, scalar elements, comma-free on `comma`). With `bracket`, declare the clean name — a param name already ending in `[]` is a parse error (the wire key would double-dress). A `listStyle` param name may not collide with the op's effective pagination/tokenBag wire names (parse error — those writes supersede base params). |
 | `operations[].dateParams` | op | — | optional `{param: format}` → normalizes ISO dates to `iso8601` \| `yyyymmdd` \| `yyyy-mm-dd` (query params only) |
@@ -332,6 +334,47 @@ per-guide (top-level `responseShape`) and overridable per-op (`parse:`):
   from `responseShape.format` (response-side) — they usually match but an API
   may return XML regardless of `Accept`, so they're separate fields.
 
+### Byte downloads (`download: true`)
+
+Some endpoints return bytes, not data — a file export, a media download.
+Declare it on the op and the executor streams the body to a file the caller
+chooses, instead of decoding it into the agent's context:
+
+```yaml
+operations:
+  - name: filesDownload
+    via: restGet
+    path: /files/{fileId}?alt=media
+    download: true          # op returns a byte stream
+    accept: audio/mp4       # the real media type (optional)
+```
+
+Rules, all parser-enforced (a violating guide fails at parse/save, not at
+first call):
+
+- **`restGet` only** — a paginate walk has no single body to save.
+- **Exclusive with `parse`, `transform: true`, `errorPath`, `pagination`,
+  and `gatherAllMax`** — the download executor skips those by declaration
+  (there is no parsed response to shape, transform, or envelope-check, and
+  no paginate walk for the last two to configure), so declaring them together
+  is a contradiction and a parse error.
+- **`accept` substitution** — a download op with no authored `accept` gets
+  `*/*` (not the usual `json` default), since a binary endpoint may 406 on
+  `application/json`. An explicit `accept` — including `json` or `*/*` —
+  is honored verbatim.
+
+At call time the caller must pass **`saveTo`** to `api-fetch` — the absolute
+path (or relative to the pi process's cwd) to write the body to. It's a
+caller param, not schema: a declared download op called without it fails
+before dispatch with a structured error, `saveTo` on any other call works
+as a one-call escape hatch, and `saveTo` + `paginate` is an explicit error.
+A successful download **overwrites** an existing file at `saveTo`; a failed
+or interrupted run never touches it (the body streams to a per-run `.part`
+temp, then atomically renames). The result is metadata only — a one-line
+`📥 wrote N bytes → <path> (<content-type>)` — never the body itself.
+A 2xx whose content-type is JSON-ish carries a warning ("wrote an API
+response, not a file; check the op/params") to catch a wrong-op mistake.
+
 ### Recipe drift
 
 A prose guide degrades gracefully; a declarative recipe with a wrong endpoint
@@ -402,6 +445,48 @@ View helpers with `/api helpers` (list) or `/api helpers <domain>` (source).
 Authoring: scaffold a starter `helper.ts` stub via `api-scaffold({domain, helper: true})` (writes to the staged `/tmp` dir — never the guides dir), uncomment the export you need, then save via `api-learn({domain, dir})`. Edit a staged helper the same way; avoid hand-editing the file in the guides dir directly.
 
 ---
+
+## OAuth2 consent params (`authorizeParams`)
+
+Some providers silently issue no refresh token unless the consent request
+asked for one — Google issues `refresh_token` only for
+`access_type=offline`, and `prompt=consent` forces the consent screen back
+up on repeat authorizations (without it, an already-granted app re-authorizes
+with no refresh token issued). Without a refresh token, an
+`authorization_code` slot dies with `OAuthTokenMissingError` the first time
+the one-hour access token expires. `authorizeParams` customizes the
+consent-page URL so the one-time consent stores a refresh token:
+
+```yaml
+auth:
+  kind: oauth2
+  grant: authorization_code
+  # ...
+  authorizeParams:
+    access_type: offline
+    prompt: consent
+```
+
+Parser-enforced (fails at parse/save):
+
+- **`authorization_code` only** — the field customizes the consent-page URL,
+  which `client_credentials` never visits.
+- **Values must be strings** — these become URL query params verbatim.
+- **Built-in keys are rejected** — `response_type`, `client_id`,
+  `redirect_uri`, `scope`, `state`, `code_challenge`,
+  `code_challenge_method` are set by the flow itself, and a collision would
+  silently override a security-bearing built-in. The reservation is
+  unconditional: even on a scope-less guide, `authorizeParams` cannot set
+  `scope` (the granted-scope bookkeeping would never record a wire scope
+  the flow didn't set).
+
+The same check runs at mint time on **every** mint path — the guide parser
+at authoring, and `buildAuthorizeUrl` for the guide-less surfaces
+(`oauth-mint` tool param / `--authorize-params` flag on `/api oauth init`,
+comma-separated `k=v` pairs) — so a colliding key is refused before any URL
+is built. Values proposed by the agent are the same trust class as
+`scopes` (non-secret URL parameters); the human still consents in their own
+browser either way.
 
 ## Static-key auth in the guide
 

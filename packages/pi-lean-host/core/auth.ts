@@ -1011,6 +1011,11 @@ export interface SyntheticOAuth2Fields {
 	authorizeUrl?: string;
 	scopes?: string[];
 	tokenEndpointAuthMethod?: OAuth2TokenEndpointAuthMethod;
+	/**
+	 * Extra authorize-URL query parameters (authorization_code-only) — mint-time
+	 * refresh-token availability (e.g. access_type=offline, prompt=consent).
+	 */
+	authorizeParams?: Record<string, string>;
 }
 
 /**
@@ -1057,6 +1062,7 @@ export function buildSyntheticOAuth2Auth(f: SyntheticOAuth2Fields): OAuth2Auth {
 		hasClientSecret: clientSecret !== undefined,
 		authorizeUrl: f.authorizeUrl,
 		tokenEndpointAuthMethod: f.tokenEndpointAuthMethod,
+		authorizeParams: f.authorizeParams,
 	});
 	if (issue) {
 		throw new Error(syntheticGrantIssueMessage(issue.code));
@@ -1079,6 +1085,9 @@ export function buildSyntheticOAuth2Auth(f: SyntheticOAuth2Fields): OAuth2Auth {
 	if (f.authorizeUrl !== undefined) {
 		auth.authorizeUrl = f.authorizeUrl;
 	}
+	if (f.authorizeParams !== undefined) {
+		auth.authorizeParams = f.authorizeParams;
+	}
 	return auth;
 }
 
@@ -1094,6 +1103,8 @@ function syntheticGrantIssueMessage(code: OAuth2GrantIssue["code"]): string {
 			return "--authorize-url is only valid with --grant authorization_code (client_credentials is server-to-server).";
 		case "acRequiresAuthorizeUrl":
 			return "grant authorization_code requires --authorize-url (the provider's authorization endpoint).";
+		case "authorizeParamsOnCc":
+			return "--authorize-params is authorization_code-only (it customizes the consent-page URL — client_credentials has no authorize URL).";
 	}
 }
 

@@ -185,6 +185,13 @@ function renderGuideDetail(
 		lines.push(`  ${op.name}`);
 		lines.push(`    via: ${op.via}`);
 		lines.push(`    path: ${op.path}`);
+		// Download-class op — the agent must learn the op writes a file and
+		// needs saveTo (today it surfaces only via:).
+		if (op.download === true) {
+			lines.push(
+				`    download: true — returns raw bytes; api-fetch requires saveTo: <path> to write the file`,
+			);
+		}
 		// Path-param docs — `{token}` semantics (format, example values).
 		// Declared as `params.<token>.description`; shown next to the path
 		// line since the token lives in the path, not the query string.
