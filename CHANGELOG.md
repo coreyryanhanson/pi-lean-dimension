@@ -5,30 +5,23 @@
 ### Added
 
 - **`pi-lean-host` — first-class byte downloads (`download: true` +
-  `saveTo`)** — a guide flags a `restGet` op `download: true` (mutually
-  exclusive with the JSON-shaped surfaces; a download op with no authored
-  `accept` sends `Accept: */*`), and the caller passes `saveTo` (also honored
-  on any op — explicit caller intent wins). The body streams to disk
-  (memory O(chunk), size bounded by a statfs-derived free-disk cap, not RAM)
-  through a unique per-run temp + atomic rename, with auth resolved by the
-  normal resolve-op machinery — secrets never enter context, so `bash curl`
-  against the token store is no longer the workaround. Fail-closed decode
-  (`gzip`/`x-gzip`/`identity`/absent only), a Content-Length preflight,
-  headers-only abort timing, tool-call cancellation unlinking the partial
-  temp, and an explicit 2xx window (no 304/redirect page ever written as a
-  file). Results are metadata only (`file: {path, bytes, contentType}`);
+  `saveTo`)** — a guide flags a `restGet` op `download: true` (exclusive
+  with the JSON-shaped surfaces), the caller passes `saveTo` (honored on
+  any op — caller intent wins), and the body streams straight to disk,
+  bounded by free disk space rather than RAM. Auth resolves through the
+  normal machinery — secrets never enter agent context; a failed or
+  cancelled transfer never touches a pre-existing destination, only 2xx
+  bodies are written, and oversized compressed error bodies render their
+  reason. Results are metadata only (`file: {path, bytes, contentType}`);
   `/api verify` proves download ops with a bounded byte-budget probe.
 
-- **`pi-lean-host` — OAuth2 `authorizeParams` (mint-time refresh-token
-  availability)** — new optional `OAuth2Auth.authorizeParams` map
-  (authorization_code-only) spread into the authorize URL after the built-ins,
-  so providers that gate refresh tokens behind consent flags (Google's
-  `access_type=offline` + `prompt=consent`) mint self-healing slots whose
-  one-hour access tokens refresh through the normal lazy path. Declared on
-  guides (parser-validated: string values, built-in-collision rejection via a
-  shared predicate also enforced at `buildAuthorizeUrl` on every mint path)
-  and threaded through both guide-less mint surfaces (`oauth-mint` tool param,
-  `/api oauth init --authorize-params` flag + wizard prompt).
+- **`pi-lean-host` — OAuth2 `authorizeParams`** — new optional
+  `OAuth2Auth.authorizeParams` map (authorization_code-only) spread into the
+  authorize URL after the built-ins, for providers that gate refresh tokens
+  behind consent flags (Google's `access_type=offline` + `prompt=consent`);
+  without it such slots mint but never refresh. Supplied on the guide or at
+  mint time (`oauth-mint` param, `/api oauth init --authorize-params` flag
+  + wizard prompt).
 
 - **`pi-lean-portal` — `/web cookies import [file]`** — imports a Netscape
   `cookies.txt` export into the active profile (`/web profile <name>`
@@ -146,6 +139,12 @@
   `ImportError` — update to the current template.
 
 ### Fixed
+
+- **`pi-lean-host` — 429 backoff honors the call's timeout contract** — a
+  server-supplied `Retry-After` is now clamped at 60s (previously a broken
+  or hostile server could demand an hours-long wait that silently blew the
+  call's own timeout), and tool-call cancellation preempts the backoff sleep
+  instead of waiting it out.
 
 - **`pi-lean-portal` — click/type works on elements whose accessible name
   the parsers mis-read** — names with JSON escapes (`\"`, `\t`, `\uXXXX`),
