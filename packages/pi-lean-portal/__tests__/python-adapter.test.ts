@@ -16,6 +16,7 @@
  */
 
 import { describe, it, expect, beforeEach, afterEach } from "vitest";
+import type { ChildProcess } from "node:child_process";
 import { writeFileSync, mkdtempSync, rmSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { tmpdir } from "node:os";
@@ -463,6 +464,57 @@ describeIntegration("integration with mock Python bridge", () => {
 // ═════════════════════════════════════════════════════════════════════
 //  describeQuirks normalization (Python not required — _rpcCall stubbed)
 // ═════════════════════════════════════════════════════════════════════
+
+// hasLiveContext probe (requires Python subprocess)
+
+describeIntegration("hasLiveContext probe", () => {
+	let adapter: PythonPluginAdapter;
+
+	beforeEach(async () => {
+		adapter = createAdapter();
+		await adapter.init();
+	});
+
+	afterEach(async () => {
+		await adapter.cleanupAll().catch(() => {});
+	});
+
+	it("answers false before any navigate without spawning the bridge", () => {
+		// Synchronous boolean — not a promise, no RPC round trip.
+		expect(typeof adapter.hasLiveContext("t1")).toBe("boolean");
+		expect(adapter.hasLiveContext("t1")).toBe(false);
+		// No spawn: the ensureRunning path must not have run.
+		expect(privateMethod<boolean>(adapter, "_started")).toBe(false);
+	});
+
+	it("reports a live context after navigate and none after cleanup", async () => {
+		await adapter.navigate("https://example.com", "t1", 30_000);
+		expect(adapter.hasLiveContext("t1")).toBe(true);
+		expect(adapter.hasLiveContext("t2")).toBe(false);
+
+		await adapter.cleanup("t1");
+		expect(adapter.hasLiveContext("t1")).toBe(false);
+	});
+
+	it("classifies a dead bridge as not live without respawning it", async () => {
+		await adapter.navigate("https://example.com", "t1", 30_000);
+		expect(adapter.hasLiveContext("t1")).toBe(true);
+
+		// Kill the bridge process; the exit handler records _exitCode.
+		const proc = privateMethod<ChildProcess>(adapter, "_process");
+		proc.kill();
+		// Wait for the exit handler to run (async process event; it nulls
+		// _process and records the exit code — null itself for a signal kill).
+		for (let i = 0; i < 40; i++) {
+			if (privateMethod<ChildProcess | null>(adapter, "_process") === null) break;
+			await new Promise((r) => setTimeout(r, 50));
+		}
+
+		expect(privateMethod<ChildProcess | null>(adapter, "_process")).toBeNull();
+		// The probe's no-respawn guarantee: a dead bridge stays dead.
+		expect(adapter.hasLiveContext("t1")).toBe(false);
+	});
+});
 
 describe("describeQuirks", () => {
 	// Mirrors the bridge's _QUIRK_FLAGS registry: when the descriptor

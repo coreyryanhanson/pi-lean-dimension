@@ -19,10 +19,9 @@ import {
 } from "./shared/snapshot-cache.js";
 import { isSessionProfile, loadStorageState } from "./shared/storage-state.js";
 import {
-	mergeProfilePrecedence,
 	resolveNavigateProfile,
+	type ProfileTiers,
 } from "./profile-resolution.js";
-import { loadFullConfig } from "./plugin-config.js";
 import {
 	runExtractor,
 	correlateElements,
@@ -41,10 +40,6 @@ import type {
 	InteractionResult,
 	ConsoleMessagesResult,
 	EvaluateResult,
-	Cookie,
-	CookieResult,
-	ClearCookiesOptions,
-	ResultBase,
 } from "./plugin-api.js";
 
 // ─── Snapshot truncation constants ────────────────────────────────────
@@ -70,18 +65,12 @@ export interface NavigateOptions {
 	timeout?: number;
 	signal?: AbortSignal;
 	taskId?: string;
-	/**
-	 * Profile mode or named profile. Agent-typed names must exist on disk
-	 * (typo protection); defaults materialize on first use — see
-	 * resolveNavigateProfile in core/profile-resolution.ts.
-	 */
-	profile?: "none" | "session" | string;
-	/** Conversation default profile (/web profile <name>). Ignored when
-	 *  `profile` is set explicitly. */
-	conversationDefault?: string;
-	/** pi session ID used to derive the internal `_session-<piSessionId>`
-	 *  profile name for profile="session". */
-	piSessionId?: string;
+	/** Profile-resolution tier inputs — see `ProfileTiers` and
+	 *  `gatherProfileTiers` in core/profile-resolution.ts. `explicit` carries
+	 *  the tool's profile param (agent-typed names are refused when the dir
+	 *  is missing); the conversation and settings defaults materialize on
+	 *  first use. */
+	tiers?: ProfileTiers;
 }
 
 // ─── Helpers ─────────────────────────────────────────────────────────
@@ -447,28 +436,21 @@ export async function navigate(
 	}
 
 	// ── Resolve profile mode ───────────────────────────────────
-	const profileInput = mergeProfilePrecedence({
-		explicit: options.profile,
-		conversationDefault: options.conversationDefault,
-		settingsDefault: loadFullConfig().browser.defaultProfile,
-	});
-	// An explicit profile is agent-typed (refused when missing); any default
-	// is materialized on first use.
-	const profileSource =
-		options.profile !== undefined ? "agent" : "conversation";
 	const resolution = resolveNavigateProfile(
-		profileInput,
-		profileSource,
-		options.piSessionId,
+		options.tiers ?? {},
+		// An explicit profile is agent-typed (refused when missing); any default
+		// is materialized on first use.
+		options.tiers?.explicit !== undefined ? "agent" : "conversation",
 	);
-	if ("refusal" in resolution) {
+	if (resolution.kind === "refusal") {
 		// The resolver reports the refusal; the router owns the failure taxonomy.
 		return navFailure(plugin.name, normalizedUrl, {
-			error: resolution.refusal.error,
+			error: resolution.error,
 			errorKind: "profile-refusal",
 		});
 	}
-	const resolvedProfileName = resolution.profileName;
+	const resolvedProfileName =
+		resolution.kind === "none" ? undefined : resolution.profileName;
 	// Mode is a pure derivation of the name, computed in one place so the
 	// recorded name and the mode cannot disagree.
 	const profileMode =
@@ -508,9 +490,9 @@ export async function navigate(
 		currentUrl: normalizedUrl,
 		persistState: resolvedProfileName !== undefined,
 		profileName: resolvedProfileName ?? null,
-		...(options.piSessionId === undefined
+		...(options.tiers?.piSessionId === undefined
 			? {}
-			: { piSessionId: options.piSessionId }),
+			: { piSessionId: options.tiers.piSessionId }),
 	});
 
 	const result = await plugin.navigate(
@@ -1039,41 +1021,6 @@ function stalenessCheck(session: BrowserSession | undefined): boolean {
 	if (session.cachePopulatedAt === undefined) return true; // No cache time — assume fresh
 	if (session.lastInteractionAt === undefined) return true; // No interactions — assume fresh
 	return session.cachePopulatedAt >= session.lastInteractionAt;
-}
-
-// ─── Cookie dispatch ──────────────────────────────────────────────
-
-export async function getCookies(
-	taskId: string | undefined,
-	urls?: string[],
-): Promise<CookieResult> {
-	const resolved = await resolveSession(taskId);
-	if (!resolved) {
-		return { success: false, cookies: [], error: noSessionMsg };
-	}
-	return resolved.plugin.getCookies(resolved.tid, urls);
-}
-
-export async function addCookies(
-	taskId: string | undefined,
-	cookies: Cookie[],
-): Promise<ResultBase> {
-	const resolved = await resolveSession(taskId);
-	if (!resolved) {
-		return { success: false, error: noSessionMsg };
-	}
-	return resolved.plugin.addCookies(resolved.tid, cookies);
-}
-
-export async function clearCookies(
-	taskId: string | undefined,
-	options?: ClearCookiesOptions,
-): Promise<ResultBase> {
-	const resolved = await resolveSession(taskId);
-	if (!resolved) {
-		return { success: false, error: noSessionMsg };
-	}
-	return resolved.plugin.clearCookies(resolved.tid, options);
 }
 
 // ─── Error message constants ─────────────────────────────────────────

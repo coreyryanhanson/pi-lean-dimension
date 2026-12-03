@@ -725,6 +725,29 @@ export function runContractTests(
 			});
 		});
 
+		// ─── Session liveness probe ─────────────────────
+
+		describe("hasLiveContext()", () => {
+			_it("is a synchronous boolean", () => {
+				expect(typeof plugin.hasLiveContext("no-such-task")).toBe("boolean");
+			});
+
+			_it("is false for an unknown taskId", () => {
+				expect(plugin.hasLiveContext("no-such-task")).toBe(false);
+			});
+
+			_it("is true after a successful navigate, false after cleanup", async () => {
+				const nav = await plugin.navigate(
+					"https://example.com/",
+					TASK_ID,
+					30_000,
+				);
+				if (nav.success) expect(plugin.hasLiveContext(TASK_ID)).toBe(true);
+				await plugin.cleanup(TASK_ID);
+				expect(plugin.hasLiveContext(TASK_ID)).toBe(false);
+			});
+		});
+
 		// ─── CleanupAll ──────────────────────────────────────
 
 		describe("cleanupAll()", () => {

@@ -63,15 +63,12 @@ vi.mock("../core/shared/storage-state.js", async (importOriginal) => {
  */
 const TEST_PI_SESSION_ID = "test-session-001";
 
-// Mock plugin-config to support defaultProfile config routing tests.
-// Default is "none" so existing direct-profile tests work unchanged.
-const mockConfig = vi.hoisted(() => ({
-	defaultProfile: "none",
-}));
-
+// Mock plugin-config (router.ts reaches it transitively via
+// profile-resolution); router tests pass tier values explicitly, so the
+// mocked settings default is never read.
 vi.mock("../core/plugin-config.js", () => ({
 	loadFullConfig: () => ({
-		browser: mockConfig,
+		browser: { defaultProfile: "none" },
 		plugins: { plugins: [], errors: [] },
 	}),
 }));
@@ -127,9 +124,12 @@ describe("Router session / profile dispatch", () => {
 	// ─── Default: profile="none" ──────────────────────────────
 
 	describe("default (no profile)", () => {
-		const noneCases: Array<{ label: string; opts: { profile?: "none" } }> = [
+		const noneCases: Array<{
+			label: string;
+			opts: { tiers?: { explicit: string } };
+		}> = [
 			{ label: "omitted", opts: {} },
-			{ label: 'explicit "none"', opts: { profile: "none" } },
+			{ label: 'explicit "none"', opts: { tiers: { explicit: "none" } } },
 		];
 		it.each(noneCases)(
 			"creates session with persistState=false when profile is $label",
@@ -151,14 +151,13 @@ describe("Router session / profile dispatch", () => {
 		// starting profile (named or session-scoped).
 		it.each(['work', 'session'] as const)('profile="none" destroys an existing %s session', async (start) => {
 			await router.navigate("https://example.com", {
-				profile: start,
-				...(start === "session" ? { piSessionId: TEST_PI_SESSION_ID } : {}),
+				tiers: { explicit: start, piSessionId: start === "session" ? TEST_PI_SESSION_ID : undefined },
 			});
 			expect(sessionManager.getSession("default")?.persistState).toBe(true);
 			mock.calls.delete("navigate");
 
 			const result = await router.navigate("https://example.com/other", {
-				profile: "none",
+				tiers: { explicit: "none" },
 			});
 
 			expect(result.success).toBe(true);
@@ -180,8 +179,7 @@ describe("Router session / profile dispatch", () => {
 	describe('profile="session"', () => {
 		it("resolves to session-scoped profile when piSessionId is available", async () => {
 			const result = await router.navigate("https://example.com", {
-				profile: "session",
-				piSessionId: TEST_PI_SESSION_ID,
+				tiers: { explicit: "session", piSessionId: TEST_PI_SESSION_ID },
 			});
 
 			expect(result.success).toBe(true);
@@ -196,8 +194,7 @@ describe("Router session / profile dispatch", () => {
 
 		it("stores profileName in lastNav for auto-recovery", async () => {
 			await router.navigate("https://example.com", {
-				profile: "session",
-				piSessionId: TEST_PI_SESSION_ID,
+				tiers: { explicit: "session", piSessionId: TEST_PI_SESSION_ID },
 			});
 
 			// Remove session to simulate crash
@@ -211,7 +208,7 @@ describe("Router session / profile dispatch", () => {
 			const warnSpy = vi.spyOn(console, "warn").mockImplementation(() => {});
 			try {
 				const result = await router.navigate("https://example.com", {
-					profile: "session",
+					tiers: { explicit: "session" },
 				});
 
 				expect(result.success).toBe(true);
@@ -232,7 +229,7 @@ describe("Router session / profile dispatch", () => {
 	describe("named profile", () => {
 		it("uses the profile name in the session and result", async () => {
 			const result = await router.navigate("https://example.com", {
-				profile: "work",
+				tiers: { explicit: "work" },
 			});
 
 			expect(result.success).toBe(true);
@@ -245,7 +242,7 @@ describe("Router session / profile dispatch", () => {
 
 		it("stores profileName in lastNav", async () => {
 			await router.navigate("https://example.com", {
-				profile: "shopping",
+				tiers: { explicit: "shopping" },
 			});
 
 			const nav = sessionManager.getLastNav("default");
@@ -254,7 +251,7 @@ describe("Router session / profile dispatch", () => {
 
 		it("triggers cleanup if switching from a different profile", async () => {
 			await router.navigate("https://example.com", {
-				profile: "work",
+				tiers: { explicit: "work" },
 			});
 			mock.calls.delete("navigate");
 			mock.calls.delete("cleanup");
@@ -270,7 +267,7 @@ describe("Router session / profile dispatch", () => {
 
 			// Switch to a different profile — should clean up old context
 			await router.navigate("https://example.com", {
-				profile: "shopping",
+				tiers: { explicit: "shopping" },
 			});
 
 			// Old context retired before the session flipped to "shopping",
@@ -299,14 +296,14 @@ describe("Router session / profile dispatch", () => {
 
 				await router.navigate("https://example.com", {
 					strategy: "mock",
-					profile: "work",
+					tiers: { explicit: "work" },
 				});
 				mock.calls.delete("cleanup");
 				other.calls.delete("cleanup");
 
 				await router.navigate("https://example.com", {
 					strategy: "other",
-					profile: nextProfile,
+					tiers: { explicit: nextProfile },
 				});
 
 				expect(mock.calls.get("cleanup")?.length).toBe(1);
@@ -326,7 +323,7 @@ describe("Router session / profile dispatch", () => {
 		// through router.navigate.
 		it("refuses an invalid profile name as profile-refusal", async () => {
 			const result = await router.navigate("https://example.com", {
-				profile: "",
+				tiers: { explicit: "" },
 			});
 
 			expect(result.success).toBe(false);
@@ -341,7 +338,7 @@ describe("Router session / profile dispatch", () => {
 		it("refuses a nonexistent explicitly-passed named profile without creating it", async () => {
 			const name = uniqueName("refused");
 			const result = await router.navigate("https://example.com", {
-				profile: name,
+				tiers: { explicit: name },
 			});
 
 			expect(result.success).toBe(false);
@@ -363,9 +360,9 @@ describe("Router session / profile dispatch", () => {
 });
 
 // ─── Non-agent default profile materialization ─────────────────
-// A conversation default (conversationDefault) and a settings default
-// (browser.defaultProfile) take the identical non-agent branch in
-// resolveNavigateProfile, so each behavior is tested once per source.
+// A conversation default and a settings default (the settingsDefault tier)
+// take the identical non-agent branch in resolveNavigateProfile, so each
+// behavior is tested once per source.
 
 describe("non-agent default profile materialization", () => {
 	let mock: MockPlugin;
@@ -373,18 +370,15 @@ describe("non-agent default profile materialization", () => {
 
 	// How each source delivers the nonexistent profile name to navigate().
 	const sources: Array<
-		[label: string, opts: (name: string) => { conversationDefault?: string }]
+		[label: string, opts: (name: string) => { tiers: { settingsDefault?: string; conversationDefault?: string } }]
 	> = [
 		[
 			"conversation default",
-			(name) => ({ conversationDefault: name }),
+			(name) => ({ tiers: { conversationDefault: name } }),
 		],
 		[
 			"settings default",
-			(name) => {
-				mockConfig.defaultProfile = name;
-				return {};
-			},
+			(name) => ({ tiers: { settingsDefault: name } }),
 		],
 	];
 
@@ -399,7 +393,6 @@ describe("non-agent default profile materialization", () => {
 	afterEach(async () => {
 		warnSpy.mockRestore();
 		vi.mocked(ensureProfileDir).mockReset();
-		mockConfig.defaultProfile = "none";
 		await sessionManager.removeAll();
 		pluginRegistry.clear();
 	});
@@ -426,8 +419,7 @@ describe("non-agent default profile materialization", () => {
 		});
 
 		const result = await router.navigate("https://example.com", {
-			...opts(name),
-			piSessionId: TEST_PI_SESSION_ID,
+			tiers: { ...opts(name).tiers, piSessionId: TEST_PI_SESSION_ID },
 		});
 
 		// The fallback mirrors the one used when profile='session' can't
@@ -439,9 +431,9 @@ describe("non-agent default profile materialization", () => {
 	});
 });
 
-// ─── Router defaultProfile config routing ────────────────────────
+// ─── Router profile-tier routing ────────────────────────
 
-describe("Router defaultProfile config routing", () => {
+describe("Router profile-tier routing", () => {
 	let mock: MockPlugin;
 
 	// "shopping" is used as an explicit named profile in these tests and must
@@ -458,18 +450,16 @@ describe("Router defaultProfile config routing", () => {
 		pluginRegistry.clear();
 		mock = new MockPlugin("mock");
 		pluginRegistry.register(mock, makeConfig({ name: "mock" }));
-		mockConfig.defaultProfile = "session";
 	});
 
 	afterEach(async () => {
 		await sessionManager.removeAll();
 		pluginRegistry.clear();
-		mockConfig.defaultProfile = "none";
 	});
 
-	it('defaults to session profile when config defaultProfile="session" and piSessionId available', async () => {
+	it("defaults to the settingsDefault tier's session profile when a piSessionId is available", async () => {
 		const result = await router.navigate("https://example.com", {
-			piSessionId: TEST_PI_SESSION_ID,
+			tiers: { settingsDefault: "session", piSessionId: TEST_PI_SESSION_ID },
 		});
 
 		expect(result.success).toBe(true);
@@ -481,10 +471,10 @@ describe("Router defaultProfile config routing", () => {
 		expect(session?.persistState).toBe(true);
 	});
 
-	it("uses explicit profile='none' even when config says 'session'", async () => {
+	it("uses explicit profile='none' even when the settingsDefault tier says 'session'", async () => {
 		const result = await router.navigate("https://example.com", {
 			taskId: "custom-task",
-			profile: "none",
+			tiers: { explicit: "none", settingsDefault: "session" },
 		});
 
 		expect(result.success).toBe(true);
@@ -495,9 +485,9 @@ describe("Router defaultProfile config routing", () => {
 		expect(session?.persistState).toBe(false);
 	});
 
-	it("still accepts explicit named profile over config default", async () => {
+	it("still accepts an explicit named profile over the settingsDefault tier", async () => {
 		const result = await router.navigate("https://example.com", {
-			profile: "shopping",
+			tiers: { explicit: "shopping", settingsDefault: "session" },
 		});
 
 		expect(result.success).toBe(true);
@@ -509,21 +499,19 @@ describe("Router defaultProfile config routing", () => {
 		expect(session?.persistState).toBe(true);
 	});
 
-	it("navigates when the settings default already exists", async () => {
-		mockConfig.defaultProfile = "shopping";
-
-		const result = await router.navigate("https://example.com");
+	it("navigates when the settingsDefault tier names an existing profile", async () => {
+		const result = await router.navigate("https://example.com", {
+			tiers: { settingsDefault: "shopping" },
+		});
 
 		expect(result.success).toBe(true);
 		expect(result.profileMode).toBe("named");
 		expect(result.profileName).toBe("shopping");
 	});
 
-	it("conversation default 'none' beats a named settings default", async () => {
-		mockConfig.defaultProfile = "shopping";
-
+	it("conversation default 'none' beats a named settingsDefault tier", async () => {
 		const result = await router.navigate("https://example.com", {
-			conversationDefault: "none",
+			tiers: { conversationDefault: "none", settingsDefault: "shopping" },
 		});
 
 		expect(result.success).toBe(true);
@@ -597,7 +585,7 @@ describe("profile storage state load from disk", () => {
 
 	it("passes storageState when named profile has saved state on disk", async () => {
 		const result = await router.navigate("https://example.com", {
-			profile: SAVED_PROFILE,
+			tiers: { explicit: SAVED_PROFILE },
 		});
 		expect(result.success).toBe(true);
 
@@ -610,11 +598,11 @@ describe("profile storage state load from disk", () => {
 	// `loadStorageState` yields no state for all three: no profile requested,
 	// an existing-but-empty dir, and an unreadable state file.
 	it.each([
-		{ label: 'profile="none"', profile: "none" },
-		{ label: "empty profile dir", profile: FRESH_PROFILE },
-		{ label: "corrupt storage-state file", profile: CORRUPT_PROFILE },
-	])("does not pass storageState for $label", async ({ profile }) => {
-		const result = await router.navigate("https://example.com", { profile });
+		{ label: 'profile="none"', tiers: { explicit: "none" } },
+		{ label: "empty profile dir", tiers: { explicit: FRESH_PROFILE } },
+		{ label: "corrupt storage-state file", tiers: { explicit: CORRUPT_PROFILE } },
+	])("does not pass storageState for $label", async ({ tiers }) => {
+		const result = await router.navigate("https://example.com", { tiers });
 		expect(result.success).toBe(true);
 
 		const options = navOptions(mock);

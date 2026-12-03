@@ -74,7 +74,7 @@ pi-lean-dimension/                       (monorepo root)
 
 ## Architecture (suite-level overview)
 
-Portal dispatches through a `PluginRegistry` + typed `BrowserPlugin` interface; `web-fetch` is stateless. All backends implement the same 18-method interface, so the 12 browser tools are backend-agnostic.
+Portal dispatches through a `PluginRegistry` + typed `BrowserPlugin` interface; `web-fetch` is stateless. All backends implement the same 19-method interface (18 required + 1 optional), so the 12 browser tools are backend-agnostic.
 
 **Shipped backends (config-driven):** `chromium` (Node, enabled), `firefox` (Node, enabled), `chromium-py` (Python, opt-in), `firefox-py` (Python, opt-in) — the `-py` parity backends and the remote-attach backends are never registered by default; users name them in `browser.plugins[]`. User-installed stealth backends (e.g. Camoufox) are never shipped, never auto-downloaded, and loaded only when explicitly listed with an absolute `pythonPath` — see `packages/pi-lean-portal/AGENTS.md` ("Stealth backends") and `packages/pi-lean-portal/contributed/README.md`.
 
@@ -90,7 +90,7 @@ Portal dispatches through a `PluginRegistry` + typed `BrowserPlugin` interface; 
 
 ### Registered Commands
 
-**Portal:** `/web on|off|learn|install|cookies|profile|status` — `/web on` (browsing only), `/web off` (all disabled), `/web learn` (browsing + guide-saving via web-learn), `/web install` (browser binaries via the bundled playwright CLI; `chromium|firefox` for a single engine, dialog in TUI, manual command printed elsewhere), `/web cookies list|clear|import [file]` (inspect/clear session cookies; import a Netscape cookies.txt file into the active profile — no file opens a TUI-only paste dialog), `/web profile` (list/create/delete/clear saved profiles), `/web status` (backends + browsers + sessions + profiles), `/web` (show current state). `/web on|off|learn` co-activate search when `pi-lean-search` is installed.
+**Portal:** `/web on|off|learn|install|cookies|profile|status` — `/web on` (browsing only), `/web off` (all disabled), `/web learn` (browsing + guide-saving via web-learn), `/web install` (browser binaries via the bundled playwright CLI; `chromium|firefox` for a single engine, dialog in TUI, manual command printed elsewhere), `/web cookies list|clear|import [file]` (inspect/clear the resolved target profile's cookies — live jar when this conversation's session runs on it, saved state on disk otherwise; import a Netscape cookies.txt file into the resolved target profile — no file opens a TUI-only paste dialog), `/web profile` (list/create/delete/clear saved profiles), `/web status` (backends + browsers + sessions + profiles), `/web` (show current state). `/web on|off|learn` co-activate search when `pi-lean-search` is installed.
 
 **Search:** `/searxng-status` — test the full SearXNG search pipeline and update the status bar glyph.
 
@@ -117,7 +117,7 @@ Co-activation with `web-search` is **portal-owned**: each `/web on|off|learn` ha
 
 | Category | Location | Files (~) | Tests (~) | Requires browser? |
 |----------|----------|-----------|-----------|-------------------|
-| Portal structural | `pi-lean-portal/__tests__/` + package root (`ship-manifest`) | 34 | ~775 | No |
+| Portal structural | `pi-lean-portal/__tests__/` + package root (`ship-manifest`) | 36 | ~875 | No |
 | Python bridge unit | `pi-lean-portal/backends/python-base/tests/` | 7 | 264 | No (pytest only) |
 | Portal contract/backend | `pi-lean-portal/__tests__/` | 10 | varies | Per-backend (auto-skip) |
 | MiniWoB behavioral | `bench/miniwob/suites/` | 8 | 130 tasks × 4 + user-backends + smoke* | Chromium + Firefox + Python + MiniWoB content |

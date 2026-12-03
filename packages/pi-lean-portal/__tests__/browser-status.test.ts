@@ -366,6 +366,42 @@ describe("handleStatusSubcommand", () => {
 		expect(msg).not.toContain("shopping  (1.2 KB) ← active");
 	});
 
+	it("marks every live session's profile ← active, not just the first", () => {
+		const profiles: Profile[] = [
+			{ name: "shopping", stateSize: "1.2 KB" },
+			{ name: "work", stateSize: "480 B" },
+		];
+		vi.mocked(listProfiles).mockReturnValue(profiles);
+
+		const sessions: MockSession[] = [
+			{
+				taskId: "browser-1",
+				pluginName: "chromium",
+				currentUrl: "https://example.com",
+				currentTitle: "Example",
+				crashed: false,
+				profileName: "work",
+			},
+			{
+				taskId: "browser-2",
+				pluginName: "firefox",
+				currentUrl: "https://shop.example.com",
+				currentTitle: "Shop",
+				crashed: false,
+				profileName: "shopping",
+			},
+		];
+		vi
+			.mocked(sessionManager.getActiveSessions)
+			.mockReturnValue(sessions as unknown as BrowserSession[]);
+
+		handleStatusSubcommand(ctx, true, true);
+
+		const msg = notifySpy.mock.lastCall?.[0] as string;
+		expect(msg).toContain("work  (480 B) ← active");
+		expect(msg).toContain("shopping  (1.2 KB) ← active");
+	});
+
 	it("preserves the order returned by listProfiles (sorted by browser-profile.ts)", () => {
 		const profiles: Profile[] = [
 			{ name: "alpha", stateSize: "0 B" },
@@ -444,6 +480,9 @@ describe("handleStatusSubcommand", () => {
 
 		const msg = notifySpy.mock.lastCall?.[0] as string;
 		expect(msg).toContain("Session profiles: 1 (active)");
+		// Session internals never render — the active-session line uses the label
+		expect(msg).toContain("[profile: session]");
+		expect(msg).not.toContain("_session-abc123");
 	});
 
 	// ── Profile section — mixed named + session ────────────────
@@ -499,53 +538,5 @@ describe("handleStatusSubcommand", () => {
 		expect(msg).not.toContain("← active");
 		// Session line says active
 		expect(msg).toContain("Session profiles: 1 (active)");
-	});
-
-	// ── Full message structure ─────────────────────────────────
-
-	it("produces a well-structured multi-line message with all pieces", () => {
-		const profiles: Profile[] = [
-			{ name: "_session-abc", stateSize: "2.1 KB" },
-			{ name: "work", stateSize: "480 B" },
-		];
-		vi.mocked(listProfiles).mockReturnValue(profiles);
-		vi
-			.mocked(sessionManager.getStatus)
-			.mockReturnValue("🍊 chromium: example.com");
-
-		const sessions: MockSession[] = [
-			{
-				taskId: "browser-1",
-				pluginName: "chromium",
-				currentUrl: "https://example.com/page1",
-				currentTitle: "Page One",
-				crashed: false,
-				profileName: "work",
-			},
-		];
-		vi
-			.mocked(sessionManager.getActiveSessions)
-			.mockReturnValue(sessions as unknown as BrowserSession[]);
-		vi.mocked(sessionManager.pluginSymbol).mockReturnValue("🍊");
-
-		handleStatusSubcommand(ctx, true, true);
-
-		const msg = notifySpy.mock.lastCall?.[0] as string;
-		// Toggle line
-		expect(msg).toContain("🌐 Browser tools: ✅ on");
-		expect(msg).toContain("📖 Learn mode: ✅ on");
-		// Status
-		expect(msg).toContain("Status: 🍊 chromium: example.com");
-		// Plugins
-		expect(msg).toContain("chromium");
-		expect(msg).toContain("firefox");
-		// Active sessions
-		expect(msg).toContain("Active sessions: 1");
-		expect(msg).toContain("[profile: work]");
-		// Named profiles
-		expect(msg).toContain("Profiles: 1 on disk (named)");
-		expect(msg).toContain("work  (480 B) ← active");
-		// Session profiles collapsed
-		expect(msg).toContain("Session profiles: 1 (manage with /web profile)");
 	});
 });

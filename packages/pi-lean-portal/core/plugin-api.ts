@@ -27,8 +27,7 @@ export interface PluginCapabilities {
 	/**
 	 * Browser engine identity. Not read by the router — this is contract
 	 * surface: the plugin contract suite asserts it, and stealth backends
-	 * whose engine differs from their name must set it explicitly
-	 * (see bench/AGENTS.md).
+	 * whose engine differs from their name must set it explicitly.
 	 */
 	engine: "chromium" | "firefox" | "webkit" | string;
 	/**
@@ -187,9 +186,9 @@ export interface ClearCookiesOptions {
 /**
  * The contract every interactive browser backend must implement.
  *
- * The 17 required operations plus the optional `init` hook make up the
- * full contract. Lifecycle hooks (init, cleanupAll) are called by the
- * framework, not the agent.
+ * The 18 required operations plus the optional `init` hook make up
+ * the full contract. Lifecycle hooks (init, cleanupAll) are called by
+ * the framework, not the agent.
  */
 export interface BrowserPlugin {
 	// ── Identity ───────────────────────────────────────────────
@@ -213,6 +212,18 @@ export interface BrowserPlugin {
 	 * Cleans up ALL sessions and resources (browsers, subprocesses, etc.).
 	 */
 	cleanupAll(): Promise<void>;
+
+	// ── Session liveness ────────
+
+	/**
+	 * Required synchronous liveness probe: does `taskId` hold a running
+	 * browser context in this plugin's own process state?  A plain field
+	 * read — no RPC, no browser contact — so it cannot respawn a dead
+	 * subprocess or disturb a live one.  Backends without process-local
+	 * session tracking return false (cookie commands then treat their
+	 * sessions as not live and act on saved state).
+	 */
+	hasLiveContext(taskId: string): boolean;
 
 	// ── Navigation & state ────────────────────────────────────
 

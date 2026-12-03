@@ -103,7 +103,7 @@ The Quick start above shows a common mix (portal + host). Install any combinatio
 
 Each installed package contributes one independent status-bar glyph:
 
-- `● idle` (browser) — browser tools enabled
+- `● session 📋 idle` (browser) — browser tools enabled; the middle component names the selected profile (`session 📋` / `none 👻` / `<name> 👤`), followed by the session state
 - `● searxng` (search) — SearXNG health (accent=healthy, yellow=degraded, red=unreachable)
 - `● api` (host) — API tools enabled (accent=on, success=learn, ○=off)
 

@@ -1,9 +1,8 @@
 /**
  * Task ID Resolution — maps pi session IDs to stable "browser-N" keys.
  *
- * Previously lived in `tools/utils.ts`, which made the logic inaccessible
- * to `core/` modules and command handlers. Moved here so all layers can
- * share the same session-to-task mapping.
+ * Owned here so `core/` modules, command handlers, and tools all share one
+ * session-to-task mapping instead of each layer keeping its own.
  *
  * Invariant: the return value is always filename-safe (matches
  * /^[a-zA-Z0-9-]+$/). Callers do not need to apply `safeTaskId()`

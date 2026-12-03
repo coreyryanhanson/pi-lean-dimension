@@ -1,17 +1,16 @@
 /**
  * Shared helpers for the pi-lean-portal tool definitions.
  *
- * Extracted from index.ts to avoid duplication across ~14 tool files.
- * Includes taskId resolution, status bar updates, and profile line formatting.
+ * Interaction-tool execution (taskId resolution, router dispatch, result
+ * shaping) and profile-line formatting — the tool files render one footer,
+ * one way; the status-bar renderer itself lives in core/footer-status.ts.
  */
 
 import type {
 	AgentToolResult,
-	ExtensionAPI,
 	ThemeColor,
 } from "@earendil-works/pi-coding-agent";
-import { getToggleState, getLearnState } from "../browser-toggle.js";
-import { sessionManager } from "../core/shared/session-manager.js";
+import { updateFooterStatus } from "../core/footer-status.js";
 import { taskId } from "../core/shared/task-id.js";
 
 /**
@@ -24,51 +23,6 @@ export function contentText(
 ): string {
 	const first = result?.content?.[0];
 	return first?.type === "text" ? first.text : fallback;
-}
-
-// ─── Status bar ─────────────────────────────────────────────────
-
-/**
- * Retained reference to the most recent extension context, so event
- * handlers that fire outside a tool/ctx scope (e.g. browser-toggle's
- * toolset changed/restored listeners) can still repaint the status bar.
- */
-let _lastCtx: {
-	ui: {
-		setStatus: (key: string, label: string) => void;
-		theme: { fg: (c: ThemeColor, t: string) => string };
-	};
-} | null = null;
-
-/**
- * Update the TUI status bar with the current browser state.
- */
-export function updateFooterStatus(ctx: {
-	ui: {
-		setStatus: (key: string, label: string) => void;
-		theme: { fg: (c: ThemeColor, t: string) => string };
-	};
-}): void {
-	_lastCtx = ctx;
-	const toggleState = getToggleState();
-	if (toggleState === false) {
-		ctx.ui.setStatus("browser", "○ web off");
-		return;
-	}
-	const body = sessionManager.getStatus();
-	const learn = getLearnState();
-	const dot = ctx.ui.theme.fg(learn ? "success" : "accent", "●");
-	ctx.ui.setStatus("browser", `${dot} ${body}`);
-}
-
-/** @internal — read by browser-toggle's event-driven status repaint */
-export function getLastCtx(): typeof _lastCtx {
-	return _lastCtx;
-}
-
-/** @internal — updated on session_start/session_tree, cleared on shutdown */
-export function setLastCtx(ctx: typeof _lastCtx): void {
-	_lastCtx = ctx;
 }
 
 // ─── Profile line formatting ────────────────────────────────────
@@ -181,8 +135,8 @@ export function renderExpandedText(
 ): string {
 	const preview = content.replace(/\n{3,}/g, "\n\n").slice(0, limit);
 	if (!preview) return text;
-	text += `\n${theme.fg("dim", preview)}`;
+	let out = `${text}\n${theme.fg("dim", preview)}`;
 	if (content.length > limit)
-		text += `\n${theme.fg("muted", `… ${content.length - limit} more chars`)}`;
-	return text;
+		out += `\n${theme.fg("muted", `… ${content.length - limit} more chars`)}`;
+	return out;
 }

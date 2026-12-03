@@ -227,6 +227,50 @@ export function profileExists(name: string): boolean {
 // ─── Read / Write ─────────────────────────────────────────────────────
 
 /**
+ * Classification shared by every state-file reader: `missing` = no file
+ * (including a concurrent delete racing the read), `corrupt` = unparseable
+ * JSON or a parsed object whose `cookies` is not an array, `ok` otherwise.
+ * `state` carries the parsed object whenever JSON.parse succeeded — even
+ * for shape-invalid (corrupt) reads, so the save-path merge can salvage
+ * its valid fields; `error` carries the parse failure message.
+ */
+export type StateFileRead =
+	| { status: "missing" }
+	| {
+			status: "corrupt";
+			state?: StorageStateFile | undefined;
+			error?: string | undefined;
+	  }
+	| { status: "ok"; state: StorageStateFile };
+
+/**
+ * Read + parse the storage state file at `path` and classify the result.
+ * Silent — logging is each caller's call. Single owner of the
+ * missing-vs-corrupt discrimination, including the exists→read race.
+ */
+function readStateFile(path: string): StateFileRead {
+	if (!existsSync(path)) return { status: "missing" };
+	let parsed: StorageStateFile;
+	try {
+		parsed = JSON.parse(readFileSync(path, "utf-8")) as StorageStateFile;
+	} catch (err) {
+		// The file can vanish between the existsSync above and this read
+		// (a concurrent delete) — that is a missing state, not a corrupt one.
+		if ((err as NodeJS.ErrnoException)?.code === "ENOENT") {
+			return { status: "missing" };
+		}
+		return {
+			status: "corrupt",
+			error: err instanceof Error ? err.message : String(err),
+		};
+	}
+	if (!parsed || !Array.isArray(parsed.cookies)) {
+		return { status: "corrupt", state: parsed };
+	}
+	return { status: "ok", state: parsed };
+}
+
+/**
  * Load storage state for a named profile.
  *
  * Returns `null` if no state file exists (first use), the name is invalid,
@@ -237,38 +281,38 @@ export function profileExists(name: string): boolean {
  * @returns The parsed storage state, or null if no file exists.
  */
 export function loadStorageState(profileName: string): StorageStateFile | null {
-	try {
-		const path = profileFilePath(profileName);
-
-		if (!existsSync(path)) {
-			return null;
-		}
-
-		const raw = readFileSync(path, "utf-8");
-		const parsed = JSON.parse(raw) as StorageStateFile;
-
-		// Version check — warn on newer versions
-		if (
-			typeof parsed._piVersion === "number" &&
-			parsed._piVersion > STORAGE_STATE_VERSION
-		) {
-			console.warn(
-				`[pi-lean-portal] Storage state for profile '${profileName}' ` +
-					`has version ${parsed._piVersion}, but this extension ` +
-					`understands version ${STORAGE_STATE_VERSION}. ` +
-					"New fields may be ignored.",
-			);
-		}
-
-		return parsed;
-	} catch (err) {
+	const read = readProfileState(profileName);
+	if (read.status === "missing") return null;
+	if (read.status === "corrupt") {
 		console.warn(
 			`[pi-lean-portal] Failed to load storage state for profile ` +
-				`'${profileName}': ${err instanceof Error ? err.message : String(err)}. ` +
-				"Starting with fresh state.",
+				`'${profileName}'` +
+				(read.error ? `: ${read.error}` : "") +
+				". Starting with fresh state.",
 		);
 		return null;
 	}
+	// Version check — warn on newer versions
+	if (
+		typeof read.state._piVersion === "number" &&
+		read.state._piVersion > STORAGE_STATE_VERSION
+	) {
+		console.warn(
+			`[pi-lean-portal] Storage state for profile '${profileName}' ` +
+				`has version ${read.state._piVersion}, but this extension ` +
+				`understands version ${STORAGE_STATE_VERSION}. ` +
+				"New fields may be ignored.",
+		);
+	}
+	return read.state;
+}
+
+/** One read of a profile's saved state, classified. Consumers that need
+ * both the corrupt check and the parsed state read once here instead of
+ * pairing `probeStorageState` with `loadStorageState`. Silent — logging is
+ * each caller's call. */
+export function readProfileState(profileName: string): StateFileRead {
+	return readStateFile(profileFilePath(profileName));
 }
 
 /** Disambiguate `loadStorageState()`'s null: "no file yet" (fresh profile)
@@ -277,14 +321,7 @@ export function loadStorageState(profileName: string): StorageStateFile | null {
 export function probeStorageState(
 	profileName: string,
 ): "missing" | "corrupt" | "ok" {
-	if (!existsSync(profileFilePath(profileName))) {
-		return "missing";
-	}
-	const state = loadStorageState(profileName);
-	if (!state || !Array.isArray(state.cookies)) {
-		return "corrupt";
-	}
-	return "ok";
+	return readProfileState(profileName).status;
 }
 
 // ─── Private Helpers ──────────────────────────────────────────────────
@@ -295,23 +332,6 @@ const TEMP_FILE_SUFFIX = ".tmp";
 /** ReDoS-safe suffix char: hex digit. */
 function tmpSuffix(): string {
 	return randomBytes(6).toString("hex");
-}
-
-/**
- * Read + parse the storage state file at a given path, or null if
- * missing or invalid.  Unlike `loadStorageState`, this raw variant
- * does NOT log version warnings — it's intended for the merge-read
- * inside `saveStorageState`, where spurious warnings on every save
- * would be noise.
- */
-function loadStorageStateRaw(path: string): StorageStateFile | null {
-	if (!existsSync(path)) return null;
-	try {
-		const raw = readFileSync(path, "utf-8");
-		return JSON.parse(raw) as StorageStateFile;
-	} catch {
-		return null;
-	}
 }
 
 /** A temp file younger than this may belong to a concurrent writer sitting
@@ -374,6 +394,39 @@ function atomicWriteFileSync(path: string, serialized: string): void {
 	}
 }
 
+/** Coerce a possibly shape-invalid parsed field to an array (corrupt reads as nothing). */
+function coerceArray<T>(value: unknown): T[] {
+	return Array.isArray(value) ? (value as T[]) : [];
+}
+
+/**
+ * Serialize a payload, apply the size warning, and write it atomically.
+ * Shared by `saveStorageState` and `removeSavedCookies` so the size
+ * warning and the write path cannot drift between the two.
+ */
+function writeStatePayload(
+	path: string,
+	profileName: string,
+	payload: StorageStateFile,
+	maxSizeBytes: number,
+): void {
+	const serialized = JSON.stringify(payload, null, 2);
+	const byteSize = Buffer.byteLength(serialized, "utf-8");
+
+	// Size warning (best-effort, don't block save)
+	if (byteSize > maxSizeBytes) {
+		const mb = (byteSize / (1024 * 1024)).toFixed(1);
+		console.warn(
+			`[pi-lean-portal] Storage state for profile '${profileName}' ` +
+				`is ${mb} MB — large states may impact startup/save latency. ` +
+				`Set browser.maxStorageStateSize to adjust the threshold.`,
+		);
+	}
+
+	// Atomic write: temp file + rename (atomic on POSIX)
+	atomicWriteFileSync(path, serialized);
+}
+
 /**
  * Composite key identifying a unique cookie slot by name+domain+path.
  * The domain is lowercased — the one normalization the engines themselves
@@ -412,11 +465,18 @@ function mergeOrigins(
 ): StoredOrigin[] {
 	const byOrigin = new Map<string, StoredOrigin>();
 
-	// Seed with existing, normalising localStorage into a keyed map
+	// A shape-invalid nested localStorage field (e.g. a string) reads as
+	// nothing — the same treatment the top-level arrays get — so a repair
+	// write lands a valid state instead of spreading the string into
+	// per-character entries.
+	const lsEntries = (o: StoredOrigin): StoredLocalStorageEntry[] =>
+		coerceArray<StoredLocalStorageEntry>(o.localStorage);
+
+	// Seed with existing; lsEntries normalises each origin's localStorage.
 	for (const o of existing) {
 		byOrigin.set(o.origin, {
 			origin: o.origin,
-			localStorage: [...o.localStorage],
+			localStorage: lsEntries(o),
 		});
 	}
 	// Merge incoming over existing
@@ -425,7 +485,7 @@ function mergeOrigins(
 		if (!cur) {
 			byOrigin.set(inc.origin, {
 				origin: inc.origin,
-				localStorage: [...inc.localStorage],
+				localStorage: lsEntries(inc),
 			});
 			continue;
 		}
@@ -472,39 +532,31 @@ export function saveStorageState(
 		// Best-effort sweep of orphaned temp files from prior crashes
 		sweepOrphanedTempFiles(dir);
 
-		// Read current on-disk state for merge (null = missing/corrupt)
-		const diskState = loadStorageStateRaw(path);
+		// Read current on-disk state for merge: undefined = missing, a
+		// corrupt read keeps its parseable fields for the field-level merge.
+		const diskRead = readStateFile(path);
+		const diskState = diskRead.status === "missing" ? undefined : diskRead.state;
 
 		// Merge: union by cookie key (name+domain+path) and origin+name,
-		// incoming wins on collision, non-overlapping entries preserved
+		// incoming wins on collision, non-overlapping entries preserved.
+		// Shape-invalid disk state (cookies/origins not arrays) reads as
+		// nothing — the same treatment unparseable JSON gets — so a repair
+		// write over a corrupt file lands a valid state instead of
+		// throwing inside the merge.
 		const payload: StorageStateFile = {
 			_piVersion: STORAGE_STATE_VERSION,
 			_savedAt: new Date().toISOString(),
 			cookies: mergeCookies(
-				diskState?.cookies ?? [],
+				coerceArray<StoredCookie>(diskState?.cookies),
 				state.cookies as StoredCookie[],
 			),
 			origins: mergeOrigins(
-				diskState?.origins ?? [],
+				coerceArray<StoredOrigin>(diskState?.origins),
 				state.origins as StoredOrigin[],
 			),
 		};
 
-		const serialized = JSON.stringify(payload, null, 2);
-		const byteSize = Buffer.byteLength(serialized, "utf-8");
-
-		// Size warning (best-effort, don't block save)
-		if (byteSize > maxSizeBytes) {
-			const mb = (byteSize / (1024 * 1024)).toFixed(1);
-			console.warn(
-				`[pi-lean-portal] Storage state for profile '${profileName}' ` +
-					`is ${mb} MB — large states may impact startup/save latency. ` +
-					`Set browser.maxStorageStateSize to adjust the threshold.`,
-			);
-		}
-
-		// Atomic write: temp file + rename (atomic on POSIX)
-		atomicWriteFileSync(path, serialized);
+		writeStatePayload(path, profileName, payload, maxSizeBytes);
 
 		return true;
 	} catch (err) {
@@ -517,27 +569,107 @@ export function saveStorageState(
 	}
 }
 
+// ─── Saved-Cookie Removal ────────────────────────────────────────────
+
+/** Result of `removeSavedCookies`. */
+export type RemoveSavedCookiesResult =
+	| { status: "ok"; removed: number }
+	| { status: "missing" }
+	| { status: "corrupt" }
+	| { status: "error"; error: string };
+
+/**
+ * Delete-only read-replace-write: remove all saved cookies of a profile's
+ * stored state, keeping origins (localStorage) intact.
+ *
+ * Unlike `saveStorageState` this never merges — the on-disk cookie array is
+ * replaced by the filtered one — so it cannot serve as a save path: a
+ * read-replace-write clobbers cookies a concurrent writer saved between the
+ * read and the write (the tradeoff the union merge exists to prevent).
+ * Callers accept that only for destructive commands, where the clobbered
+ * writes are exactly the cookies being removed.
+ *
+ * A missing file is a no-op (`missing` — no write at all, so a no-op removal
+ * cannot re-create a deleted profile directory). Corrupt state (`corrupt` —
+ * unparseable JSON, or parsed JSON whose `cookies` is not an array, the same
+ * classification `probeStorageState` uses) is never written through this
+ * primitive: the caller decides whether to refuse or repair. A failed write
+ * maps to `error` — a destructive command must never report a removal that
+ * did not happen.
+ *
+ * @param profileName - The profile name.
+ * @param maxSizeBytes - Size-warning threshold (default 10 MB); callers that
+ *   honor `browser.maxStorageStateSize` pass the configured value, as
+ *   `saveStorageState` callers do.
+ */
+export function removeSavedCookies(
+	profileName: string,
+	maxSizeBytes: number = DEFAULT_MAX_STORAGE_STATE_SIZE,
+): RemoveSavedCookiesResult {
+	const path = profileFilePath(profileName);
+	const read = readStateFile(path);
+	if (read.status !== "ok") return { status: read.status };
+	const diskState = read.state;
+
+	const removed = diskState.cookies.length;
+	if (removed === 0) return { status: "ok", removed: 0 };
+
+	const payload: StorageStateFile = {
+		_piVersion: STORAGE_STATE_VERSION,
+		_savedAt: new Date().toISOString(),
+		cookies: [],
+		// Origins pass through untouched (localStorage retention); a
+		// shape-invalid origins array reads as nothing so the write
+		// always lands a valid state.
+		origins: coerceArray<StoredOrigin>(diskState.origins),
+	};
+
+	try {
+		writeStatePayload(path, profileName, payload, maxSizeBytes);
+	} catch (err) {
+		return {
+			status: "error",
+			error: err instanceof Error ? err.message : String(err),
+		};
+	}
+	return { status: "ok", removed };
+}
+
+/** Result of `deleteStorageState`. */
+export type DeleteStorageStateResult =
+	| { status: "ok" }
+	| { status: "missing" }
+	| { status: "error"; error: string };
+
 /**
  * Delete the storage state file for a named profile.
  *
  * The profile directory is kept: an on-disk named-profile directory
  * is the marker that the profile was deliberately declared. Full
  * removal (directory included) is the `/web profile delete` path.
- * Does NOT throw — failures are logged and silently ignored.
+ * Does NOT throw — the result carries the failure so a destructive
+ * command can refuse to report a removal that did not happen.
  *
  * @param profileName - The profile name.
  */
-export function deleteStorageState(profileName: string): void {
+export function deleteStorageState(
+	profileName: string,
+): DeleteStorageStateResult {
 	const path = profileFilePath(profileName);
 	try {
-		if (existsSync(path)) {
-			unlinkSync(path);
-		}
+		if (!existsSync(path)) return { status: "missing" };
+		unlinkSync(path);
+		return { status: "ok" };
 	} catch (err) {
-		console.warn(
-			`[pi-lean-portal] Failed to delete storage state for profile ` +
-				`'${profileName}': ${err instanceof Error ? err.message : String(err)}.`,
-		);
+		// A file that vanished between the existence check and the unlink
+		// reached the goal state — report it as missing, not as a failure.
+		if ((err as { code?: string }).code === "ENOENT") {
+			return { status: "missing" };
+		}
+		return {
+			status: "error",
+			error: err instanceof Error ? err.message : String(err),
+		};
 	}
 }
 

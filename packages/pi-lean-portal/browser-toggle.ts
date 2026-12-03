@@ -2,7 +2,7 @@ import type {
 	ExtensionAPI,
 	ExtensionContext,
 } from "@earendil-works/pi-coding-agent";
-import { updateFooterStatus, getLastCtx, setLastCtx } from "./tools/utils.js";
+import { updateFooterStatus } from "./core/footer-status.js";
 import {
 	defineToolset,
 	toggleBatch,
@@ -10,6 +10,13 @@ import {
 	TOOLSET_EVENTS,
 } from "pi-tool-masking";
 import type { ToolsetSpec, BatchOp } from "pi-tool-masking";
+import {
+	setConversationDefaultProfile,
+	setLearnState,
+	setToggleState,
+	getLastCtx,
+	setLastCtx,
+} from "./core/shared/portal-state.js";
 
 // Catch AllowlistModeError by name, never `instanceof` — the handle may come
 // from a different library copy via the shared registry. Returns true when
@@ -34,8 +41,8 @@ function refuseOnAllowlist(ctx: ExtensionContext, toggle: () => unknown): boolea
 
 const WEB_TOOLSET_ID = "pi-lean-dimension.web";
 const LEARN_TOOLSET_ID = "pi-lean-dimension.web-learn";
-// The one new coupling line: portal names search's toolset id as a string
-// constant (search imports nothing back — see /web handler below).
+// Portal names search's toolset id as a string constant; search imports
+// nothing back (see /web handler below).
 const SEARCH_TOOLSET_ID = "pi-lean-dimension.search";
 
 const PORTAL_WEB_SPEC: ToolsetSpec = {
@@ -64,34 +71,15 @@ const PORTAL_LEARN_SPEC: ToolsetSpec = {
 	requires: ["pi-lean-dimension.web"],
 };
 
-// ---- Status bar cached state (derived from library events) ------
-
-/** @internal Last known web-toggle state for status bar rendering. */
-let _lastToggleState = true;
-
-/** @internal Last known learn state for status bar coloring. */
-let _lastLearnState = false;
-
-export function getToggleState(): boolean {
-	return _lastToggleState;
-}
-
-export function getLearnState(): boolean {
-	return _lastLearnState;
-}
-
 // ---- Conversation-scoped default profile -------------------------
+
+// The cached toggle/learn flags and the profile value itself live in
+// core/shared/portal-state.ts, keeping the module graph acyclic.
 
 const PROFILE_PERSIST_KEY = "portal-conversation-state";
 
 interface ProfileState {
 	defaultProfile: string;
-}
-
-let _conversationDefaultProfile: string | undefined;
-
-export function getConversationDefaultProfile(): string | undefined {
-	return _conversationDefaultProfile;
 }
 
 function persistProfile(pi: ExtensionAPI, profile: string): void {
@@ -103,14 +91,14 @@ function persistProfile(pi: ExtensionAPI, profile: string): void {
 function restoreProfile(_pi: ExtensionAPI, ctx: ExtensionContext): void {
 	// Start clean: a branch with no profile entry must not inherit the
 	// previous conversation's default.
-	_conversationDefaultProfile = undefined;
+	setConversationDefaultProfile(undefined);
 	// getBranch() is chronological root→leaf, so keep walking and the last
 	// entry wins (newest /web profile choice on /reload, /resume, /tree).
 	for (const entry of ctx.sessionManager.getBranch()) {
 		if (entry.type === "custom" && entry.customType === PROFILE_PERSIST_KEY) {
 			const data = entry.data as Record<string, unknown> | undefined;
 			if (data && typeof data.defaultProfile === "string") {
-				_conversationDefaultProfile = data.defaultProfile;
+				setConversationDefaultProfile(data.defaultProfile);
 			}
 		}
 	}
@@ -123,9 +111,9 @@ function restoreProfile(_pi: ExtensionAPI, ctx: ExtensionContext): void {
  * e.g. during /resume) and from tests.
  */
 export function resetToggleModuleState(): void {
-	_lastToggleState = true;
-	_lastLearnState = false;
-	_conversationDefaultProfile = undefined;
+	setToggleState(true);
+	setLearnState(false);
+	setConversationDefaultProfile(undefined);
 }
 
 // ---- /web batch ops ----------------------------------------------
@@ -181,8 +169,8 @@ export default function initBrowserToggle(pi: ExtensionAPI) {
 	// (e.g. pi-tbox's `/tbox all off`) keep the slot in sync — the cached
 	// flags alone don't update the status bar.
 	const syncCachedState = () => {
-		_lastToggleState = webToolset.isEnabled(pi);
-		_lastLearnState = learnToolset.isEnabled(pi);
+		setToggleState(webToolset.isEnabled(pi));
+		setLearnState(learnToolset.isEnabled(pi));
 		const ctx = getLastCtx();
 		if (ctx) {
 			updateFooterStatus(ctx);
@@ -207,8 +195,8 @@ export default function initBrowserToggle(pi: ExtensionAPI) {
 
 			if (cmd === "on") {
 				// One batch = the whole web workflow: web on, search dragged
-				// along unconditionally, learn explicitly off (the historic
-				// semantic — not leaned on the requires cascade).
+				// along unconditionally, learn explicitly off — the requires
+				// cascade does not imply it.
 				const { ran, searchDelta } = applyWebBatch(pi, ctx, [
 					{ id: WEB_TOOLSET_ID, desired: true },
 					{ id: SEARCH_TOOLSET_ID, desired: true },
@@ -255,19 +243,18 @@ export default function initBrowserToggle(pi: ExtensionAPI) {
 					(profile: string) => {
 						// "none" round-trips as a value so a settings default can't
 						// silently override an explicit /web profile none.
-						_conversationDefaultProfile = profile;
+						setConversationDefaultProfile(profile);
 						persistProfile(pi, profile);
+						// Repaint the status bar's profile component with this
+						// handler's live ctx — not getLastCtx(), which can hold a
+						// stale prior session's ctx across teardown / /resume.
+						updateFooterStatus(ctx);
 					},
-					getConversationDefaultProfile(),
 				);
 			} else if (cmd === "cookies" || cmd.startsWith("cookies ")) {
 				const sub = raw.slice("cookies".length).trim();
 				const { handleCookiesSubcommand } = await import("./browser-cookies.js");
-				await handleCookiesSubcommand(
-					sub,
-					ctx,
-					getConversationDefaultProfile(),
-				);
+				await handleCookiesSubcommand(sub, ctx);
 			} else if (cmd === "install" || cmd.startsWith("install ")) {
 				const sub = cmd.slice("install".length).trim();
 				const { handleInstallSubcommand } = await import("./browser-install.js");

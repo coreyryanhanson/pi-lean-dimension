@@ -79,9 +79,9 @@ class SessionManager {
 	): void {
 		const session = this.#sessions.get(taskId);
 		if (!session) return;
-		// ponytail: the `as any` is bounded by the updates type — only declared
-		// session fields can land here. Skip-undefined preserves existing fields;
-		// null clears (currently only for profileName).
+		// shortcut: the `as any` is bounded by the updates type — only declared
+		// session fields can land here; upgrade to a typed patch record if a
+		// second caller needs richer update semantics.
 		for (const [k, v] of Object.entries(updates)) {
 			if (v === null) delete (session as any)[k];
 			else if (v !== undefined) (session as any)[k] = v;
@@ -140,9 +140,19 @@ class SessionManager {
 		}
 	}
 
-	getStatus(): string {
+	/**
+	 * Status body for the TUI status bar. `profiles: false` suppresses
+	 * profile information (the single-session bracket tag and the
+	 * multi-session grouped profile list) while keeping plugin symbol,
+	 * domain, session counts, and crash counts — used when the bar renders
+	 * the profile separately as the resolved target.
+	 */
+	getStatus(options?: { profiles?: boolean }): string {
+		const showProfiles = options?.profiles !== false;
 		const active = this.getActiveSessions();
 		const crashed = Array.from(this.#sessions.values()).filter((s) => s.crashed);
+		const withCrashed = (status: string): string =>
+			crashed.length > 0 ? `${status} · ${crashed.length} crashed` : status;
 
 		if (active.length === 0) {
 			if (crashed.length > 0) {
@@ -154,16 +164,17 @@ class SessionManager {
 			const s = active[0]!;
 			const domain = s.currentUrl ? extractDomain(s.currentUrl) : undefined;
 			const sym = this.pluginSymbol(s.pluginName);
-			const profileTag = s.profileName
-				? ` [${profileDisplayName(s.profileName)}]`
-				: "";
-			let status = domain
-				? `${sym}: ${domain}${profileTag}`
-				: `${sym}${profileTag}`;
-			if (crashed.length > 0) {
-				status += ` · ${crashed.length} crashed`;
-			}
-			return status;
+			const profileTag =
+				showProfiles && s.profileName
+					? ` [${profileDisplayName(s.profileName)}]`
+					: "";
+			return withCrashed(
+				domain ? `${sym}: ${domain}${profileTag}` : `${sym}${profileTag}`,
+			);
+		}
+		const sym = this.pluginSymbol(active[0]!.pluginName);
+		if (!showProfiles) {
+			return withCrashed(`${active.length} active (${sym})`);
 		}
 		// Multiple active sessions — group by profile
 		const byProfile = new Map<string, number>();
@@ -176,12 +187,9 @@ class SessionManager {
 				? `${profileDisplayName(name)}×${count}`
 				: profileDisplayName(name),
 		);
-		const sym = this.pluginSymbol(active[0]!.pluginName);
-		let status = `${active.length} active (${sym}): ${profileParts.join(", ")}`;
-		if (crashed.length > 0) {
-			status += ` · ${crashed.length} crashed`;
-		}
-		return status;
+		return withCrashed(
+			`${active.length} active (${sym}): ${profileParts.join(", ")}`,
+		);
 	}
 
 	getActiveSessions(): BrowserSession[] {
@@ -191,9 +199,18 @@ class SessionManager {
 	}
 
 	/**
-	 * Find the taskId for a given pi session ID.
-	 * Used by command handlers (like `/web cookies`) to resolve the correct
-	 * taskId without duplicating index.ts's monotonic counter logic.
+	 * Sessions with a running, non-crashed context — including records whose
+	 * first navigation has not resolved yet. This is the liveness predicate
+	 * for jar sweeps and import syncs; see getActiveSessions for the display
+	 * view of the same records.
+	 */
+	getRunningSessions(): BrowserSession[] {
+		return Array.from(this.#sessions.values()).filter((s) => !s.crashed);
+	}
+
+	/**
+	 * Find the taskId for a given pi session ID (used by index.ts's
+	 * session-shutdown cleanup to locate the conversation's fetch temp files).
 	 */
 	getTaskIdForPiSessionId(piSessionId: string): string | undefined {
 		for (const [taskId, session] of this.#sessions.entries()) {

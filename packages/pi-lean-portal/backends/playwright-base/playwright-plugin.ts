@@ -1128,6 +1128,24 @@ export abstract class PlaywrightPluginBase implements BrowserPlugin {
 		}
 	}
 
+	// ── Session liveness probe ────────────────────────────
+
+	/**
+	 * Synchronous liveness probe (BrowserPlugin contract): a plain
+	 * field read off `_pages` — entry presence is the signal, matching
+	 * the Python adapter's `_pages.has` + process check. A closed page
+	 * deliberately does NOT demote the probe: the entry (and its
+	 * context, the thing the cookie API reads) survives the page until
+	 * cleanup or re-navigate, and under-reporting a live jar lets a
+	 * later save revive cookies a destructive command cleared. The
+	 * entry is deleted by cleanup and cleared on browser disconnect.
+	 * Never an RPC, so it cannot disturb a live session or respawn a
+	 * dead one.
+	 */
+	hasLiveContext(taskId: string): boolean {
+		return this._pages.has(taskId);
+	}
+
 	// ── Cookies & storage state ───────────────────────────────
 
 	async getCookies(taskId: string, urls?: string[]): Promise<CookieResult> {

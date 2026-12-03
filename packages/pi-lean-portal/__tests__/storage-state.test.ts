@@ -15,7 +15,7 @@
  *   writer may be mid-save), stale ones are removed
  */
 
-import { describe, it, expect, afterEach } from "vitest";
+import { describe, it, expect, afterEach, vi } from "vitest";
 import {
 	sanitizeProfileName,
 	PROFILE_DIR,
@@ -24,6 +24,8 @@ import {
 	loadStorageState,
 	saveStorageState,
 	deleteStorageState,
+	removeSavedCookies,
+	probeStorageState,
 	profileExists,
 	isSessionProfile,
 	sessionProfileName,
@@ -336,6 +338,47 @@ describe("save / load round-trip", () => {
 		expect(names).toEqual(["theme", "token"]);
 	});
 
+	it("merge reads a corrupt nested localStorage as nothing, not per-char entries", () => {
+		mkdirSync(profileDir(testProfile), { recursive: true, mode: 0o700 });
+		const path = profileFilePath(testProfile);
+		// Top-level arrays are valid so the merge runs; one origin's nested
+		// localStorage is not.
+		writeFileSync(
+			path,
+			JSON.stringify({
+				cookies: [],
+				origins: [
+					{ origin: "https://bad.com", localStorage: "nope" },
+					{
+						origin: "https://good.com",
+						localStorage: [{ name: "t", value: "1" }],
+					},
+				],
+			}),
+			"utf-8",
+		);
+
+		expect(saveStorageState(testProfile, { cookies: [], origins: [] })).toBe(true);
+
+		const loaded = loadStorageState(testProfile)!;
+		const bad = loaded.origins.find((o) => o.origin === "https://bad.com");
+		expect(bad!.localStorage).toEqual([]);
+		// The valid origin is untouched by its neighbour's corruption.
+		const good = loaded.origins.find((o) => o.origin === "https://good.com");
+		expect(good!.localStorage).toEqual([{ name: "t", value: "1" }]);
+	});
+
+	it("load returns null (not the raw object) for shape-invalid state", () => {
+		mkdirSync(profileDir(testProfile), { recursive: true, mode: 0o700 });
+		const path = profileFilePath(testProfile);
+		writeFileSync(path, JSON.stringify({ cookies: "all", origins: [] }), "utf-8");
+
+		// The corrupt class probeStorageState reports — not a parseable-but-
+		// broken object leaking to callers that assume array cookies.
+		expect(loadStorageState(testProfile)).toBeNull();
+		expect(probeStorageState(testProfile)).toBe("corrupt");
+	});
+
 	it("merge with multiple origins preserves non-overlapping ones", () => {
 		const firstState = {
 			cookies: [],
@@ -406,7 +449,7 @@ describe("deleteStorageState()", () => {
 		saveStorageState(profile, { cookies: [], origins: [] });
 		expect(existsSync(profileFilePath(profile))).toBe(true);
 
-		deleteStorageState(profile);
+		expect(deleteStorageState(profile)).toEqual({ status: "ok" });
 		expect(existsSync(profileFilePath(profile))).toBe(false);
 
 		// The dir is kept — remove it so it doesn't pollute the shared
@@ -414,10 +457,10 @@ describe("deleteStorageState()", () => {
 		fullyRemoveProfile(profile);
 	});
 
-	it("does not throw for non-existent file", () => {
-		expect(() =>
-			deleteStorageState(uniqueName("_test_delete_nonexistent")),
-		).not.toThrow();
+	it("reports missing for non-existent file without writing", () => {
+		expect(deleteStorageState(uniqueName("_test_delete_nonexistent"))).toEqual({
+			status: "missing",
+		});
 	});
 
 	it("keeps the profile directory when it becomes empty", () => {
@@ -427,12 +470,13 @@ describe("deleteStorageState()", () => {
 		saveStorageState(profile, { cookies: [], origins: [] });
 		expect(existsSync(profileDir(profile))).toBe(true);
 
-		deleteStorageState(profile);
+		expect(deleteStorageState(profile)).toEqual({ status: "ok" });
 		expect(existsSync(profileFilePath(profile))).toBe(false);
 		expect(existsSync(profileDir(profile))).toBe(true);
 
-		// Deleting again (no state file left) still keeps the directory.
-		deleteStorageState(profile);
+		// Deleting again (no state file left) still keeps the directory
+		// and reports the no-op.
+		expect(deleteStorageState(profile)).toEqual({ status: "missing" });
 		expect(existsSync(profileDir(profile))).toBe(true);
 
 		fullyRemoveProfile(profile);
@@ -623,5 +667,98 @@ describe("pruneStaleSessionProfiles()", () => {
 		expect(existsSync(profileFilePath(namedProfile))).toBe(true);
 
 		fullyRemoveProfile(namedProfile);
+	});
+});
+
+// ═══════════════════════════════════════════════════
+// removeSavedCookies()
+// ═══════════════════════════════════════════════════
+
+describe("removeSavedCookies()", () => {
+	const testProfile = uniqueName("_test_remove");
+
+	afterEach(() => {
+		fullyRemoveProfile(testProfile);
+	});
+
+	it("removes all saved cookies and keeps origins", () => {
+		saveStorageState(testProfile, TEST_STATE);
+
+		const result = removeSavedCookies(testProfile);
+
+		expect(result).toEqual({ status: "ok", removed: 1 });
+		const loaded = loadStorageState(testProfile)!;
+		expect(loaded.cookies).toEqual([]);
+		// localStorage retention holds for every caller
+		expect(loaded.origins).toEqual(TEST_STATE.origins);
+	});
+
+	it("reports removed: 0 and does not rewrite when the saved cookie set is already empty", () => {
+		saveStorageState(testProfile, { cookies: [], origins: TEST_STATE.origins });
+		const before = readFileSync(profileFilePath(testProfile), "utf-8");
+
+		const result = removeSavedCookies(testProfile);
+
+		expect(result).toEqual({ status: "ok", removed: 0 });
+		expect(readFileSync(profileFilePath(testProfile), "utf-8")).toBe(before);
+	});
+
+	it("honors maxSizeBytes for the size warning (default threshold stays the fallback)", () => {
+		const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+		try {
+			// Under the explicit threshold: no warning even though the state
+			// exceeds the 10 MB default (a zero-removal call is a no-write no-op).
+			saveStorageState(testProfile, TEST_STATE);
+			removeSavedCookies(testProfile, 100 * 1024 * 1024);
+			expect(warn).not.toHaveBeenCalled();
+
+			// Over an explicit threshold: warns with the write.
+			saveStorageState(testProfile, TEST_STATE);
+			removeSavedCookies(testProfile, 1);
+			expect(warn).toHaveBeenCalledTimes(1);
+			expect(warn.mock.calls[0]?.[0]).toContain("Set browser.maxStorageStateSize");
+
+			// Omitted: falls back to the 10 MB default (TEST_STATE is tiny).
+			saveStorageState(testProfile, TEST_STATE);
+			removeSavedCookies(testProfile);
+			expect(warn).toHaveBeenCalledTimes(1);
+		} finally {
+			warn.mockRestore();
+		}
+	});
+
+	it("reports missing for a profile with no state file and writes nothing", () => {
+		const result = removeSavedCookies(testProfile);
+
+		expect(result).toEqual({ status: "missing" });
+		// The no-write rule: no state file and no profile directory
+		// materialized by a no-op removal.
+		expect(existsSync(profileFilePath(testProfile))).toBe(false);
+		expect(existsSync(profileDir(testProfile))).toBe(false);
+	});
+
+	it("reports corrupt for unparseable JSON without touching the file", () => {
+		mkdirSync(profileDir(testProfile), { recursive: true, mode: 0o700 });
+		const path = profileFilePath(testProfile);
+		writeFileSync(path, "{not json", "utf-8");
+
+		const result = removeSavedCookies(testProfile);
+
+		expect(result).toEqual({ status: "corrupt" });
+		expect(readFileSync(path, "utf-8")).toBe("{not json");
+	});
+
+	it("reports corrupt for shape-invalid state (cookies not an array)", () => {
+		mkdirSync(profileDir(testProfile), { recursive: true, mode: 0o700 });
+		const path = profileFilePath(testProfile);
+		// Parses fine — must never reach .filter() on a non-array
+		writeFileSync(path, JSON.stringify({ cookies: "all", origins: [] }), "utf-8");
+
+		const result = removeSavedCookies(testProfile);
+
+		expect(result).toEqual({ status: "corrupt" });
+		expect(readFileSync(path, "utf-8")).toBe(
+			JSON.stringify({ cookies: "all", origins: [] }),
+		);
 	});
 });

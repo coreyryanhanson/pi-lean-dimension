@@ -24,8 +24,9 @@
   + wizard prompt).
 
 - **`pi-lean-portal` — `/web cookies import [file]`** — imports a Netscape
-  `cookies.txt` export into the active profile (`/web profile <name>`
-  selects it). Merge-only: collisions are keyed by `name+domain+path`,
+  `cookies.txt` export into the selected profile (the conversation
+  default set via `/web profile <name>`, else the settings default).
+  Merge-only: collisions are keyed by `name+domain+path`,
   nothing already stored is removed, and `httpOnly`/`secure`/`sameSite`
   are never lowered on a collision. With no file argument, a TUI paste
   dialog accepts the pasted export under the same policy. Matching live
@@ -35,6 +36,8 @@
   directory including any saved state. Refuses `_session-*` names (use
   `/web profile prune`), no-ops when the profile doesn't exist, and resets the
   conversation default to `session` when it pointed at the deleted profile.
+  When live sessions were swept, the notice warns that their next save
+  recreates the directory (localStorage restored, cookies not).
   `delete` is now a reserved profile name.
 
 - **`pi-lean-portal` — `raw-capture` builtin pattern guide** — guidance for capturing
@@ -66,6 +69,58 @@
   detection line.
 
 ### Changed
+
+- **Breaking (plugin interface):** `BrowserPlugin.hasLiveContext(taskId)`
+  is now required — the synchronous probe cookie commands use to verify a
+  live context before acting on a live jar. Custom Node backends
+  (`browser.plugins[]` entries pointing at an `index.ts`) must implement
+  it; a plain field read answering `false` when no live context exists
+  suffices. Shipped and Python backends already implement it.
+
+- **`pi-lean-portal` — destructive profile writes sweep live jars first** —
+  `/web profile clear <name>`, `clear-all --confirm`, and `delete <name>`
+  now clear the cookie jar of every live session on the profile (other
+  conversations' included) before the disk write, so no stale jar's next
+  save can revive the cleared state. Swept sessions still hold
+  localStorage, which their next save restores (`profile="none"`
+  prevents that). A failed disk write is now reported as a failure
+  instead of a success. `prune` is unaffected.
+
+- **`pi-lean-portal` — `/web profile list` aggregates session profiles** —
+  the auto-generated `_session-*` profiles render as one
+  `session 📋 (N conversations, <size> total)` line instead of one row
+  per conversation; named profiles keep full rows.
+
+- **`pi-lean-portal` — browser status bar shows the selected profile** —
+  when browsing is enabled, the `browser` slot renders
+  `● <profile> <state>` — `session 📋`, `none 👻`, or `<name> 👤` —
+  naming the profile the next navigate or cookie command will target.
+  The state component drops its per-profile tag and grouping (`/web
+  status` keeps them). Changing the conversation default repaints the
+  bar immediately. Display-only.
+
+- **`pi-lean-portal` — internal session-profile names no longer leak into
+  output** — `_session-<id>` names render as the stable label `session`
+  in `browser-navigate`'s `Profile:` line and `/web status`. In `/web
+  status`, the `← active` marker now marks every named profile with a
+  running session instead of only the first.
+
+- **`pi-lean-portal` — `/web cookies` targets the selected profile, not the
+  live session** — every subcommand resolves the same target a navigate
+  would (conversation default > settings default); the running session's
+  profile never overrides it. Previously `import` followed the live
+  session's profile and `list`/`clear` acted on its jar. `clear --confirm`
+  now replaces the target profile's saved cookie set instead of
+  union-merging, sweeping every other active session's live jar on the
+  target first so cleared cookies can't be revived. A corrupt saved
+  state is overwritten with a valid empty state; `import` still refuses
+  over one.
+
+- **`pi-lean-portal` — `/web cookies list`/`clear` work without a live
+  browser** — when no session of this conversation runs on the target
+  profile, both answer from the profile's saved state on disk instead of
+  requiring a live session (`list` labels it as saved state). Backed by
+  the `hasLiveContext` probe above.
 
 - **`pi-lean-portal` — Camoufox stack re-pinned (`159.0-beta.43` + playwright `1.64.1`)** —
   `contributed/camoufox-py/pin.json` moves past the playwright 1.65.x

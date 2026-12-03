@@ -1,10 +1,7 @@
 /**
  * Shared Path & Filename Utilities — single source of truth for temp
- * file directories and task ID sanitization.
- *
- * Previously these constants and helpers were duplicated across
- * snapshot-cache.ts, fetch-backend.ts, and router.ts. Consolidating
- * them here prevents divergence and simplifies changes.
+ * file directories and task ID sanitization; every importer resolves these
+ * through here so the constants cannot diverge.
  *
  * @module paths
  */
@@ -64,7 +61,7 @@ export function ensureBrowserTempDir(): void {
 
 /**
  * Format a byte count as a human-readable string (B, KB, MB).
- * Uses the same ladder as browser-profile's profileStateSize.
+ * Uses the same ladder as browser-profile's stateSizeOf.
  */
 export function formatBytes(bytes: number): string {
 	if (bytes < 1024) return `${bytes} B`;

@@ -14,7 +14,9 @@ import type { PluginConfig } from "./plugin-config.js";
 
 // ─── Validation ───────────────────────────────────────────────────
 
-/** Every method the router/lifecycle dispatches unconditionally (init is optional) */
+/** Every method dispatched unconditionally by the router/lifecycle, plus
+ * `hasLiveContext` — the synchronous probe the cookie/profile commands and
+ * the live-jar sweep call directly on the plugin (init is optional). */
 const REQUIRED_OPERATIONS: ReadonlyArray<keyof BrowserPlugin> = [
 	"navigate",
 	"snapshot",
@@ -32,6 +34,7 @@ const REQUIRED_OPERATIONS: ReadonlyArray<keyof BrowserPlugin> = [
 	"getCookies",
 	"addCookies",
 	"clearCookies",
+	"hasLiveContext",
 	"cleanupAll",
 ];
 

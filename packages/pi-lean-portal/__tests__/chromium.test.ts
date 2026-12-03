@@ -24,6 +24,37 @@ describeIfAvailable(
 	60_000,
 );
 
+// Pins the hasLiveContext probe's contract on a real context: live after
+// navigate, not live after cleanup, never a Promise (a plain field read).
+describeIfAvailable(
+	"ChromiumPlugin hasLiveContext probe",
+	() => {
+		const TASK_ID = "probe-cap";
+		let plugin: ChromiumPlugin;
+
+		beforeAll(async () => {
+			plugin = new ChromiumPlugin();
+			const nav = await plugin.navigate("https://example.com/", TASK_ID, 30_000);
+			if (!nav.success) throw new Error(nav.error ?? "navigate failed");
+		});
+		afterAll(async () => {
+			await plugin.cleanupAll();
+		});
+
+		it("is a synchronous boolean, true after navigate, false for unknown tasks", () => {
+			expect(typeof plugin.hasLiveContext(TASK_ID)).toBe("boolean");
+			expect(plugin.hasLiveContext(TASK_ID)).toBe(true);
+			expect(plugin.hasLiveContext("no-such-task")).toBe(false);
+		});
+
+		it("reports not live after cleanup", async () => {
+			await plugin.cleanup(TASK_ID);
+			expect(plugin.hasLiveContext(TASK_ID)).toBe(false);
+		});
+	},
+	60_000,
+);
+
 // Pins the per-cookie limits assumed by core/shared/cookie-import.ts's
 // engine-shape gate: MAX_COOKIE_BYTES (4096 name+value bytes, exclusive)
 // and MAX_COOKIE_EXPIRES (year-9999 epoch-seconds cap) are real engine

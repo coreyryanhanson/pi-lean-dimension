@@ -70,6 +70,17 @@ export class MockPlugin implements BrowserPlugin {
 	async cleanupAll(): Promise<void> {
 		this.record("cleanupAll", []);
 		if (this.shouldThrow.has("cleanupAll")) throw new Error("cleanupAll failed");
+		this.liveTaskIds.clear();
+	}
+
+	/** TaskIds with a successful navigate whose cleanup has not run — the
+	 * mock's stand-in for the real backends' per-task entry map. Tests that
+	 * fabricate live sessions without a navigate add the taskId directly. */
+	liveTaskIds = new Set<string>();
+
+	hasLiveContext(taskId: string): boolean {
+		this.record("hasLiveContext", [taskId]);
+		return this.liveTaskIds.has(taskId);
 	}
 
 	async navigate(
@@ -80,6 +91,7 @@ export class MockPlugin implements BrowserPlugin {
 	): Promise<NavigateResult> {
 		this.record("navigate", [url, taskId, timeoutMs, options]);
 		if (this.shouldThrow.has("navigate")) throw new Error("navigate failed");
+		this.liveTaskIds.add(taskId);
 		return {
 			success: true,
 			url,
@@ -218,6 +230,7 @@ export class MockPlugin implements BrowserPlugin {
 	async cleanup(taskId: string): Promise<void> {
 		this.record("cleanup", [taskId]);
 		if (this.shouldThrow.has("cleanup")) throw new Error("cleanup failed");
+		this.liveTaskIds.delete(taskId);
 	}
 
 	async getCookies(taskId: string, urls?: string[]): Promise<CookieResult> {

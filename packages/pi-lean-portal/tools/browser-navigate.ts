@@ -9,12 +9,12 @@ import * as router from "../core/router.js";
 import { INSTALL_HINT } from "../core/plugin-api.js";
 import { resolveApplicableGuides, formatGuideFooter } from "../core/guides.js";
 import type { ApplicableGuide } from "../core/guides.js";
-import { getConversationDefaultProfile } from "../browser-toggle.js";
+import { gatherProfileTiers } from "../core/profile-resolution.js";
 import { sessionManager } from "../core/shared/session-manager.js";
 import { removeSnapshotFiles } from "../core/shared/snapshot-cache.js";
 import { taskId } from "../core/shared/task-id.js";
+import { updateFooterStatus } from "../core/footer-status.js";
 import {
-	updateFooterStatus,
 	profileLine,
 	renderExpandedText,
 	contentText,
@@ -100,7 +100,6 @@ export const browserNavigateTool = defineTool({
 			profile?: string;
 		};
 		const tid = taskId(ctx);
-		const piSessionId = ctx?.sessionManager?.getSessionId?.();
 
 		signal?.addEventListener(
 			"abort",
@@ -117,13 +116,11 @@ export const browserNavigateTool = defineTool({
 			timeout,
 			taskId: tid,
 		};
-		if (piSessionId) navOptions.piSessionId = piSessionId;
 		if (signal) navOptions.signal = signal;
-		// Explicit param wins; the router ignores conversationDefault when
-		// profile is set (see NavigateOptions in core/router.ts).
-		if (profile !== undefined) navOptions.profile = profile;
-		const convDefault = getConversationDefaultProfile();
-		if (convDefault) navOptions.conversationDefault = convDefault;
+		// gatherProfileTiers is the one ambient read point: it snapshots the
+		// explicit param alongside the conversation and settings defaults; the
+		// resolver owns the precedence merge (core/profile-resolution.ts).
+		navOptions.tiers = gatherProfileTiers(ctx, profile);
 
 		const result = await router.navigate(url, navOptions);
 
@@ -253,7 +250,9 @@ export const browserNavigateTool = defineTool({
 		if (ec !== undefined) text += ` · ${ec} elements`;
 		if (pn) {
 			const modeTag = pm === "session" ? "📋" : "👤";
-			text += ` ${theme.fg("dim", `${modeTag} ${pn}`)}`;
+			// Session names are internal (`_session-<id>`) — render the stable label
+			const label = pm === "session" ? "session" : pn;
+			text += ` ${theme.fg("dim", `${modeTag} ${label}`)}`;
 		}
 
 		// Guide badge line (dedicated line below via status)

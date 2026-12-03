@@ -14,7 +14,7 @@ import {
 	afterEach,
 } from "vitest";
 import { browserNavigateTool } from "../tools/browser-navigate.js";
-import { getConversationDefaultProfile } from "../browser-toggle.js";
+import { getConversationDefaultProfile } from "../core/shared/portal-state.js";
 import { formatProfileRefusal } from "../core/profile-resolution.js";
 
 // ─── Mock router ─────────────────────────────────────────────────
@@ -51,10 +51,25 @@ vi.mock("../tools/utils.js", () => ({
 	renderExpandedText: vi.fn((_base: string, _theme: unknown, content: string) => content),
 }));
 
-// ─── Mock browser-toggle for getConversationDefaultProfile ──────
+// ─── Mock portal-state for getConversationDefaultProfile ────────
 
-vi.mock("../browser-toggle.js", () => ({
+vi.mock("../core/shared/portal-state.js", () => ({
 	getConversationDefaultProfile: vi.fn(() => undefined),
+	setLastCtx: vi.fn(),
+	getLastCtx: () => null,
+	// Status-bar getters (core/footer-status.ts): browsing on, learn off.
+	getToggleState: vi.fn(() => true),
+	getLearnState: vi.fn(() => false),
+}));
+
+// ─── Mock plugin-config for gatherProfileTiers (settings default) ──
+
+vi.mock("../core/plugin-config.js", () => ({
+	loadFullConfig: () => ({
+		browser: { defaultProfile: "session", maxStorageStateSize: 10 * 1024 * 1024 },
+		plugins: { plugins: [], errors: [] },
+	}),
+	invalidateConfigCache: vi.fn(),
 }));
 
 // ─── Mock session-manager ───────────────────────────────────────
@@ -204,7 +219,7 @@ describe("profile-resolution passthrough", () => {
 	});
 
 	it.each([
-		["an explicit param over the conversation default", CONV_PROFILE, CONV_PROFILE, "profile"],
+		["an explicit param over the conversation default", CONV_PROFILE, CONV_PROFILE, "explicit"],
 		["a named conversation default", undefined, CONV_PROFILE, "conversationDefault"],
 	] as const)("forwards %s to the router", async (_desc, param, expected, field) => {
 		vi.mocked(getConversationDefaultProfile).mockReturnValue(
@@ -219,14 +234,16 @@ describe("profile-resolution passthrough", () => {
 			mockCtx as any,
 		);
 
-		// The router derives the missing-name policy from whether `profile` was
-		// explicit; the tool never sets the field itself.
+		// The tool forwards the gathered tier snapshot; the router derives the
+		// missing-name policy from tiers.explicit.
 		const navOpts = navigate.mock.calls.at(-1)?.[1] as Record<string, unknown>;
-		expect(navOpts[field]).toBe(expected);
+		const tiers = navOpts.tiers as Record<string, unknown>;
+		expect(tiers[field]).toBe(expected);
+		expect(navOpts).not.toHaveProperty("profile");
 		expect(navOpts).not.toHaveProperty("profileSource");
 	});
 
-	it("omits profile when no param and no conversation default are set", async () => {
+	it("sends a tier snapshot without explicit or conversation default when neither is set", async () => {
 		vi.mocked(getConversationDefaultProfile).mockReturnValue(undefined);
 
 		await browserNavigateTool.execute(
@@ -237,8 +254,14 @@ describe("profile-resolution passthrough", () => {
 			mockCtx as any,
 		);
 
-		// No profile key → the router applies the settings default.
-		expect(navigate.mock.calls.at(-1)?.[1]).not.toHaveProperty("profile");
+		// The settings default rides in tiers.settingsDefault ("session" from
+		// the plugin-config mock) — the resolver applies the precedence.
+		const navOpts = navigate.mock.calls.at(-1)?.[1] as Record<string, unknown>;
+		const tiers = navOpts.tiers as Record<string, unknown>;
+		expect(tiers.explicit).toBeUndefined();
+		expect(tiers.conversationDefault).toBeUndefined();
+		expect(tiers.settingsDefault).toBe("session");
+		expect(navOpts).not.toHaveProperty("profile");
 	});
 });
 
@@ -313,5 +336,30 @@ describe("profile-refusal rendering", () => {
 			.join("\n");
 		expect(text).toContain("Refused:");
 		expect(text).not.toContain("Failed:");
+	});
+
+	it("renderResult renders the session label, never the raw _session-* name", () => {
+		const theme = { fg: (_c: string, t: string) => t, bold: (t: string) => t } as any;
+		const rendered = browserNavigateTool.renderResult!(
+			{
+				content: [{ type: "text", text: "ok" }],
+				details: {
+					title: "Example",
+					url: "https://example.com",
+					backendUsed: "chromium",
+					profileMode: "session",
+					profileName: "_session-abc123",
+				},
+			} as any,
+			{ expanded: false, isPartial: false },
+			theme,
+			undefined as any,
+		);
+		const text = (
+			rendered as unknown as { render(w: number): string[] }
+		).render(200)
+			.join("\n");
+		expect(text).toContain("📋 session");
+		expect(text).not.toContain("_session-abc123");
 	});
 });

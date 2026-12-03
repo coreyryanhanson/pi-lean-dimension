@@ -7,10 +7,10 @@ import { Type } from "@earendil-works/pi-ai";
 import { Text } from "@earendil-works/pi-tui";
 import * as router from "../core/router.js";
 import { taskId } from "../core/shared/task-id.js";
+import { updateFooterStatus } from "../core/footer-status.js";
 import {
 	contentText,
 	renderExpandedText,
-	updateFooterStatus,
 } from "./utils.js";
 
 export const browserSnapshotTool = defineTool({

@@ -976,6 +976,21 @@ export class PythonPluginAdapter implements BrowserPlugin {
 		);
 	}
 
+	/**
+	 * Synchronous liveness probe (BrowserPlugin contract): plain field
+	 * reads — `_pages` entry plus bridge-process liveness.
+	 * No RPC, so it cannot respawn a dead bridge (the `ensureRunning`
+	 * path) or trip its kill-on-timeout handler.
+	 *
+	 * `_process` is the authoritative signal: the process exit handler
+	 * nulls it on every exit path, and `_killProcess` nulls it too.
+	 * (`_exitCode` alone is not — a signal-killed bridge exits with
+	 * `code = null`, leaving the field null on a dead process.)
+	 */
+	hasLiveContext(taskId: string): boolean {
+		return this._pages.has(taskId) && this._process !== null;
+	}
+
 	// ═════════════════════════════════════════════════════════════════
 	//  BrowserPlugin: Cookies & storage state
 	// ═════════════════════════════════════════════════════════════════

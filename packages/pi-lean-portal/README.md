@@ -108,19 +108,19 @@ conversation default are created automatically on first use.
 
 > **How it works:** Profile state is stored at
 > `~/.pi/agent/pi-lean-portal/browser-state/<profile-name>/storage-state.json`.
-> Session-scoped profiles are auto-cleaned when the pi conversation ends.
+> Session-scoped profiles are removed with `/web profile prune --confirm`.
 
 ---
 
 ## Cookie Management
 
-The `/web cookies` command lets you inspect, clear, and import session cookies:
+The `/web cookies` command acts on the **selected profile** — the conversation default (set via `/web profile <name>`), else the settings default (`browser.defaultProfile`); the running session's own profile never overrides it:
 
 | Sub-command | Effect |
 | ----------- | ------ |
-| `/web cookies list` | List all cookies in the current session (name, value, domain, expiry, flags) |
-| `/web cookies clear --confirm` | Clear ALL cookies for the current session |
-| `/web cookies import [file]` | Import a Netscape `cookies.txt` export (from a browser cookie-export extension) into the active profile; with no file, paste the export into an editor dialog (TUI only) |
+| `/web cookies list` | List cookies of the selected profile (live jar if this conversation runs on it, else its saved state on disk) |
+| `/web cookies clear --confirm` | Clear ALL cookies of the selected profile, wherever they live |
+| `/web cookies import [file]` | Import a Netscape `cookies.txt` export (from a browser cookie-export extension) into the selected profile; with no file, paste the export into an editor dialog (TUI only) |
 
 > Cookies are saved as part of profile state. When you switch profiles,
 > the cookies from the old profile are preserved and the new profile's

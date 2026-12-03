@@ -28,12 +28,12 @@ import { mockCtx, captureWebHandler } from "./helpers/mock-pi.js";
 import { uniqueName } from "./helpers/setup-temp-dir.js";
 import { listNamedProfiles, profileFilePath } from "../core/shared/storage-state.js";
 import { BROWSER_TEMP_DIR } from "../core/shared/paths.js";
-import browserToggle, {
+import browserToggle, { resetToggleModuleState } from "../browser-toggle.js";
+import {
 	getToggleState,
 	getLearnState,
 	getConversationDefaultProfile,
-	resetToggleModuleState,
-} from "../browser-toggle.js";
+} from "../core/shared/portal-state.js";
 
 // Clean globalThis registry between test files
 const REGISTRY_KEY = "__piToolMaskingRegistry";
@@ -125,11 +125,29 @@ function mockPi(
 }
 
 // Cookies subcommand dispatch exercises the real handler (browser-cookies.ts),
-// which reaches the router for list/clear — stub those two so the pins can
-// count calls without a live session.
+// which calls the owning plugin directly — the router mock exists so the pins
+// can assert the router is NOT on the cookie path.
 vi.mock("../core/router.js", () => ({
 	getCookies: vi.fn(async () => ({ success: true, cookies: [] })),
 	clearCookies: vi.fn(async () => ({ success: true })),
+}));
+
+// Hermetic settings tier: the /web profile setter now repaints the status
+// bar, whose composer reads the settings default through loadFullConfig()'s
+// module-global cache — against a developer's real settings the render
+// assertions would be machine-dependent. Also serves browser-cookies's
+// maxStorageStateSize reads in the dispatch tests below.
+const mockConfig = vi.hoisted(() => ({
+	defaultProfile: "session",
+	maxStorageStateSize: 10 * 1024 * 1024,
+}));
+
+vi.mock("../core/plugin-config.js", () => ({
+	loadFullConfig: () => ({
+		browser: mockConfig,
+		plugins: { plugins: [], errors: [] },
+	}),
+	invalidateConfigCache: vi.fn(),
 }));
 
 // ==================================================================
@@ -211,28 +229,44 @@ describe("/web cookies dispatch", () => {
 
 	// Behavior-unchanged pin: the existing literals keep working even though
 	// they now arrive case-preserved and are matched on a lowered kw local.
-	it("treats bare '', 'list', 'LIST' as the list alias via router.getCookies", async () => {
+	it("treats bare '', 'list', 'LIST' as the list alias — dispatched to the cookie handler, off the router", async () => {
 		const { getCookies } = (await import("../core/router.js")) as any;
 		for (const args of ["cookies", "cookies list", "cookies LIST"]) {
 			(getCookies as ReturnType<typeof vi.fn>).mockClear();
-			await dispatch(args);
-			expect(getCookies).toHaveBeenCalledTimes(1);
+			const { ctx } = await dispatchWithPi(args);
+			// The alias reaches the handler, which answers from the resolved
+			// target (live jar or saved state) — exactly one notify, and the
+			// router is no longer on the list path.
+			expect(ctx.ui.notify).toHaveBeenCalledTimes(1);
+			expect(getCookies).not.toHaveBeenCalled();
 		}
 	});
 
-	it("'clear' warns, 'clear --confirm' clears via router.clearCookies", async () => {
+	it("'clear' warns naming the target profile, 'clear --confirm' dispatches to the handler off the router", async () => {
 		const { clearCookies } = (await import("../core/router.js")) as any;
-		const warned = await dispatch("cookies clear");
-		expect(warned.ui.notify).toHaveBeenCalledWith(
+		const profile = uniqueName("work");
+		const warned = await dispatch(`profile create ${profile}`);
+		warned.ui.notify.mockClear();
+		await dispatch(`profile ${profile}`);
+		const noConfirm = await dispatch("cookies clear");
+		// The confirm warning names the resolved target — the same profile the
+		// confirmed clear will act on.
+		expect(noConfirm.ui.notify).toHaveBeenCalledWith(
+			expect.stringContaining(`profile '${profile}'`),
+			"warning",
+		);
+		expect(noConfirm.ui.notify).toHaveBeenCalledWith(
 			expect.stringContaining("clear --confirm"),
 			"warning",
 		);
 		expect(clearCookies).not.toHaveBeenCalled();
 
 		const cleared = await dispatch("cookies clear --confirm");
-		expect(clearCookies).toHaveBeenCalledTimes(1);
+		// The router is off the cookie path — the handler calls the plugin
+		// directly (no session exists here, so the disk path applies).
+		expect(clearCookies).not.toHaveBeenCalled();
 		expect(cleared.ui.notify).toHaveBeenCalledWith(
-			"Cleared all cookies for the current session.",
+			expect.stringContaining(`Cleared cookies for profile '${profile}'`),
 			"info",
 		);
 	});
@@ -322,6 +356,78 @@ describe("/web profile dispatch", () => {
 			expect.stringContaining("reserved profile name"),
 			"warning",
 		);
+	});
+});
+
+// ==================================================================
+//  /web profile — status-bar repaint (profile component)
+// ==================================================================
+// The conversation-default setter repaints the bar with the handler's
+// in-scope ctx. mockConfig.defaultProfile is "session" (hermetic settings
+// tier), so reset paths render the packaged default.
+describe("/web profile status-bar repaint", () => {
+	// Hermetic masking tier: the stale-ctx test fires session_start →
+	// syncCachedState → webToolset.isEnabled(pi), which reads the real
+	// ~/.pi/agent settings through masking's restore — pointing the agent
+	// dir at a missing path (masking's never-throw read contributes {})
+	// keeps the toggle state at the packaged default (web on).
+	beforeEach(() => {
+		vi.clearAllMocks();
+		process.env.PI_CODING_AGENT_DIR = "/nonexistent-test-agent-dir";
+		rmSync(process.env.PI_PORTAL_PROFILE_DIR!, { recursive: true, force: true });
+	});
+
+	afterEach(() => {
+		delete process.env.PI_CODING_AGENT_DIR;
+	});
+
+	/** Last label the bar rendered for the browser slot. */
+	function lastStatus(ctx: ReturnType<typeof mockCtx>): string {
+		const calls = ctx.ui.setStatus.mock.calls as unknown as Array<[
+			string,
+			string,
+		]>;
+		const last = calls[calls.length - 1];
+		expect(last?.[0]).toBe("browser");
+		return last![1];
+	}
+
+	it("'/web profile <name>' repaints the bar naming the profile", async () => {
+		await dispatch("profile create work");
+		const ctx = await dispatch("profile work");
+		expect(lastStatus(ctx)).toBe("● work 👤 idle");
+	});
+
+	it("'/web profile delete' of the conversation default resets the bar to 'session'", async () => {
+		await dispatch("profile create work");
+		await dispatch("profile work");
+		const ctx = await dispatch("profile delete work");
+		expect(lastStatus(ctx)).toBe("● session 📋 idle");
+	});
+
+	it("non-set paths (create, list) never repaint the bar", async () => {
+		const created = await dispatch("profile create work");
+		expect(created.ui.setStatus).not.toHaveBeenCalled();
+		const listed = await dispatch("profile list");
+		expect(listed.ui.setStatus).not.toHaveBeenCalled();
+	});
+
+	// The setter must paint with the command handler's own ctx, not
+	// getLastCtx() — which can hold a stale prior session's ctx across
+	// teardown / /resume re-entry.
+	it("repaints with the handler's in-scope ctx, not the stale session_start ctx", async () => {
+		const { pi, handlers } = mockPi();
+		browserToggle(pi);
+		const stale = mockCtx();
+		for (const h of handlers.get("session_start")!) {
+			await h({}, stale);
+		}
+		stale.ui.setStatus.mockClear();
+
+		const ctx = mockCtx();
+		await captureWebHandler(pi)("profile none", ctx);
+		expect(ctx.ui.setStatus).toHaveBeenCalledWith("browser", "● none 👻 idle");
+		expect(stale.ui.setStatus).not.toHaveBeenCalled();
 	});
 });
 

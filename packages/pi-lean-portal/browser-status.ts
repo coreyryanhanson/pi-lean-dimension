@@ -82,7 +82,8 @@ export function handleStatusSubcommand(
 			const sym = sessionManager.pluginSymbol(s.pluginName);
 			msg += `\n  ${sym} [${s.pluginName}] ${s.currentUrl || "(pending)"}`;
 			if (s.currentTitle) msg += ` — ${s.currentTitle}`;
-			if (s.profileName) msg += ` [profile: ${s.profileName}]`;
+			if (s.profileName)
+				msg += ` [profile: ${isSessionProfile(s.profileName) ? "session" : s.profileName}]`;
 		}
 	}
 
@@ -90,16 +91,18 @@ export function handleStatusSubcommand(
 	// Session profiles (auto-generated `_session-*`) are ephemeral and
 	// not user-named — they clutter the dashboard, so they are collapsed
 	// into a single summary line. Named profiles get full rows. Use
-	// `/web profile list` to inspect individual session profiles.
+	// `/web profile prune` to remove stale session profiles.
 	const profiles = listProfiles();
 	const named = profiles.filter((p) => !isSessionProfile(p.name));
 	const session = profiles.filter((p) => isSessionProfile(p.name));
-	const activeProfile = active.find((s) => s.profileName)?.profileName;
+	const activeProfiles = new Set(
+		active.map((s) => s.profileName).filter((n): n is string => !!n),
+	);
 
 	if (named.length > 0) {
 		const lines = [`\nProfiles: ${named.length} on disk (named)`];
 		for (const p of named) {
-			const current = p.name === activeProfile ? " ← active" : "";
+			const current = activeProfiles.has(p.name) ? " ← active" : "";
 			lines.push(`  ${p.name}  (${p.stateSize})${current}`);
 		}
 		msg += lines.join("\n");
@@ -108,7 +111,7 @@ export function handleStatusSubcommand(
 	}
 
 	if (session.length > 0) {
-		const activeSession = session.some((p) => p.name === activeProfile);
+		const activeSession = session.some((p) => activeProfiles.has(p.name));
 		const tag = activeSession ? " (active)" : "";
 		msg += `\nSession profiles: ${session.length}${tag} (manage with /web profile)`;
 	}
