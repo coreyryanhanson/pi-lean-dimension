@@ -174,7 +174,17 @@ export interface CookieResult extends ResultBase {
 	cookies: Cookie[];
 }
 
-/** Options for browser-clearCookies — all fields optional (omit all to clear everything) */
+/**
+ * Options for browser-clearCookies — all fields optional (omit all to clear everything).
+ *
+ * Filter contract: when present, each field is an exact, case-sensitive match
+ * on the cookie's corresponding field, and all provided fields are ANDed
+ * together (conjunctive). An empty string is a valid filter value (matches
+ * cookies whose field is exactly "") — never treated as "no filter". The
+ * match is exact: no substring, glob, or RegExp semantics; in particular a
+ * `domain` filter does not match subdomains or dot-blind variants
+ * (`example.com` does not match `.example.com`).
+ */
 export interface ClearCookiesOptions {
 	name?: string;
 	domain?: string;

@@ -11,6 +11,7 @@ import { describe, it, expect, beforeEach, afterEach, vi } from "vitest";
 import { rmSync, writeFileSync, readFileSync, existsSync, mkdirSync } from "node:fs";
 import { join } from "node:path";
 import { MAX_COOKIE_IMPORT_MB } from "../core/shared/cookie-import.js";
+import { unreachableJarNotice } from "../cookie-render.js";
 
 // Mutable config-tier default so the none-vs-config-default precedence is
 // testable (the real loadFullConfig serves a global cache). No cache exists
@@ -74,10 +75,24 @@ import {
 } from "./helpers/mock-pi.js";
 import { uniqueName } from "./helpers/setup-temp-dir.js";
 import { profileFilePath, probeStorageState, readProfileState, removeSavedCookies, saveStorageState } from "../core/shared/storage-state.js";
-import { taskId } from "../core/shared/task-id.js";
+import { cookieKey } from "../core/shared/cookie.js";
 import { pluginRegistry } from "../core/plugin-registry.js";
 import { sessionManager } from "../core/shared/session-manager.js";
 import { MockPlugin, makeConfig } from "./helpers/mock-plugin.js";
+import type { ResultBase } from "../core/plugin-api.js";
+import {
+	addLiveSession,
+	allNotifies,
+	findCookie,
+	jarCookie,
+	lastNotify,
+	ownTid,
+	readState,
+	savedCookie,
+	saveCookie,
+	saveCookies,
+	withProbe,
+} from "./helpers/cookie-fixtures.js";
 
 async function dispatch(args: string): Promise<ReturnType<typeof mockCtx>> {
 	const { pi } = mockPi();
@@ -99,6 +114,18 @@ async function runCookiesSubcommand(
 	await handleCookiesSubcommand(kw, ctx);
 }
 
+// Shared isolation for every describe: module state, the on-disk profile
+// tree, and the mutable config tier reset before each test — a new
+// describe cannot silently skip isolation.
+beforeEach(() => {
+	vi.clearAllMocks();
+	rmSync(process.env.PI_PORTAL_PROFILE_DIR!, { recursive: true, force: true });
+	sessionManager.removeAll();
+	pluginRegistry.clear();
+	// Reset the mutable config tier — tests below mutate it.
+	mockConfig.defaultProfile = "session";
+});
+
 afterEach(() => {
 	// Portal state is module-global — clear it so a default cannot leak
 	// between tests.
@@ -109,19 +136,6 @@ afterEach(() => {
 
 // Worker temp dir (mocked homedir target): parent of the isolated profile tree.
 const HOMEDIR = process.env.PI_PORTAL_PROFILE_DIR!.replace(/\/browser-state$/, "");
-
-/** Last notify message dispatched to the mock UI. */
-function lastNotify(ctx: ReturnType<typeof mockCtx>): string {
-	const calls = ctx.ui.notify.mock.calls as unknown as Array<[string, string]>;
-	return calls[calls.length - 1]?.[0] ?? "";
-}
-
-/** All notify messages. */
-function allNotifies(ctx: ReturnType<typeof mockCtx>): string {
-	return (ctx.ui.notify.mock.calls as unknown as Array<[string, string]>)
-		.map((c) => c[0])
-		.join("\n");
-}
 
 /** Write a cookies fixture into the worker temp dir, return its path. */
 function writeFixture(content: string, name = uniqueName("cookies")): string {
@@ -149,81 +163,14 @@ function nsLine(
 	return `${prefix}${domain}\t${opts.sub === false ? "FALSE" : "TRUE"}\t${opts.path ?? "/"}\t${opts.secure === false ? "FALSE" : "TRUE"}\t${opts.expires ?? 1999999999}\t${name}\t${value}`;
 }
 
-let pluginCounter = 0;
-
-/** Register a mock plugin and create an active live session. Pass
- *  `{ preNav: true }` for a profiled record whose first navigation has not
- *  resolved yet — no `currentUrl`, invisible to the display filter. */
-function addLiveSession(
-	profileName: string | undefined,
-	taskKey = "browser-1",
-	opts: { preNav?: boolean } = {},
-): MockPlugin {
-	const plugin = new MockPlugin(`mock-${++pluginCounter}`);
-	pluginRegistry.register(plugin, makeConfig({ name: plugin.name }));
-	const s = sessionManager.createSession(taskKey, plugin.name);
-	if (!opts.preNav) s.currentUrl = "https://example.com/";
-	if (profileName !== undefined) s.profileName = profileName;
-	// A live session record corresponds to a context entry on the plugin —
-	// what hasLiveContext probes.
-	plugin.liveTaskIds.add(taskKey);
-	return plugin;
-}
-
-/** Read the saved storage-state.json for a profile. */
-function readState(profileName: string): {
-	cookies: Array<Record<string, unknown>>;
-	origins: unknown[];
-} {
-	return JSON.parse(readFileSync(profileFilePath(profileName), "utf-8"));
-}
-
-/** Cookie lookup by name (assumes unique names in the fixture). */
-function findCookie(
-	state: ReturnType<typeof readState>,
-	name: string,
-): Record<string, unknown> | undefined {
-	return state.cookies.find((c) => c.name === name);
-}
-
-/** Save one cookie into a profile's on-disk state (creates the profile). */
-function saveCookie(profile: string, name = "saved", value = "v"): void {
-	saveStorageState(profile, {
-		cookies: [
-			{
-				name,
-				value,
-				domain: "example.com",
-				path: "/",
-				expires: 1999999999,
-				httpOnly: false,
-				secure: false,
-				sameSite: "Lax",
-			},
-		],
-		origins: [],
-	});
-}
-
-/** Configure the mock's liveness probe. `live` is a fixed answer, or a
- * zero-arg function for multi-call sequences (dispatch asks once, failure
- * classification asks again). */
-function withProbe(
-	plugin: MockPlugin,
-	live: boolean | (() => boolean),
-): void {
-	plugin.hasLiveContext =
-		typeof live === "function" ? vi.fn(live) : () => live;
-}
-
 // ── Target-resolution policy (shared by list and clear) ──
 
 /** The policy decisions of `resolveCookieTarget` + `liveDispatch` that both
  * `list` and `clear` must honor identically. Each case is written once here
  * with the subcommand plugged in; what a subcommand adds (which plugin
  * method must stay untouched, the disk/message effect of the disk path) is
- * asserted under `sub`. Must be called from inside a describe so the
- * per-subcommand beforeEach/afterEach hooks apply. */
+ * asserted under `sub`. Must be called from inside a describe so `getPlugin`
+ * resolves that describe's registered plugin. */
 function describeTargetPolicy(
 	sub: "list" | "clear",
 	getPlugin: () => MockPlugin,
@@ -244,7 +191,8 @@ function describeTargetPolicy(
 			`${sub === "list" ? "Saved" : "Cleared"} cookies for profile '${work}'`,
 		);
 		if (sub === "list") {
-			expect(msg).toContain("work-sid=disk-value");
+			expect(msg).toContain("work-sid");
+			expect(msg).toContain("disk-value");
 		} else {
 			expect(msg).not.toContain("Live jar cleared.");
 			expect(readState(work).cookies).toHaveLength(0);
@@ -263,7 +211,7 @@ function describeTargetPolicy(
 		const msg = lastNotify(ctx);
 		expect(msg).toContain("cookies for profile '📋 session'");
 		if (sub === "list") {
-			expect(msg).toContain("session-sid=v");
+			expect(msg).toContain("session-sid");
 		} else {
 			expect(msg).toContain("1 saved cookie(s) removed from disk");
 			expect(readState(sessionProfile).cookies).toHaveLength(0);
@@ -299,19 +247,8 @@ describe("/web cookies import", () => {
 	let plugin: MockPlugin;
 
 	beforeEach(() => {
-		vi.clearAllMocks();
-		rmSync(process.env.PI_PORTAL_PROFILE_DIR!, { recursive: true, force: true });
-		sessionManager.removeAll();
-		pluginRegistry.clear();
 		plugin = new MockPlugin("mock");
 		pluginRegistry.register(plugin, makeConfig({ name: "mock" }));
-		// Reset the mutable config tier — tests below mutate it.
-		mockConfig.defaultProfile = "session";
-	});
-
-	afterEach(() => {
-		sessionManager.removeAll();
-		pluginRegistry.clear();
 	});
 
 	// ── I/O ──
@@ -720,8 +657,7 @@ describe("/web cookies import", () => {
 		// cannot call cannot save again — neutral, not a sync failure.
 		expect(live.calls.get("getCookies")).toBeUndefined();
 		const msg = lastNotify(ctx);
-		expect(msg).toContain("could not be reached");
-		expect(msg).toContain("affects nothing");
+		expect(msg).toContain(unreachableJarNotice(1));
 		expect(msg).not.toContain("could not be synced");
 		expect(msg).not.toContain("live session(s) skipped");
 	});
@@ -956,18 +892,8 @@ describe("/web cookies list", () => {
 	let plugin: MockPlugin;
 
 	beforeEach(() => {
-		vi.clearAllMocks();
-		rmSync(process.env.PI_PORTAL_PROFILE_DIR!, { recursive: true, force: true });
-		sessionManager.removeAll();
-		pluginRegistry.clear();
 		plugin = new MockPlugin("mock");
 		pluginRegistry.register(plugin, makeConfig({ name: "mock" }));
-		mockConfig.defaultProfile = "session";
-	});
-
-	afterEach(() => {
-		sessionManager.removeAll();
-		pluginRegistry.clear();
 	});
 
 	// ── Saved-state (disk) path ──
@@ -981,7 +907,8 @@ describe("/web cookies list", () => {
 		expect(msg).toContain(`Saved cookies for profile '${profile}'`);
 		expect(msg).toContain("read from disk");
 		expect(msg).toContain("may be stale");
-		expect(msg).toContain("sid=disk-value");
+		expect(msg).toContain("sid");
+		expect(msg).toContain("disk-value");
 		// No browser launch, by construction: no session, no plugin call.
 		expect(plugin.calls.get("navigate")).toBeUndefined();
 		expect(plugin.calls.get("getCookies")).toBeUndefined();
@@ -1034,7 +961,8 @@ describe("/web cookies list", () => {
 		await runCookiesSubcommand("list", ctx, profile);
 		const msg = lastNotify(ctx);
 		expect(msg).toContain(`Live cookies for profile '${profile}' — 1 cookie(s):`);
-		expect(msg).toContain("live-sid=jar-value");
+		expect(msg).toContain("live-sid");
+		expect(msg).toContain("jar-value");
 		// Live-jar reads render without the saved-state label.
 		expect(msg).not.toContain("read from disk");
 		expect(live.calls.get("getCookies")).toBeDefined();
@@ -1059,7 +987,7 @@ describe("/web cookies list", () => {
 		const ctx = mockCtx();
 		await runCookiesSubcommand("list", ctx, profile);
 		expect(liveTrue.calls.get("getCookies")).toBeDefined();
-		expect(lastNotify(ctx)).toContain("probe-live=v");
+		expect(lastNotify(ctx)).toContain("probe-live");
 
 		// Same record shape, but the probe answers false: verified-dead
 		// before any call — straight to the disk path.
@@ -1102,7 +1030,8 @@ describe("/web cookies list", () => {
 			const msg = lastNotify(ctx);
 			expect(msg).toContain("read from disk");
 			if (mode === "throw") {
-				expect(msg).toContain("disk-sid=disk-value");
+				expect(msg).toContain("disk-sid");
+				expect(msg).toContain("disk-value");
 			}
 		},
 	);
@@ -1118,7 +1047,7 @@ describe("/web cookies list", () => {
 		await runCookiesSubcommand("list", ctx, "none");
 		const msg = lastNotify(ctx);
 		expect(msg).toContain("Found 1 cookie(s):");
-		expect(msg).toContain("ephemeral=v");
+		expect(msg).toContain("ephemeral");
 		expect(msg).not.toContain("read from disk");
 	});
 
@@ -1135,8 +1064,139 @@ describe("/web cookies list", () => {
 		await runCookiesSubcommand("list", ctx, "session");
 		const msg = lastNotify(ctx);
 		expect(msg).toContain("degraded to none");
-		expect(msg).toContain("eph=v");
+		expect(msg).toContain("eph");
 		expect(live.calls.get("getCookies")).toBeDefined();
+	});
+});
+
+describe("/web cookies export", () => {
+	let plugin: MockPlugin;
+
+	beforeEach(() => {
+		plugin = new MockPlugin("mock");
+		pluginRegistry.register(plugin, makeConfig({ name: "mock" }));
+	});
+
+	it("writes the target's saved cookies to a new file as a parseable cookies.txt", async () => {
+		const profile = uniqueName("work");
+		saveCookies(profile, [
+			savedCookie("disk-sid", ".example.com", "/", "disk-value"),
+		]);
+		const out = join(process.env.PI_PORTAL_PROFILE_DIR!, "export-test.txt");
+		const ctx = mockCtx();
+		await runCookiesSubcommand(`export ${out}`, ctx, profile);
+		const msg = lastNotify(ctx);
+		expect(msg).toContain(`Exported 1 cookie(s) from saved cookies for profile '${profile}'`);
+		// No browser launch, by construction: no session, no plugin call.
+		expect(plugin.calls.get("navigate")).toBeUndefined();
+		expect(plugin.calls.get("getCookies")).toBeUndefined();
+		const text = readFileSync(out, "utf-8");
+		expect(text).toContain("# Netscape HTTP Cookie File");
+		expect(text).toContain(".example.com\tTRUE\t/\tFALSE\t1999999999\tdisk-sid\tdisk-value");
+		// The written file re-imports cleanly.
+		await runCookiesSubcommand(`import ${out}`, ctx, profile);
+		expect(lastNotify(ctx)).toContain("Imported 1 cookie(s)");
+	});
+
+	it("without a file argument, renders the cookies.txt text for copy-out", async () => {
+		const profile = uniqueName("work");
+		saveCookie(profile, "sid", "disk-value");
+		const ctx = mockCtx();
+		await runCookiesSubcommand("export", ctx, profile);
+		const msg = lastNotify(ctx);
+		expect(msg).toContain("Netscape cookies.txt export of saved cookies for profile");
+		expect(msg).toContain("# Netscape HTTP Cookie File");
+		expect(msg).toContain("example.com\tFALSE\t/\tFALSE\t1999999999\tsid\tdisk-value");
+	});
+
+	it("a live session on the target profile exports the live jar", async () => {
+		const profile = uniqueName("work");
+		const live = addLiveSession(profile);
+		live.cookieResult.cookies = [
+			jarCookie("live-sid", ".example.com", "/", "jar-value"),
+		];
+		const out = join(process.env.PI_PORTAL_PROFILE_DIR!, "export-live.txt");
+		// The export target dir must already exist — export never mkdirs.
+		mkdirSync(process.env.PI_PORTAL_PROFILE_DIR!, { recursive: true });
+		const ctx = mockCtx();
+		await runCookiesSubcommand(`export ${out}`, ctx, profile);
+		expect(lastNotify(ctx)).toContain("live cookies for profile");
+		expect(live.calls.get("getCookies")).toBeDefined();
+		expect(readFileSync(out, "utf-8")).toContain("\tlive-sid\tjar-value");
+	});
+
+	it("a none target serves a live none-mode session's ephemeral jar without persisting", async () => {
+		const live = addLiveSession(undefined);
+		live.cookieResult.cookies = [
+			jarCookie("ephemeral", ".example.com", "/", "v"),
+		];
+		const out = join(process.env.PI_PORTAL_PROFILE_DIR!, "export-none.txt");
+		mkdirSync(process.env.PI_PORTAL_PROFILE_DIR!, { recursive: true });
+		const ctx = mockCtx();
+		await runCookiesSubcommand(`export ${out}`, ctx, "none");
+		expect(lastNotify(ctx)).toContain("the live session's cookies");
+		expect(readFileSync(out, "utf-8")).toContain("\tephemeral\tv");
+		// Export only reads — the profile tree stays untouched.
+		expect(existsSync(join(process.env.PI_PORTAL_PROFILE_DIR!, "none"))).toBe(false);
+	});
+
+	it("a degraded none target exports the live none-mode jar with the degrade notice, in both forms", async () => {
+		const live = addLiveSession(undefined, "browser-default");
+		live.cookieResult.cookies = [
+			{ name: "eph", value: "v", domain: ".example.com", path: "/" },
+		];
+		const ctx = mockCtx({
+			sessionManager: { getSessionId: () => undefined },
+		});
+		await runCookiesSubcommand("export", ctx, "session");
+		expect(lastNotify(ctx)).toContain("degraded to none");
+		expect(lastNotify(ctx)).toContain("eph");
+		// The file form carries the notice too. Export never mkdirs — create
+		// the target directory the way a real profile would exist.
+		const out = join(process.env.PI_PORTAL_PROFILE_DIR!, "export-degraded.txt");
+		mkdirSync(process.env.PI_PORTAL_PROFILE_DIR!, { recursive: true });
+		await runCookiesSubcommand(`export ${out}`, ctx, "session");
+		expect(lastNotify(ctx)).toContain("degraded to none");
+		expect(readFileSync(out, "utf-8")).toContain("\teph\tv");
+	});
+
+	it("a none target without a live session refuses", async () => {
+		const ctx = mockCtx();
+		await runCookiesSubcommand("export", ctx, "none");
+		expect(lastNotify(ctx)).toContain("no saved state to export from");
+	});
+
+	it("refuses to overwrite an existing file", async () => {
+		const profile = uniqueName("work");
+		saveCookie(profile, "sid", "disk-value");
+		const out = join(process.env.PI_PORTAL_PROFILE_DIR!, "exists.txt");
+		writeFileSync(out, "keep me");
+		const ctx = mockCtx();
+		await runCookiesSubcommand(`export ${out}`, ctx, profile);
+		expect(lastNotify(ctx)).toContain("Refusing to overwrite");
+		expect(readFileSync(out, "utf-8")).toBe("keep me");
+	});
+
+	it("escalates the notify severity when cookies cannot be represented", async () => {
+		const profile = uniqueName("work");
+		const live = addLiveSession(profile);
+		live.cookieResult.cookies = [{ name: "bare", value: "v" }];
+		const ctx = mockCtx();
+		await runCookiesSubcommand("export", ctx, profile);
+		const calls = ctx.ui.notify.mock.calls as unknown as Array<[string, string]>;
+		const [msg, severity] = calls[calls.length - 1]!;
+		expect(msg).toContain("could not be represented in cookies.txt and were omitted");
+		// The ⚠ for omitted cookies escalates the notify severity.
+		expect(severity).toBe("warning");
+	});
+
+	it("a corrupt saved-state file warns and exports nothing", async () => {
+		const profile = uniqueName("work");
+		mkdirSync(join(process.env.PI_PORTAL_PROFILE_DIR!, profile), { recursive: true });
+		writeFileSync(profileFilePath(profile), "{not json");
+		const ctx = mockCtx();
+		await runCookiesSubcommand("export", ctx, profile);
+		expect(lastNotify(ctx)).toContain("unreadable");
 	});
 });
 
@@ -1144,24 +1204,9 @@ describe("/web cookies clear", () => {
 	let plugin: MockPlugin;
 
 	beforeEach(() => {
-		vi.clearAllMocks();
-		rmSync(process.env.PI_PORTAL_PROFILE_DIR!, { recursive: true, force: true });
-		sessionManager.removeAll();
-		pluginRegistry.clear();
 		plugin = new MockPlugin("mock");
 		pluginRegistry.register(plugin, makeConfig({ name: "mock" }));
-		mockConfig.defaultProfile = "session";
 	});
-
-	afterEach(() => {
-		sessionManager.removeAll();
-		pluginRegistry.clear();
-	});
-
-	/** This conversation's own taskId as the handler resolves it. */
-	function ownTid(): string {
-		return taskId({ sessionManager: { getSessionId: () => "test-session-id" } });
-	}
 
 	/** A storage-state fixture with one cookie and one localStorage origin. */
 	function saveStateWithOrigin(profile: string, name = "saved"): void {
@@ -1205,6 +1250,17 @@ describe("/web cookies clear", () => {
 		expect(plugin.calls.get("navigate")).toBeUndefined();
 		expect(plugin.calls.get("getCookies")).toBeUndefined();
 		expect(plugin.calls.get("clearCookies")).toBeUndefined();
+	});
+
+	it("inner whitespace before --confirm is normalized, like remove/forget", async () => {
+		const profile = uniqueName("work");
+		saveStateWithOrigin(profile, "old-sid");
+		const ctx = mockCtx();
+		await runCookiesSubcommand("clear  --confirm", ctx, profile);
+		const msg = lastNotify(ctx);
+		expect(msg).not.toContain("Unknown cookies sub-command");
+		expect(msg).toContain(`Cleared cookies for profile '${profile}'`);
+		expect(readState(profile).cookies).toHaveLength(0);
 	});
 
 	it("a missing saved-state file is a reported no-op — nothing written, no profile directory recreated, sweep still runs", async () => {
@@ -1400,7 +1456,7 @@ describe("/web cookies clear", () => {
 		await runCookiesSubcommand("clear --confirm", ctx, profile);
 		// A jar this process cannot call cannot save again — neutral, no ⚠.
 		const msg = lastNotify(ctx);
-		expect(msg).toContain("could not be reached");
+		expect(msg).toContain(unreachableJarNotice(1));
 		expect(msg).not.toContain("could not be cleared");
 		expect(msg).not.toContain("next save may restore");
 		expect(readState(profile).cookies).toHaveLength(0);
@@ -1418,4 +1474,577 @@ describe("/web cookies clear", () => {
 		expect(msg).toContain("nothing is persisted");
 	});
 
+});
+
+
+
+/** A ctx whose ui.custom mounts the curation picker and captures it:
+ * `captured.done(ids)` resolves the dialog (ids = commit, undefined =
+ * cancel); `captured.widget` is the mounted picker wrapper — its `render`
+ * reflects the live filter and row pool (undefined until the factory
+ * runs). The promise stays pending until the test resolves it. */
+function pickerCtx(): {
+	ctx: ReturnType<typeof mockCtx>;
+	captured: {
+		done: (v: string[] | undefined) => void;
+		widget: { render(width: number): string[] } | undefined;
+	};
+} {
+	const ctx = mockCtx();
+	const captured: {
+		done: (v: string[] | undefined) => void;
+		widget: { render(width: number): string[] } | undefined;
+	} = {
+		done: () => {},
+		widget: undefined,
+	};
+	ctx.ui.custom = vi.fn(
+		(
+			factory: (
+				tui: unknown,
+				theme: unknown,
+				kb: unknown,
+				done: (v: string[] | undefined) => void,
+			) => unknown,
+		) =>
+			new Promise<string[] | undefined>((resolve) => {
+				captured.widget = factory(
+					{ requestRender() {} },
+					{ fg: (_c: string, t: string) => t },
+					{},
+					(v) => resolve(v),
+				) as { render(width: number): string[] };
+				captured.done = (v) => resolve(v);
+			}),
+	);
+	return { ctx, captured };
+}
+
+describe("/web cookies remove", () => {
+	it("with no browser open, removes the matched cookie from the saved store and keeps the rest — never launching a browser", async () => {
+		const profile = uniqueName("work");
+		saveCookies(profile, [savedCookie("sid"), savedCookie("other")]);
+		const plugin = new MockPlugin("mock");
+		pluginRegistry.register(plugin, makeConfig({ name: "mock" }));
+		const ctx = mockCtx();
+		await runCookiesSubcommand("remove sid --confirm", ctx, profile);
+		const msg = lastNotify(ctx);
+		expect(msg).toContain(`Removed 1 cookie(s) named 'sid' for profile '${profile}'`);
+		expect(msg).toContain("1 saved cookie(s) removed from disk");
+		expect(msg).toContain("Names: sid");
+		// The subset survived; localStorage is untouched by the filtered write.
+		expect(readState(profile).cookies.map((c) => c.name)).toEqual(["other"]);
+		// No browser launch, by construction: no session, no plugin call.
+		expect(plugin.calls.get("navigate")).toBeUndefined();
+		expect(plugin.calls.get("getCookies")).toBeUndefined();
+		expect(plugin.calls.get("clearCookies")).toBeUndefined();
+	});
+
+	it("without --confirm it refuses naming the match count and the remedy, removing nothing", async () => {
+		const profile = uniqueName("work");
+		saveCookies(profile, [savedCookie("sid"), savedCookie("other")]);
+		const ctx = mockCtx();
+		await runCookiesSubcommand("remove sid", ctx, profile);
+		const msg = lastNotify(ctx);
+		expect(msg).toContain("requires confirmation — 1 matching cookie(s)");
+		expect(msg).toContain("Run /web cookies remove sid --confirm");
+		expect(msg).toContain("Nothing was removed");
+		expect(readState(profile).cookies).toHaveLength(2);
+	});
+
+	it("name matching is case-sensitive — an all-caps name matches nothing", async () => {
+		const profile = uniqueName("work");
+		saveCookies(profile, [savedCookie("sid")]);
+		const ctx = mockCtx();
+		await runCookiesSubcommand("remove SID --confirm", ctx, profile);
+		expect(lastNotify(ctx)).toContain(
+			`No matching cookies were removed for profile '${profile}'`,
+		);
+		expect(readState(profile).cookies).toHaveLength(1);
+	});
+
+	it("the subcommand keyword is case-insensitive while the name keeps its case", async () => {
+		const profile = uniqueName("work");
+		saveCookies(profile, [savedCookie("Sid")]);
+		const ctx = mockCtx();
+		await runCookiesSubcommand("REMOVE Sid --confirm", ctx, profile);
+		expect(lastNotify(ctx)).toContain("Removed 1 cookie(s) named 'Sid'");
+		expect(readState(profile).cookies).toHaveLength(0);
+	});
+
+	it("a multi-match remove refuses listing the matching domains and removes nothing — with or without --confirm (non-TUI)", async () => {
+		const profile = uniqueName("work");
+		saveCookies(profile, [
+			savedCookie("sid", "example.com"),
+			savedCookie("sid", "api.example.com"),
+			savedCookie("other"),
+		]);
+		const ctx = mockCtx({ mode: "rpc" });
+		await runCookiesSubcommand("remove sid", ctx, profile);
+		let msg = lastNotify(ctx);
+		expect(msg).toContain("2 cookie(s) named 'sid'");
+		expect(msg).toContain("example.com, api.example.com");
+		expect(msg).toContain("Nothing was removed");
+		expect(readState(profile).cookies).toHaveLength(3);
+
+		// --confirm does not bypass the disambiguation refusal.
+		await runCookiesSubcommand("remove sid --confirm", ctx, profile);
+		msg = lastNotify(ctx);
+		expect(msg).toContain("Nothing was removed");
+		expect(readState(profile).cookies).toHaveLength(3);
+	});
+
+	it("a multi-match remove opens the pre-filtered picker in the TUI and removes only the checked subset", async () => {
+		const profile = uniqueName("work");
+		const keep = savedCookie("sid", "example.com");
+		const drop = savedCookie("sid", "api.example.com");
+		saveCookies(profile, [keep, drop, savedCookie("other")]);
+		const { ctx, captured } = pickerCtx();
+		const pending = runCookiesSubcommand("remove sid --confirm", ctx, profile);
+		await vi.waitFor(() => expect(ctx.ui.custom).toHaveBeenCalled());
+		// Opened pre-filtered to the matches — the visible rows are the
+		// name-match set, not the whole jar.
+		const screen = (captured.widget?.render(200) ?? []).join("\n");
+		expect(screen).toContain("/ sid");
+		expect(screen).toContain("example.com");
+		expect(screen).toContain("api.example.com");
+		expect(screen).not.toContain("other");
+		// The checked subset — not the whole name-match set — is what gets
+		// removed.
+		captured.done([
+			cookieKey({ name: "sid", domain: "api.example.com", path: "/" }),
+		]);
+		await pending;
+		expect(lastNotify(ctx)).toContain("Removed 1 cookie(s) for profile");
+		const names = readState(profile).cookies.map((c) => `${c.name}@${c.domain}`);
+		expect(names).toEqual(["sid@example.com", "other@example.com"]);
+	});
+
+	it("the no-argument form opens the cookie picker in the TUI and removes the checked subset", async () => {
+		const profile = uniqueName("work");
+		saveCookies(profile, [savedCookie("sid"), savedCookie("other")]);
+		const { ctx, captured } = pickerCtx();
+		const pending = runCookiesSubcommand("remove", ctx, profile);
+		await vi.waitFor(() => expect(ctx.ui.custom).toHaveBeenCalled());
+		captured.done([cookieKey({ name: "sid", domain: "example.com", path: "/" })]);
+		await pending;
+		expect(lastNotify(ctx)).toContain("Removed 1 cookie(s) for profile");
+		expect(readState(profile).cookies.map((c) => c.name)).toEqual(["other"]);
+	});
+
+	it("cancelling the picker removes nothing and stays silent", async () => {
+		const profile = uniqueName("work");
+		saveCookies(profile, [savedCookie("sid")]);
+		const { ctx, captured } = pickerCtx();
+		const pending = runCookiesSubcommand("remove", ctx, profile);
+		await vi.waitFor(() => expect(ctx.ui.custom).toHaveBeenCalled());
+		captured.done(undefined);
+		await pending;
+		expect(ctx.ui.notify).not.toHaveBeenCalled();
+		expect(readState(profile).cookies).toHaveLength(1);
+	});
+
+	it("the no-argument form with an empty view notifies instead of opening a picker", async () => {
+		const profile = uniqueName("work");
+		const { ctx } = pickerCtx();
+		await runCookiesSubcommand("remove", ctx, profile);
+		expect(ctx.ui.custom).not.toHaveBeenCalled();
+		expect(lastNotify(ctx)).toContain("No cookies to curate for profile");
+	});
+
+	it("a none target curates the ephemeral jar in both forms — nothing is persisted", async () => {
+		const live = addLiveSession(undefined);
+		// Argument form: the name filter reaches the fan-out as the exact triple.
+		const ctx = mockCtx();
+		await runCookiesSubcommand("remove mock --confirm", ctx, "none");
+		expect(live.calls.get("clearCookies")).toEqual([
+			[ownTid(), { name: "mock", domain: ".example.com", path: "/" }],
+		]);
+		const msg = lastNotify(ctx);
+		expect(msg).toContain("Removed 1 cookie(s) from the live session's jar");
+		expect(msg).toContain("profile 'none' — nothing is persisted");
+
+		// Picker form: the checked subset — not the whole jar — is what goes.
+		const { ctx: pickCtx, captured } = pickerCtx();
+		const pending = runCookiesSubcommand("remove", pickCtx, "none");
+		await vi.waitFor(() => expect(pickCtx.ui.custom).toHaveBeenCalled());
+		// The mock jar's fixed cookie: name 'mock' on .example.com.
+		captured.done([cookieKey({ name: "mock", domain: ".example.com", path: "/" })]);
+		await pending;
+		expect(live.calls.get("clearCookies")).toEqual([
+			[ownTid(), { name: "mock", domain: ".example.com", path: "/" }],
+			// The picker form fans out over the same exact triple.
+			[ownTid(), { name: "mock", domain: ".example.com", path: "/" }],
+		]);
+		const pickMsg = lastNotify(pickCtx);
+		expect(pickMsg).toContain("Removed 1 cookie(s) from the live session's jar");
+		expect(pickMsg).toContain("profile 'none' — nothing is persisted");
+	});
+
+	it("a none target with no live session refuses both forms, naming none and the remedy", async () => {
+		const { ctx } = pickerCtx();
+		await runCookiesSubcommand("remove", ctx, "none");
+		expect(ctx.ui.custom).not.toHaveBeenCalled();
+		expect(lastNotify(ctx)).toContain("there is no saved state to remove");
+		const argCtx = mockCtx();
+		await runCookiesSubcommand("remove sid --confirm", argCtx, "none");
+		expect(lastNotify(argCtx)).toContain("there is no saved state to remove");
+	});
+
+	it("the corrupt preflight refuses before any jar is touched and names the repair remedy", async () => {
+		const profile = uniqueName("work");
+		mkdirSync(join(process.env.PI_PORTAL_PROFILE_DIR!, profile), { recursive: true });
+		writeFileSync(profileFilePath(profile), "{not json");
+		const live = addLiveSession(profile);
+		const ctx = mockCtx();
+		await runCookiesSubcommand("remove sid --confirm", ctx, profile);
+		const msg = lastNotify(ctx);
+		expect(msg).toContain("is corrupt");
+		expect(msg).toContain("/web cookies clear --confirm");
+		expect(msg).toContain("nothing was removed");
+		// The refusal precedes any jar call.
+		expect(live.calls.get("getCookies")).toBeUndefined();
+		expect(live.calls.get("clearCookies")).toBeUndefined();
+		expect(readFileSync(profileFilePath(profile), "utf-8")).toBe("{not json");
+	});
+
+	it("the own jar's match is removed by exact triple and the saved store is updated in the same action", async () => {
+		const profile = uniqueName("work");
+		const live = addLiveSession(profile);
+		live.cookieResult.cookies = [
+			{ name: "sid", value: "secret-value", domain: ".example.com", path: "/" },
+			jarCookie("other"),
+		];
+		saveCookies(profile, [savedCookie("sid", ".example.com"), savedCookie("other")]);
+		const ctx = mockCtx();
+		await runCookiesSubcommand("remove sid --confirm", ctx, profile);
+		// The fan-out call is the exact triple, never a whole-jar or
+		// name-only clear.
+		expect(live.calls.get("clearCookies")).toEqual([
+			[ownTid(), { name: "sid", domain: ".example.com", path: "/" }],
+		]);
+		const msg = lastNotify(ctx);
+		expect(msg).toContain(`Removed 1 cookie(s) named 'sid' for profile '${profile}'`);
+		expect(msg).toContain("Removed 1 matched cookie(s) from the live jar.");
+		expect(msg).toContain("1 saved cookie(s) removed from disk");
+		// Names may appear; values never do.
+		expect(msg).toContain("Names: sid");
+		expect(msg).not.toContain("secret-value");
+		expect(readState(profile).cookies.map((c) => c.name)).toEqual(["other"]);
+	});
+
+	it("completion counts consume the sweep's per-session outcomes: own jar + other sessions, with the disk removal on its own line", async () => {
+		const profile = uniqueName("work");
+		const live = addLiveSession(profile);
+		live.cookieResult.cookies = [jarCookie("sid"), jarCookie("other")];
+		const foreign = addLiveSession(profile, "browser-foreign");
+		foreign.cookieResult.cookies = [jarCookie("sid"), jarCookie("x")];
+		saveCookies(profile, [savedCookie("sid"), savedCookie("y")]);
+		const ctx = mockCtx();
+		await runCookiesSubcommand("remove sid --confirm", ctx, profile);
+		const msg = lastNotify(ctx);
+		// Headline = own view (1 jar) + other sessions (1 swept).
+		expect(msg).toContain(`Removed 2 cookie(s) named 'sid' for profile '${profile}'`);
+		expect(msg).toContain("Removed 1 matched cookie(s) from the live jar.");
+		expect(msg).toContain("1 saved cookie(s) removed from disk");
+		expect(msg).toContain("Session browser-foreign: removed 1 matched cookie(s).");
+		expect(foreign.calls.get("clearCookies")).toEqual([
+			["browser-foreign", { name: "sid", domain: "example.com", path: "/" }],
+		]);
+		expect(readState(profile).cookies.map((c) => c.name)).toEqual(["y"]);
+	});
+
+	it("a session that flips away before any removal still reports the disk removal in the headline", async () => {
+		const profile = uniqueName("work");
+		const live = addLiveSession(profile);
+		live.cookieResult.cookies = [jarCookie("sid")];
+		const realGetCookies = live.getCookies.bind(live);
+		let getCookiesCalls = 0;
+		live.getCookies = vi.fn(async (tid: string, urls?: string[]) => {
+			const result = await realGetCookies(tid, urls);
+			// Flip away at the fan-out's enumeration (the second read) —
+			// before any removal call, so the fan-out yields no outcome.
+			if (++getCookiesCalls === 2) {
+				sessionManager.getSession(ownTid())!.profileName =
+					uniqueName("elsewhere");
+			}
+			return result;
+		});
+		saveCookies(profile, [savedCookie("sid")]);
+		const ctx = mockCtx();
+		await runCookiesSubcommand("remove sid --confirm", ctx, profile);
+		const msg = lastNotify(ctx);
+		// The disk write is the whole truth — headline and detail agree.
+		expect(msg).toContain(`Removed 1 cookie(s) named 'sid' for profile '${profile}'`);
+		expect(msg).toContain("1 saved cookie(s) removed from disk");
+		expect(msg).not.toContain("No matching cookies were removed");
+	});
+
+	it("a sweep session with zero matches renders no line — the removal still counts elsewhere", async () => {
+		const profile = uniqueName("work");
+		const live = addLiveSession(profile);
+		live.cookieResult.cookies = [jarCookie("sid")];
+		addLiveSession(profile, "browser-foreign"); // default jar matches nothing
+		saveCookies(profile, [savedCookie("sid")]);
+		const ctx = mockCtx();
+		await runCookiesSubcommand("remove sid --confirm", ctx, profile);
+		const msg = lastNotify(ctx);
+		expect(msg).toContain(`Removed 1 cookie(s) named 'sid' for profile '${profile}'`);
+		expect(msg).not.toContain("removed 0 matched cookie(s)");
+		expect(msg).not.toContain("browser-foreign: removed");
+	});
+
+	it("a partial sweep outcome escalates to a warning with the stale-jar line", async () => {
+		const profile = uniqueName("work");
+		addLiveSession(uniqueName("other")); // own session, off the target
+		const foreign = addLiveSession(profile, "browser-foreign");
+		foreign.cookieResult.cookies = [jarCookie("sid", "a.com"), jarCookie("sid", "b.com")];
+		let clearCalls = 0;
+		foreign.clearCookies = vi.fn(
+			async (): Promise<ResultBase> => ({ success: ++clearCalls !== 2 }),
+		);
+		const ctx = mockCtx();
+		await runCookiesSubcommand("remove sid --confirm", ctx, profile);
+		const calls = ctx.ui.notify.mock.calls as unknown as Array<[string, string]>;
+		const [msg, severity] = calls[calls.length - 1]!;
+		expect(severity).toBe("warning");
+		expect(msg).toContain(
+			"⚠ Session browser-foreign: removed 1 of 2 matched cookie(s) — its next save may restore the removed cookies.",
+		);
+	});
+
+	it("a sweep member whose plugin is unregistered gets the neutral unreachable notice, not a stale-jar warning", async () => {
+		const profile = uniqueName("work");
+		addLiveSession(profile); // own session, live path
+		const ghost = sessionManager.createSession("browser-ghost", "ghost-plugin");
+		ghost.currentUrl = "https://example.com/";
+		ghost.profileName = profile;
+		saveCookies(profile, [savedCookie("sid")]);
+		const ctx = mockCtx();
+		await runCookiesSubcommand("remove sid --confirm", ctx, profile);
+		const msg = lastNotify(ctx);
+		expect(msg).toContain(unreachableJarNotice(1));
+		expect(msg).not.toContain("⚠");
+		expect(msg).not.toContain("next save may restore");
+	});
+
+	// The shipped backends report read failure as success:false rather
+	// than throwing — both shapes must classify identically.
+	it.each(["by throwing", "as success:false (no throw)"])(
+		"a failed live read %s refuses with nothing modified",
+		async (how) => {
+			const profile = uniqueName("work");
+			const live = addLiveSession(profile);
+			withProbe(live, true);
+			if (how === "by throwing") live.shouldThrow.add("getCookies");
+			else live.cookieResult = { success: false, cookies: [], error: "boom" };
+			saveCookies(profile, [savedCookie("sid")]);
+			const ctx = mockCtx();
+			await runCookiesSubcommand("remove sid --confirm", ctx, profile);
+			const msg = lastNotify(ctx);
+			expect(msg).toContain("Failed to read cookies");
+			expect(msg).toContain("Nothing was modified");
+			// No removal anywhere — the unreadable jar's matches must not be
+			// treated as absent.
+			expect(live.calls.get("clearCookies")).toBeUndefined();
+			expect(readState(profile).cookies).toHaveLength(1);
+		},
+	);
+
+	it("a failed live read the probe verifies dead takes the disk path", async () => {
+		const profile = uniqueName("work");
+		const live = addLiveSession(profile);
+		withProbe(
+			live,
+			(() => {
+				let calls = 0;
+				return () => ++calls === 1; // alive at dispatch, dead after the failed read
+			})(),
+		);
+		live.shouldThrow.add("getCookies");
+		saveCookies(profile, [savedCookie("sid")]);
+		const ctx = mockCtx();
+		await runCookiesSubcommand("remove sid --confirm", ctx, profile);
+		const msg = lastNotify(ctx);
+		expect(msg).toContain(`Removed 1 cookie(s) named 'sid' for profile '${profile}'`);
+		expect(msg).toContain("1 saved cookie(s) removed from disk");
+		// No live-jar line — the dead session's jar supplied nothing.
+		expect(msg).not.toContain("from the live jar");
+		expect(readState(profile).cookies).toHaveLength(0);
+	});
+
+	it("the no-argument form refuses with the usage line in non-TUI modes", async () => {
+		const ctx = mockCtx({ mode: "rpc" });
+		await runCookiesSubcommand("remove", ctx, undefined);
+		expect(lastNotify(ctx)).toContain("Usage: /web cookies remove <name> [--confirm]");
+		await runCookiesSubcommand("remove --confirm", ctx, undefined);
+		expect(lastNotify(ctx)).toContain("Usage: /web cookies remove <name> [--confirm]");
+	});
+});
+
+describe("/web cookies forget", () => {
+	it("dot-blind matching removes the domain and its dot-variant but never sibling subdomains", async () => {
+		const profile = uniqueName("work");
+		saveCookies(profile, [
+			savedCookie("a", "example.com"),
+			savedCookie("b", ".example.com"),
+			savedCookie("c", "api.example.com"),
+			savedCookie("d", "other.com"),
+		]);
+		const ctx = mockCtx();
+		await runCookiesSubcommand("forget example.com --confirm", ctx, profile);
+		const msg = lastNotify(ctx);
+		expect(msg).toContain(`Removed 2 cookie(s) with domain 'example.com' for profile '${profile}'`);
+		expect(readState(profile).cookies.map((c) => c.name)).toEqual(["c", "d"]);
+	});
+
+	it("a leading-dot input normalizes into the same bucket", async () => {
+		const profile = uniqueName("work");
+		saveCookies(profile, [savedCookie("a", ".example.com")]);
+		const ctx = mockCtx();
+		await runCookiesSubcommand("forget .example.com --confirm", ctx, profile);
+		expect(lastNotify(ctx)).toContain("Removed 1 cookie(s) with domain 'example.com'");
+		expect(readState(profile).cookies).toHaveLength(0);
+	});
+
+	it("without --confirm it refuses naming the match count and the remedy", async () => {
+		const profile = uniqueName("work");
+		saveCookies(profile, [
+			savedCookie("a", "example.com"),
+			savedCookie("b", ".example.com"),
+			savedCookie("c", "api.example.com"),
+		]);
+		const ctx = mockCtx();
+		await runCookiesSubcommand("forget example.com", ctx, profile);
+		const msg = lastNotify(ctx);
+		expect(msg).toContain("requires confirmation — 2 matching cookie(s)");
+		expect(msg).toContain("Run /web cookies forget example.com --confirm");
+		expect(msg).toContain("Nothing was removed");
+		expect(readState(profile).cookies).toHaveLength(3);
+	});
+
+	it("on the live path the fan-out preserves each jar cookie's own domain string and the sweep reaches other sessions", async () => {
+		const profile = uniqueName("work");
+		const live = addLiveSession(profile);
+		live.cookieResult.cookies = [
+			jarCookie("a"),
+			jarCookie("b", ".example.com"),
+			jarCookie("c", "api.example.com"),
+		];
+		const foreign = addLiveSession(profile, "browser-foreign");
+		foreign.cookieResult.cookies = [jarCookie("f", ".example.com")];
+		saveCookies(profile, [
+			savedCookie("s1"),
+			savedCookie("s2", ".example.com"),
+			savedCookie("s3", "api.example.com"),
+		]);
+		const ctx = mockCtx();
+		await runCookiesSubcommand("forget example.com --confirm", ctx, profile);
+		// Own jar: the two dot-variant matches, each with its own domain
+		// string; the subdomain cookie is never touched.
+		expect(live.calls.get("clearCookies")).toEqual([
+			[ownTid(), { name: "a", domain: "example.com", path: "/" }],
+			[ownTid(), { name: "b", domain: ".example.com", path: "/" }],
+		]);
+		expect(foreign.calls.get("clearCookies")).toEqual([
+			["browser-foreign", { name: "f", domain: ".example.com", path: "/" }],
+		]);
+		const msg = lastNotify(ctx);
+		// Headline = own view (2 jar) + other sessions (1 swept).
+		expect(msg).toContain(`Removed 3 cookie(s) with domain 'example.com' for profile '${profile}'`);
+		expect(msg).toContain("Removed 2 matched cookie(s) from the live jar.");
+		expect(msg).toContain("2 saved cookie(s) removed from disk");
+		expect(readState(profile).cookies.map((c) => c.name)).toEqual(["s3"]);
+	});
+
+	it("a mid-batch failure the probe verifies alive aborts and skips the saved-store write", async () => {
+		const profile = uniqueName("work");
+		const live = addLiveSession(profile);
+		live.cookieResult.cookies = [
+			jarCookie("a", "example.com"),
+			jarCookie("b", "example.com", "/sub"),
+		];
+		let clearCalls = 0;
+		live.clearCookies = vi.fn(
+			async (): Promise<ResultBase> => ({ success: ++clearCalls !== 2 }),
+		);
+		saveCookies(profile, [savedCookie("sid", "example.com")]);
+		const ctx = mockCtx();
+		await runCookiesSubcommand("forget example.com --confirm", ctx, profile);
+		const msg = lastNotify(ctx);
+		expect(msg).toContain(
+			`Removed 1 of 2 matched cookie(s) from the live jar for profile '${profile}' before the removal failed`,
+		);
+		expect(msg).toContain("Nothing was written to disk");
+		expect(msg).toContain("the next save or reload may restore them");
+		// The saved store keeps its matches — the partial removal is not
+		// persisted as if complete.
+		expect(readState(profile).cookies).toHaveLength(1);
+	});
+
+	it("a mid-batch failure the probe verifies dead proceeds to the disk path", async () => {
+		const profile = uniqueName("work");
+		const live = addLiveSession(profile);
+		live.cookieResult.cookies = [
+			jarCookie("a", "example.com"),
+			jarCookie("b", "example.com", "/sub"),
+		];
+		let clearCalls = 0;
+		live.clearCookies = vi.fn(
+			async (): Promise<ResultBase> => ({ success: ++clearCalls !== 2 }),
+		);
+		withProbe(
+			live,
+			(() => {
+				let calls = 0;
+				return () => ++calls === 1; // alive at dispatch, dead after the failure
+			})(),
+		);
+		saveCookies(profile, [savedCookie("sid", "example.com")]);
+		const ctx = mockCtx();
+		await runCookiesSubcommand("forget example.com --confirm", ctx, profile);
+		const msg = lastNotify(ctx);
+		expect(msg).toContain(
+			"Removed 1 of 2 matched cookie(s) from the live jar before the session died",
+		);
+		expect(msg).toContain("1 saved cookie(s) removed from disk");
+		// A dead context saves nothing — the disk write is the complete action.
+		expect(readState(profile).cookies).toHaveLength(0);
+	});
+
+	it("the no-argument form refuses with the usage line in non-TUI modes", async () => {
+		const ctx = mockCtx({ mode: "rpc" });
+		await runCookiesSubcommand("forget", ctx, undefined);
+		expect(lastNotify(ctx)).toContain("Usage: /web cookies forget <domain> [--confirm]");
+	});
+
+	it("the no-argument form opens the domain picker in the TUI and forgets the checked domains dot-blind", async () => {
+		const profile = uniqueName("work");
+		saveCookies(profile, [
+			savedCookie("a", "example.com"),
+			savedCookie("b", ".example.com"),
+			savedCookie("c", "api.example.com"),
+		]);
+		const { ctx, captured } = pickerCtx();
+		const pending = runCookiesSubcommand("forget", ctx, profile);
+		await vi.waitFor(() => expect(ctx.ui.custom).toHaveBeenCalled());
+		// One normalized domain bucket removes both dot-variants; the
+		// subdomain never cascades.
+		captured.done(["example.com"]);
+		await pending;
+		const msg = lastNotify(ctx);
+		expect(msg).toContain("Removed 2 cookie(s) for profile");
+		expect(msg).toContain("Domains: example.com");
+		expect(readState(profile).cookies.map((c) => c.domain)).toEqual([
+			"api.example.com",
+		]);
+	});
+
+	it("the unknown-subcommand usage line names the new subcommands", async () => {
+		const ctx = mockCtx();
+		await runCookiesSubcommand("bogus", ctx, undefined);
+		const msg = lastNotify(ctx);
+		expect(msg).toContain("remove <name> [--confirm]");
+		expect(msg).toContain("forget <domain> [--confirm]");
+	});
 });

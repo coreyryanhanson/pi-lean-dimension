@@ -30,9 +30,9 @@ import { captureWebHandler, mockCtx, mockPi } from "./helpers/mock-pi.js";
 // The destructive-write lifecycle (sweep → disk write) talks to real
 // plugins/sessions; mock it here — its own behavior is pinned in
 // cookies-command.test.ts through browser-cookies.
-vi.mock("../core/shared/live-jars.js", async (importOriginal) => {
+vi.mock("../core/live-jars.js", async (importOriginal) => {
 	const actual =
-		await importOriginal<typeof import("../core/shared/live-jars.js")>();
+		await importOriginal<typeof import("../core/live-jars.js")>();
 	return {
 		...actual,
 		sweepLiveJarsOnProfile: vi.fn(async () => ({
@@ -46,7 +46,7 @@ vi.mock("../core/shared/live-jars.js", async (importOriginal) => {
 		})),
 	};
 });
-import { clearProfileState, sweepLiveJarsOnProfile } from "../core/shared/live-jars.js";
+import { clearProfileState, sweepLiveJarsOnProfile } from "../core/live-jars.js";
 
 // ─── Helpers ─────────────────────────────────────────────────────
 

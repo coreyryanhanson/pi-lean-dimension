@@ -1,6 +1,7 @@
 /**
- * Cookie import — Netscape `cookies.txt` parsing and the shared
- * security-lift and paste-restore helpers for `/web cookies import [file]`.
+ * Cookie import/export — Netscape `cookies.txt` parsing and serialization,
+ * plus the shared security-lift and paste-restore helpers for
+ * `/web cookies import [file]` and `/web cookies export [file]`.
  *
  * All exports are pure logic (no I/O):
  *
@@ -8,6 +9,8 @@
  *   `StoredCookie[]`, skipping malformed lines with per-line reason codes
  *   (warn-and-import-the-rest; the only hard abort — zero importable
  *   cookies — is decided by the caller on `cookies.length === 0`).
+ * - `serializeCookiesTxt` is the inverse of the parser: cookies back out
+ *   to a Netscape cookies.txt export (for `/web cookies export`).
  * - `liftSecurityAttributes` is the single home for the security rule
  *   applied on both write paths (live-session sync and disk persist):
  *   on a lift-key collision, `httpOnly`/`secure` are upward-only and the
@@ -19,7 +22,8 @@
  */
 
 import type { Cookie } from "../plugin-api.js";
-import { cookieKey, type StoredCookie } from "./storage-state.js";
+import { compareCookies, cookieKey, normalizeDomain } from "./cookie.js";
+import type { StoredCookie } from "./storage-state.js";
 
 // ─── Constants ────────────────────────────────────────────────────────
 
@@ -225,6 +229,67 @@ export function parseCookiesTxt(
 	return { cookies: [...byKey.values()], skipped, expired, duplicates };
 }
 
+// ─── Serialization ───────────────────────────────────────────────────
+
+export interface SerializedCookiesTxt {
+	/** The Netscape cookies.txt text, header comment and trailing newline included. */
+	text: string;
+	/** Cookies omitted because the format cannot represent them: no domain, control characters in name, path or value, or an expiry past the engine cap. */
+	unrepresentable: number;
+}
+
+/**
+ * Serialize cookies to a Netscape cookies.txt export — the inverse of
+ * `parseCookiesTxt`, so an export re-imports into the same cookie set.
+ * `sameSite` has no field in the format and is dropped; on re-import the
+ * lift keeps an existing cookie's value from ever being lowered. Output
+ * order is the shared display order, matching `list` and the picker.
+ */
+export function serializeCookiesTxt(
+	cookies: ReadonlyArray<Cookie>,
+): SerializedCookiesTxt {
+	const lines = [
+		"# Netscape HTTP Cookie File",
+		"# This is a generated file! Do not edit.",
+		"",
+	];
+	let unrepresentable = 0;
+	for (const c of [...cookies].sort(compareCookies)) {
+		if (
+			c.domain === undefined ||
+			c.domain === "" ||
+			// Tab/newline would corrupt the TSV line; other control chars are
+			// engine-invalid anyway (parse rejects the same set).
+			CONTROL_CHARS_RE.test(c.name) ||
+			CONTROL_CHARS_RE.test(c.value) ||
+			(c.path !== undefined && CONTROL_CHARS_RE.test(c.path)) ||
+			// An expiry past the cap would parse back as engine-shape-skipped,
+			// silently losing the cookie on re-import.
+			(c.expires !== undefined && c.expires > MAX_COOKIE_EXPIRES)
+		) {
+			unrepresentable++;
+			continue;
+		}
+		// The subdomains flag is the leading dot: TRUE for a dotted domain,
+		// FALSE for a host-only one — the same authority parseCookiesTxt uses,
+		// so a round-trip preserves the dot variant (IP literals included).
+		const includeSubdomains = c.domain.toLowerCase().startsWith(".");
+		lines.push(
+			(c.httpOnly ? "#HttpOnly_" : "") +
+				[
+					c.domain.toLowerCase(),
+					includeSubdomains ? "TRUE" : "FALSE",
+					c.path || "/",
+					c.secure ? "TRUE" : "FALSE",
+					c.expires === undefined || c.expires <= 0 ? 0 : c.expires,
+					c.name,
+					c.value,
+				].join("\t"),
+		);
+	}
+	return { text: lines.join("\n") + "\n", unrepresentable };
+}
+
 // ─── Paste-mode tab restore ───────────────────────────────────────────
 
 type RestorePastedTabsResult = { ok: true; text: string } | { ok: false };
@@ -296,7 +361,7 @@ export function liftSecurityAttributes(
 	}): string =>
 		cookieKey({
 			name: c.name,
-			domain: (c.domain ?? "").replace(/^\./, ""),
+			domain: normalizeDomain(c.domain ?? ""),
 			path: c.path ?? "",
 		});
 

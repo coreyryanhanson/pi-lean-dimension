@@ -24,6 +24,7 @@ import { join, dirname } from "node:path";
 import { homedir } from "node:os";
 import { randomBytes } from "node:crypto";
 import { PORTAL_DATA_DIR } from "./paths.js";
+import { cookieKey, type CookieFilter } from "./cookie.js";
 
 // ─── Constants ────────────────────────────────────────────────────────
 
@@ -428,18 +429,6 @@ function writeStatePayload(
 }
 
 /**
- * Composite key identifying a unique cookie slot by name+domain+path.
- * The domain is lowercased — the one normalization the engines themselves
- * apply, so engine-written state (always lowercase) and hand-edited
- * uppercase-domain state merge into one slot instead of coexisting.
- * The leading dot is preserved: it is semantic (host-only vs domain-wide
- * scope), so dot-variant pairs are distinct cookies.
- */
-export function cookieKey(c: { name: string; domain: string; path: string }): string {
-	return `${c.name}|${c.domain.toLowerCase()}|${c.path}`;
-}
-
-/**
  * Merge two cookie arrays by `name+domain+path`, last-writer-wins.
  * `incoming` (the just-captured in-memory state) overrides `existing`
  * (the current on-disk state) on collision.
@@ -601,23 +590,34 @@ export type RemoveSavedCookiesResult =
  * @param maxSizeBytes - Size-warning threshold (default 10 MB); callers that
  *   honor `browser.maxStorageStateSize` pass the configured value, as
  *   `saveStorageState` callers do.
+ * @param filter - When given, remove only the cookies the predicate matches
+ *   (curated removal); the rest survive the read-replace-write. A filter
+ *   matching nothing skips the write entirely — a no-op removal must not
+ *   clobber a concurrent writer's unrelated saves. Without a filter the
+ *   whole cookie set is removed (the `clear` path).
  */
 export function removeSavedCookies(
 	profileName: string,
 	maxSizeBytes: number = DEFAULT_MAX_STORAGE_STATE_SIZE,
+	filter?: CookieFilter,
 ): RemoveSavedCookiesResult {
 	const path = profileFilePath(profileName);
 	const read = readStateFile(path);
 	if (read.status !== "ok") return { status: read.status };
 	const diskState = read.state;
 
-	const removed = diskState.cookies.length;
+	// No filter removes the whole set (the `clear` path); with a
+	// filter only the matched cookies leave the array.
+	const surviving = filter
+		? diskState.cookies.filter((c) => !filter(c))
+		: [];
+	const removed = diskState.cookies.length - surviving.length;
 	if (removed === 0) return { status: "ok", removed: 0 };
 
 	const payload: StorageStateFile = {
 		_piVersion: STORAGE_STATE_VERSION,
 		_savedAt: new Date().toISOString(),
-		cookies: [],
+		cookies: surviving,
 		// Origins pass through untouched (localStorage retention); a
 		// shape-invalid origins array reads as nothing so the write
 		// always lands a valid state.

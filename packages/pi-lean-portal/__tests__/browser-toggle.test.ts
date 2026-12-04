@@ -227,8 +227,8 @@ describe("/web cookies dispatch", () => {
 		vi.clearAllMocks();
 	});
 
-	// Behavior-unchanged pin: the existing literals keep working even though
-	// they now arrive case-preserved and are matched on a lowered kw local.
+	// The literals arrive case-preserved and are matched on a lowered kw
+	// local.
 	it("treats bare '', 'list', 'LIST' as the list alias — dispatched to the cookie handler, off the router", async () => {
 		const { getCookies } = (await import("../core/router.js")) as any;
 		for (const args of ["cookies", "cookies list", "cookies LIST"]) {

@@ -24,9 +24,12 @@ import { formatBytes } from "./core/shared/paths.js";
 import {
 	clearProfileState,
 	sweepLiveJarsOnProfile,
-	unreachableJarNotice,
 	type SweepResult,
-} from "./core/shared/live-jars.js";
+} from "./core/live-jars.js";
+import {
+	ALL_MODE_WRITE_HAZARD,
+	unreachableJarNotice,
+} from "./cookie-render.js";
 import { getConversationDefaultProfile } from "./core/shared/portal-state.js";
 
 /** Human-readable sweep summary for destructive profile commands. Cookies
@@ -56,11 +59,6 @@ function sweepSeverity(cleared: number, failed: number): "warning" | "info" {
 	return cleared > 0 || failed > 0 ? "warning" : "info";
 }
 
-/** Shared failure framing for a post-sweep "all"-mode write failure: the
- * live jars are already empty while disk still holds the cleared state. */
-const ALL_MODE_WRITE_HAZARD =
-	"   The live jars are already empty, but the saved state on disk remains — the next save may restore cookies and localStorage.";
-
 /** The `clear-all --confirm` execution: sweep + unlink each named profile's
  * saved state, then render one aggregated notice. */
 async function clearAllProfileStates(
@@ -86,7 +84,7 @@ async function clearAllProfileStates(
 			[
 				`Cleared ${profiles.length - failedWrites.length} of ${profiles.length} profile(s); some saved states could not be removed:`,
 				...failedWrites.map((f) => `  - ${f}`),
-				ALL_MODE_WRITE_HAZARD,
+				`   ${ALL_MODE_WRITE_HAZARD}`,
 				notice,
 			]
 				.filter(Boolean)
@@ -367,7 +365,7 @@ export async function handleProfileSubcommand(
 			ctx.ui.notify(
 				[
 					`Failed to clear profile '${name}' state: ${write.error}.`,
-					ALL_MODE_WRITE_HAZARD,
+					`   ${ALL_MODE_WRITE_HAZARD}`,
 					notice,
 				]
 					.filter(Boolean)

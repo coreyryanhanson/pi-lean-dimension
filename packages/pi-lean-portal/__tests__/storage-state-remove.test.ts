@@ -12,8 +12,10 @@ vi.mock("node:fs", async (importOriginal) => {
 	const actual = await importOriginal<typeof import("node:fs")>();
 	return {
 		...actual,
-		renameSync: () => {
-			throw new Error("simulated rename failure");
+		renameSync: (...args: Parameters<typeof actual.renameSync>) => {
+			renameCalls++;
+			if (failRename) throw new Error("simulated rename failure");
+			return actual.renameSync(...args);
 		},
 		unlinkSync: (...args: Parameters<typeof actual.unlinkSync>) => {
 			if (failUnlink) throw new Error("simulated unlink failure");
@@ -23,6 +25,10 @@ vi.mock("node:fs", async (importOriginal) => {
 });
 
 let failUnlink = false;
+let failRename = false;
+/** renameSync call count — atomicWriteFileSync is its only caller, so this
+ * observes whether a removal wrote anything. */
+let renameCalls = 0;
 
 import {
 	profileDir,
@@ -49,6 +55,7 @@ describe("removeSavedCookies() write failure", () => {
 	const testProfile = uniqueName("_test_remove_fail");
 
 	beforeAll(() => {
+		failRename = true;
 		mkdirSync(profileDir(testProfile), { recursive: true, mode: 0o700 });
 		writeFileSync(
 			profileFilePath(testProfile),
@@ -63,6 +70,7 @@ describe("removeSavedCookies() write failure", () => {
 	});
 
 	afterAll(() => {
+		failRename = false;
 		rmSync(profileDir(testProfile), { recursive: true, force: true });
 	});
 
@@ -81,6 +89,98 @@ describe("removeSavedCookies() write failure", () => {
 			JSON.parse(readFileSync(profileFilePath(testProfile), "utf-8"))
 				.cookies,
 		).toHaveLength(1);
+	});
+});
+
+describe("removeSavedCookies() with a filter", () => {
+	/** Cookie fixture varying name/domain/path; other fields fixed. */
+	function mkCookie(name: string, domain: string, path = "/") {
+		return { ...TEST_COOKIE, name, domain, path };
+	}
+
+	function seedState(
+		profile: string,
+		cookies: Array<ReturnType<typeof mkCookie>>,
+	): void {
+		mkdirSync(profileDir(profile), { recursive: true, mode: 0o700 });
+		writeFileSync(
+			profileFilePath(profile),
+			JSON.stringify({
+				_piVersion: 1,
+				_savedAt: new Date().toISOString(),
+				cookies,
+				origins: [
+					{ origin: "https://example.com", localStorage: [{ name: "k", value: "v" }] },
+				],
+			}),
+			"utf-8",
+		);
+	}
+
+	beforeEach(() => {
+		failRename = false;
+		renameCalls = 0;
+	});
+
+	it("removes only the matching subset and keeps the rest", () => {
+		const profile = uniqueName("_test_remove_filter");
+		seedState(profile, [
+			mkCookie("sid", "example.com"),
+			mkCookie("other", "example.com"),
+			mkCookie("sid", "other.com"),
+		]);
+
+		const result = removeSavedCookies(
+			profile,
+			undefined,
+			(c) => c.name === "sid" && c.domain === "example.com",
+		);
+
+		expect(result).toEqual({ status: "ok", removed: 1 });
+		const state = JSON.parse(readFileSync(profileFilePath(profile), "utf-8"));
+		expect(state.cookies).toEqual([
+			mkCookie("other", "example.com"),
+			mkCookie("sid", "other.com"),
+		]);
+		// Origins (localStorage) pass through untouched.
+		expect(state.origins).toHaveLength(1);
+	});
+
+	it("a filter matching nothing skips the write entirely", () => {
+		const profile = uniqueName("_test_remove_filter");
+		seedState(profile, [mkCookie("a", "example.com")]);
+		const before = readFileSync(profileFilePath(profile), "utf-8");
+
+		const result = removeSavedCookies(profile, undefined, () => false);
+
+		expect(result).toEqual({ status: "ok", removed: 0 });
+		// A no-op removal must not rewrite the file — a concurrent writer's
+		// unrelated saves must survive the no-op.
+		expect(renameCalls).toBe(0);
+		expect(readFileSync(profileFilePath(profile), "utf-8")).toBe(before);
+	});
+
+	it("corrupt saved state refuses untouched", () => {
+		const profile = uniqueName("_test_remove_filter");
+		mkdirSync(profileDir(profile), { recursive: true, mode: 0o700 });
+		writeFileSync(profileFilePath(profile), "{not json", "utf-8");
+
+		const result = removeSavedCookies(profile, undefined, () => true);
+
+		expect(result).toEqual({ status: "corrupt" });
+		expect(readFileSync(profileFilePath(profile), "utf-8")).toBe("{not json");
+	});
+
+	it("the filterless path removes the whole set, as clear uses it", () => {
+		const profile = uniqueName("_test_remove_filter");
+		seedState(profile, [mkCookie("a", "example.com"), mkCookie("b", "other.com")]);
+
+		const result = removeSavedCookies(profile);
+
+		expect(result).toEqual({ status: "ok", removed: 2 });
+		expect(
+			JSON.parse(readFileSync(profileFilePath(profile), "utf-8")).cookies,
+		).toHaveLength(0);
 	});
 });
 

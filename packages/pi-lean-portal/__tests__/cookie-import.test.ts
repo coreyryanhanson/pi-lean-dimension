@@ -1,5 +1,5 @@
 /**
- * Cookie-import module tests — covers both exports of
+ * Cookie-import module tests — covers the four exports of
  * `core/shared/cookie-import.ts` (pure logic, no I/O, no browser).
  *
  * - parseCookiesTxt() — happy path, #HttpOnly_ prefix, comments, session
@@ -9,10 +9,15 @@
  * - liftSecurityAttributes() — never-lowered security attributes on
  *   dot-blind lift-key collisions, sameSite preservation + fallback,
  *   fresh keys untouched, post-lift __Secure-/__Host- prefix gate
+ * - restorePastedTabs() — paste-mode tab expansion
+ * - serializeCookiesTxt() — Netscape line rendering, shared display
+ *   order, unrepresentable-cookie counting, round-trip through
+ *   parseCookiesTxt
  */
 
 import { describe, it, expect } from "vitest";
-import { parseCookiesTxt, liftSecurityAttributes, restorePastedTabs } from "../core/shared/cookie-import.js";
+import { parseCookiesTxt, liftSecurityAttributes, restorePastedTabs, serializeCookiesTxt } from "../core/shared/cookie-import.js";
+import type { Cookie } from "../core/plugin-api.js";
 import type { StoredCookie } from "../core/shared/storage-state.js";
 
 // Fixed clock so expiry assertions are exact (unix seconds).
@@ -427,5 +432,54 @@ describe("liftSecurityAttributes", () => {
 		expect(repaired.rejectedKeys).toHaveLength(0);
 		expect(repaired.collidedKeys).toHaveLength(1);
 		expect(repaired.cookies[0]?.secure).toBe(true);
+	});
+});
+
+describe("serializeCookiesTxt", () => {
+	it("round-trips through parseCookiesTxt field-for-field", () => {
+		const cookies: Cookie[] = [
+			{ name: "sessionid", value: "abc123", domain: ".example.com", path: "/", expires: FUTURE, httpOnly: true, secure: true },
+			{ name: "host-only", value: "plain", domain: "example.org", path: "/login", expires: -1, secure: false },
+		];
+		const { text, unrepresentable } = serializeCookiesTxt(cookies);
+		expect(unrepresentable).toBe(0);
+		expect(text).toContain("#HttpOnly_.example.com\tTRUE\t/\tTRUE\t" + FUTURE + "\tsessionid\tabc123");
+		const parsed = parseCookiesTxt(text, NOW);
+		expect(parsed.skipped).toEqual([]);
+		expect(parsed.cookies).toHaveLength(2);
+		const byName = Object.fromEntries(parsed.cookies.map((c) => [c.name, c]));
+		// Dot variant, booleans, expiry and the session marker all survive.
+		expect(byName["sessionid"]).toMatchObject({ domain: ".example.com", path: "/", expires: FUTURE, httpOnly: true, secure: true, value: "abc123" });
+		expect(byName["host-only"]).toMatchObject({ domain: "example.org", path: "/login", expires: -1, httpOnly: false, secure: false, value: "plain" });
+	});
+
+	it("emits lines in the shared display order and no trailing blank-data lines", () => {
+		const cookies: Cookie[] = [
+			{ name: "b", value: "2", domain: "example.org", path: "/" },
+			{ name: "a", value: "1", domain: ".example.com", path: "/" },
+			{ name: "a", value: "0", domain: "example.com", path: "/x" },
+		];
+		const { text } = serializeCookiesTxt(cookies);
+		const dataLines = text.split("\n").filter((l) => l && !l.startsWith("#"));
+		expect(dataLines).toHaveLength(3);
+		expect(dataLines[0]).toContain("\ta\t");
+		expect(dataLines[1]).toContain("\ta\t");
+		expect(dataLines[2]).toContain("\tb\t");
+		// Dot-blind domain bucket: .example.com before example.org; same
+		// domain sorted by name then path.
+		expect(dataLines[0]!.startsWith(".example.com")).toBe(true);
+	});
+
+	it("counts cookies the format cannot represent", () => {
+		const cookies: Cookie[] = [
+			{ name: "no-domain", value: "v" },
+			{ name: "tab\tname", value: "v", domain: "example.com", path: "/" },
+			{ name: "ok", value: "v", domain: "example.com", path: "/", expires: 253402300800 },
+			{ name: "kept", value: "v", domain: "example.com", path: "/" },
+		];
+		const { text, unrepresentable } = serializeCookiesTxt(cookies);
+		expect(unrepresentable).toBe(3);
+		expect(text).toContain("\tkept\tv");
+		expect(text).not.toContain("no-domain");
 	});
 });

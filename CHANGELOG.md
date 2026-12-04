@@ -4,6 +4,15 @@
 
 ### Added
 
+- **`pi-lean-portal` — `/web cookies export [file]`** — the inverse of
+  import: writes the target profile's cookies — the live jar when this
+  session runs on it, else the saved state — back out as a Netscape
+  `cookies.txt` file in the same format import reads, so an export
+  re-imports into the same cookie set (`sameSite` is dropped). With no
+  file argument the text renders in a notify block for copy-out; with
+  one, the path follows import's rules and an existing file is refused.
+  Export only reads; nothing is persisted.
+
 - **`pi-lean-host` — first-class byte downloads (`download: true` +
   `saveTo`)** — a guide flags a `restGet` op `download: true` (exclusive
   with the JSON-shaped surfaces), the caller passes `saveTo` (honored on
@@ -32,6 +41,14 @@
   dialog accepts the pasted export under the same policy. Matching live
   sessions are synced best-effort — the open page picks up the cookies on
   its next reload/navigate.
+- **`pi-lean-portal` — `/web cookies remove|forget`** — curate the target
+  profile's cookies: `remove <name>` deletes every case-sensitive name
+  match, `forget <domain>` deletes every domain match (`example.com` and
+  `.example.com` are one bucket; subdomains never cascade). Multi-matches
+  disambiguate through a TUI multi-select picker; the no-argument forms
+  open it directly. Removals sweep matching live sessions best-effort
+  and persist; corrupt saved state is reported, never repaired
+  (`clear` repairs).
 - **`pi-lean-portal` — `/web profile delete <name>`** — removes a named profile's
   directory including any saved state. Refuses `_session-*` names (use
   `/web profile prune`), no-ops when the profile doesn't exist, and resets the
@@ -69,6 +86,15 @@
   detection line.
 
 ### Changed
+
+- **`pi-lean-portal` — `/web cookies list` renders as a sorted table** —
+  one line per cookie (Name / Value / Domain / Path / Expires / Flags,
+  column widths fitted per listing) instead of the four-line card per
+  cookie, and cookies sort by domain ignoring the leading dot, then
+  name, then path (the curation pickers' order) in both the live-jar
+  and saved-state views, so the two views of one profile line up for
+  comparison. Values truncate at 40 chars and expiry shows the date
+  only — full values and epochs live in `/web cookies export`.
 
 - **Breaking (plugin interface):** `BrowserPlugin.hasLiveContext(taskId)`
   is now required — the synchronous probe cookie commands use to verify a
@@ -194,6 +220,19 @@
   `ImportError` — update to the current template.
 
 ### Fixed
+
+- **`pi-lean-portal` — none-mode `list`/`clear` no longer misreport a failed
+  live call** — when a live none-mode jar exists but the call fails on a
+  verified-alive context, the command reports the failure (with the recovery
+  remedy) instead of falling through to "there is no saved state to
+  list/clear"; verified-dead falls through to the refusal.
+
+- **`pi-lean-portal` — `clearCookies` with an empty-string filter value** —
+  the truthiness spread dropped `{ name: "" }` (and likewise for
+  `domain`/`path`), widening a targeted removal to every cookie on the
+  context; filter values are now forwarded on presence, matching
+  Playwright's exact-match contract, in the Node backends and the Python
+  adapter.
 
 - **`pi-lean-host` — 429 backoff honors the call's timeout contract** — a
   server-supplied `Retry-After` is now clamped at 60s (previously a broken

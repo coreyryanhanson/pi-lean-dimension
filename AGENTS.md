@@ -90,7 +90,7 @@ Portal dispatches through a `PluginRegistry` + typed `BrowserPlugin` interface; 
 
 ### Registered Commands
 
-**Portal:** `/web on|off|learn|install|cookies|profile|status` — `/web on` (browsing only), `/web off` (all disabled), `/web learn` (browsing + guide-saving via web-learn), `/web install` (browser binaries via the bundled playwright CLI; `chromium|firefox` for a single engine, dialog in TUI, manual command printed elsewhere), `/web cookies list|clear|import [file]` (inspect/clear the resolved target profile's cookies — live jar when this conversation's session runs on it, saved state on disk otherwise; import a Netscape cookies.txt file into the resolved target profile — no file opens a TUI-only paste dialog), `/web profile` (list/create/delete/clear saved profiles), `/web status` (backends + browsers + sessions + profiles), `/web` (show current state). `/web on|off|learn` co-activate search when `pi-lean-search` is installed.
+**Portal:** `/web on|off|learn|install|cookies|profile|status` — `/web on` (browsing only), `/web off` (all disabled), `/web learn` (browsing + guide-saving via web-learn), `/web install` (browser binaries via the bundled playwright CLI; `chromium|firefox` for a single engine, dialog in TUI, manual command printed elsewhere), `/web cookies list|clear|import [file]|export [file]|remove|forget` (inspect/clear/curate the resolved target profile's cookies — live jar when this conversation's session runs on it, saved state on disk otherwise; import a Netscape cookies.txt file into the resolved target profile — no file opens a TUI-only paste dialog; export the target's cookies back out as a Netscape cookies.txt file, or render the text with no file argument; `remove`/`forget` curate individual cookies or whole dot-blind domains, via TUI multi-select pickers with no argument or `remove <name>`/`forget <domain> --confirm`), `/web profile` (list/create/delete/clear saved profiles), `/web status` (backends + browsers + sessions + profiles), `/web` (show current state). `/web on|off|learn` co-activate search when `pi-lean-search` is installed.
 
 **Search:** `/searxng-status` — test the full SearXNG search pipeline and update the status bar glyph.
 
@@ -117,7 +117,7 @@ Co-activation with `web-search` is **portal-owned**: each `/web on|off|learn` ha
 
 | Category | Location | Files (~) | Tests (~) | Requires browser? |
 |----------|----------|-----------|-----------|-------------------|
-| Portal structural | `pi-lean-portal/__tests__/` + package root (`ship-manifest`) | 36 | ~875 | No |
+| Portal structural | `pi-lean-portal/__tests__/` + package root (`ship-manifest`) | 38 | ~875 | No |
 | Python bridge unit | `pi-lean-portal/backends/python-base/tests/` | 7 | 264 | No (pytest only) |
 | Portal contract/backend | `pi-lean-portal/__tests__/` | 10 | varies | Per-backend (auto-skip) |
 | MiniWoB behavioral | `bench/miniwob/suites/` | 8 | 130 tasks × 4 + user-backends + smoke* | Chromium + Firefox + Python + MiniWoB content |

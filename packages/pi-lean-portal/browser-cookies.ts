@@ -1,31 +1,61 @@
 /**
  * Browser Cookies management.
  *
- * Provides the `/web cookies` subcommand handler: inspecting, clearing, and
- * importing session cookies against a single resolved target profile (the
- * conversation default, else the settings default) — the live jar when this
- * conversation's own session runs on the target, the profile's saved state
- * on disk otherwise. Import reads a Netscape cookies.txt export (from a file
- * path, or pasted into a TUI editor dialog when the argument is omitted).
- * Live calls go straight to the owning plugin — never through the router,
- * whose session resolution would auto-create and navigate — so a cookie
- * command cannot launch a browser by construction.
+ * Provides the `/web cookies` subcommand handler: inspecting, clearing,
+ * curating, and importing session cookies against a single resolved target
+ * profile (the conversation default, else the settings default) — the live
+ * jar when this conversation's own session runs on the target, the profile's
+ * saved state on disk otherwise. `remove`/`forget` curate the target's
+ * cookies by name / dot-blind domain; import reads a Netscape cookies.txt
+ * export (from a file path, or pasted into a TUI editor dialog when the
+ * argument is omitted); export writes the target's cookies back out as a
+ * Netscape cookies.txt file (or renders the text without a file
+ * argument). Live calls go straight to the owning plugin — never
+ * through the router, whose session resolution would auto-create and
+ * navigate — so a cookie command cannot launch a browser by construction.
  */
 
 import type { ExtensionContext } from "@earendil-works/pi-coding-agent";
-import { join, resolve } from "node:path";
-import { homedir } from "node:os";
-import { readFileSync, statSync, type Stats } from "node:fs";
-import type { BrowserPlugin, Cookie } from "./core/plugin-api.js";
+import { writeFileSync } from "node:fs";
+import type {
+	BrowserPlugin,
+	Cookie,
+} from "./core/plugin-api.js";
+import {
+	cappedList,
+	curateGate,
+	domainFilter,
+	liveFailureNotice,
+	nameFilter,
+	splitConfirm,
+	sweepOutcomeLines,
+} from "./cookie-curate.js";
+import { pickCuratedCookies } from "./cookie-picker.js";
+import { normalizeDomain, type CookieFilter } from "./core/shared/cookie.js";
+import {
+	CLEAR_REVIVAL_HAZARD,
+	CURATED_REVIVAL_HAZARD,
+	degradeNotice,
+	formatLiveList,
+	noneModeRefusal,
+	NONE_MODE_PERSISTENCE,
+	renderSavedCookies,
+	savedCorruptNotice,
+	unreachableJarNotice,
+} from "./cookie-render.js";
+import { errMessage } from "./core/shared/errors.js";
+import {
+	readFileSource,
+	readPasteSource,
+	resolveInputPath,
+} from "./core/shared/cookie-source.js";
 import { loadFullConfig } from "./core/plugin-config.js";
 import { taskId } from "./core/shared/task-id.js";
 import { sessionManager } from "./core/shared/session-manager.js";
 import {
 	liftSecurityAttributes,
-	MAX_COOKIE_IMPORT_BYTES,
-	MAX_COOKIE_IMPORT_MB,
 	parseCookiesTxt,
-	restorePastedTabs,
+	serializeCookiesTxt,
 } from "./core/shared/cookie-import.js";
 import {
 	gatherProfileTiers,
@@ -34,23 +64,20 @@ import {
 	type UnresolvableSessionPolicy,
 } from "./core/profile-resolution.js";
 import {
+	classifyLiveFailure,
 	clearProfileState,
 	forEachLiveSession,
 	resolveLiveJar,
+	sweepFilteredJar,
 	stillOnProfile,
-	unreachableJarNotice,
-} from "./core/shared/live-jars.js";
+	type LiveFailureClass,
+} from "./core/live-jars.js";
 import {
 	getProfileLabel,
-	isSessionProfile,
 	probeStorageState,
 	readProfileState,
 	saveStorageState,
 } from "./core/shared/storage-state.js";
-
-function errMessage(err: unknown): string {
-	return err instanceof Error ? err.message : String(err);
-}
 
 // ─── Handler ─────────────────────────────────────────────────────
 
@@ -69,7 +96,10 @@ export async function handleCookiesSubcommand(
 	const kw = sub.toLowerCase();
 	if (kw === "" || kw === "list") {
 		await listCookies(ctx);
-	} else if (kw === "clear" || kw === "clear --confirm") {
+	} else if (/^clear(\s+--confirm)?$/.test(kw)) {
+		// Whitespace-normalized to match remove/forget's `\s+--confirm` —
+		// but only here: import/export payloads are file paths, whose inner
+		// whitespace must stay verbatim.
 		if (kw === "clear") {
 			// The pre-confirm warning names the resolved target — the same
 			// profile the confirmed clear will act on.
@@ -91,6 +121,15 @@ export async function handleCookiesSubcommand(
 			return;
 		}
 		await clearSavedCookies(ctx);
+	} else if (kw === "remove" || kw.startsWith("remove ")) {
+		await curateCookies("remove", sub.slice("remove".length).trim(), ctx);
+	} else if (kw === "forget" || kw.startsWith("forget ")) {
+		await curateCookies("forget", sub.slice("forget".length).trim(), ctx);
+	} else if (kw === "export" || kw.startsWith("export ")) {
+		// The whole remainder after the verb is the file path (optional) —
+		// the same no-quoting-needed rule as import.
+		const arg = sub === "export" ? "" : sub.slice("export ".length).trim();
+		await exportCookies(arg, ctx);
 	} else if (kw === "import" || kw.startsWith("import ")) {
 		// The whole remainder after the verb is the file path — profile names
 		// can never contain spaces but file paths can, so no quoting is needed.
@@ -101,7 +140,7 @@ export async function handleCookiesSubcommand(
 		// when a non-Netscape exporter ships.
 		ctx.ui.notify(
 			`Unknown cookies sub-command: "${sub}". ` +
-				`Usage: /web cookies [list|clear [--confirm]|import [file]]`,
+				`Usage: /web cookies [list|clear [--confirm]|import [file]|export [file]|remove <name> [--confirm]|forget <domain> [--confirm]]`,
 			"warning",
 		);
 	}
@@ -137,7 +176,7 @@ type LiveDispatch =
 
 /**
  * Live-vs-disk dispatch for a cookie subcommand: the shared `resolveLiveJar`
- * gate (core/shared/live-jars.ts) decides whether this conversation's own
+ * gate (core/live-jars.ts) decides whether this conversation's own
  * session may be acted on live. `target === undefined` is the none target,
  * matched by a deleted profileName — never the mode word.
  *
@@ -153,184 +192,221 @@ function liveDispatch(tid: string, target: string | undefined): LiveDispatch {
 	return { live: false, crashedMatch: false };
 }
 
-/** Per-cookie render lines shared by the live-jar and saved-state lists. */
-function cookieLines(cookies: Cookie[]): string[] {
-	const lines: string[] = [];
-	for (const c of cookies) {
-		const flags = [
-			c.httpOnly ? "HttpOnly" : "",
-			c.secure ? "Secure" : "",
-			c.sameSite || "",
-		]
-			.filter(Boolean)
-			.join(" ");
-		const expires =
-			c.expires && c.expires > 0
-				? new Date(c.expires * 1000).toISOString()
-				: "Session";
-		lines.push(
-			`  ${c.name}=${c.value.slice(0, 80)}${c.value.length > 80 ? "…" : ""}`,
-		);
-		lines.push(`    Domain: ${c.domain ?? "?"}  Path: ${c.path ?? "/"}`);
-		lines.push(`    Expires: ${expires}  ${flags}`.trimEnd());
-		lines.push("");
+/** One attempt to read a session's live jar: the jar on success, otherwise
+ * the failure classified by re-running the liveness probe — `verified-alive`
+ * (transient; each caller applies its own policy) or `verified-dead`
+ * (proceed to the disk path). Shared by every live-jar read in this file so
+ * the classification cannot drift between them. */
+type LiveJarRead =
+	| { ok: true; cookies: Cookie[] }
+	| { ok: false; outcome: LiveFailureClass; error: string };
+
+async function readLiveJar(
+	plugin: BrowserPlugin,
+	tid: string,
+): Promise<LiveJarRead> {
+	try {
+		const result = await plugin.getCookies(tid);
+		if (result.success) return { ok: true, cookies: result.cookies };
+		return {
+			ok: false,
+			outcome: classifyLiveFailure(plugin, tid),
+			error: result.error ?? "unknown error",
+		};
+	} catch (err) {
+		return {
+			ok: false,
+			outcome: classifyLiveFailure(plugin, tid),
+			error: errMessage(err),
+		};
 	}
-	return lines;
 }
 
-/** The live-jar list render. A target with a label (named or session)
- * names the profile it acted on; the none-mode call site omits it — there
- * the ephemeral jar really is the current session's. */
-function formatLiveList(cookies: Cookie[], label?: string): string {
-	if (cookies.length === 0) {
-		return label
-			? `No live cookies for profile '${label}'.`
-			: "No cookies found for the current session.";
+/** One read of the target's cookie set, shared by `list` and `export`:
+ * the live jar when this conversation's own session runs on the target,
+ * the profile's saved state on disk otherwise. The saved variants carry
+ * the store's rows from the single disk read, so the two commands render
+ * one classification. The none-mode live jar is served (with nothing
+ * persisted); without one, none mode refuses. */
+type CookieView =
+	| { kind: "live"; cookies: Cookie[]; label: string | undefined; prefix: string; degraded: boolean }
+	| { kind: "saved"; profileName: string; cookies: Cookie[]; label: string; crashedMatch: boolean }
+	| { kind: "saved-corrupt"; label: string }
+	| { kind: "none-refusal"; prefix: string }
+	| { kind: "live-failure"; message: string }
+	| { kind: "refusal"; error: string };
+
+async function readCookieView(ctx: ExtensionContext): Promise<CookieView> {
+	const tid = taskId(ctx);
+	const target = resolveCookieTarget(ctx, "fallback-none");
+	if (target.kind === "refusal") return { kind: "refusal", error: target.error };
+	if (target.kind === "none") {
+		// None target — degraded or deliberate. A live none-mode session's
+		// ephemeral jar is served (with nothing persisted); a failed read
+		// on a verified-alive context reports the failure instead of
+		// pretending nothing exists; otherwise the command refuses.
+		const prefix = target.degraded ? `${degradeNotice()}\n` : "";
+		const dispatch = liveDispatch(tid, undefined);
+		if (dispatch.live) {
+			const read = await readLiveJar(dispatch.plugin, tid);
+			if (read.ok)
+				return { kind: "live", cookies: read.cookies, label: undefined, prefix, degraded: target.degraded };
+			if (read.outcome === "verified-alive")
+				return {
+					kind: "live-failure",
+					message:
+						prefix +
+						liveFailureNotice("read", "the live session's cookies", read.error),
+				};
+		}
+		return { kind: "none-refusal", prefix };
 	}
-	const header = label
-		? `Live cookies for profile '${label}' — ${cookies.length} cookie(s):`
-		: `Found ${cookies.length} cookie(s):`;
-	return [header, "", ...cookieLines(cookies)].join("\n");
+	const label = getProfileLabel(target.profileName);
+	const dispatch = liveDispatch(tid, target.profileName);
+	if (dispatch.live) {
+		const read = await readLiveJar(dispatch.plugin, tid);
+		if (read.ok)
+			return { kind: "live", cookies: read.cookies, label, prefix: "", degraded: false };
+		// A read cannot create the write hazard, so the failure
+		// classification is not consulted — degrade to the saved state.
+	}
+	// One saved-state read supplies both the corruption signal and the rows.
+	const storeRead = readProfileState(target.profileName);
+	if (storeRead.status === "corrupt") return { kind: "saved-corrupt", label };
+	return {
+		kind: "saved",
+		profileName: target.profileName,
+		cookies: storeRead.status === "ok" ? storeRead.state.cookies : [],
+		label,
+		crashedMatch: dispatch.live ? false : dispatch.crashedMatch,
+	};
 }
 
-/** The none-mode refusal shared by list/clear: nothing is persisted in
- * none mode, so with no live session there is no disk target to answer
- * from. */
-function noneModeRefusal(verb: string): string {
-	return (
-		`Profile mode is 'none' (no persistence) — there is no saved state to ${verb}. ` +
-		"Set a profile first: /web profile <name>, or /web profile session."
-	);
-}
-
-/** The unresolvable-session degrade notice. The resolver's own console.warn
- * is stderr-only and invisible in the TUI, so the handler emits this line
- * itself: the merged default was the session mode but the pi session id was
- * missing, so the target degraded to none. */
-function degradeNotice(): string {
-	return (
-		"⚠ No pi session id — the 'session' target degraded to none (nothing persists). " +
-		"Set a named profile: /web profile <name>."
-	);
-}
-
-/** Render the target profile's saved cookie store from disk under the
- * saved-state label naming the profile and the staleness warning. A missing
- * file lists as empty; a corrupt one warns and shows nothing. */
-function renderSavedCookies(
+/** The head outcomes shared by the read-path subcommands — target
+ * refusal, none-mode refusal, live read failure. Notifies and returns
+ * true when the view was one of them (consumed). */
+function renderHeadOutcome(
 	ctx: ExtensionContext,
-	profileName: string,
-	label: string,
-	crashedMatch: boolean,
-): void {
-	const read = readProfileState(profileName);
-	if (read.status === "corrupt") {
+	view: CookieView,
+	verb: string,
+): view is Extract<
+	CookieView,
+	{ kind: "refusal" | "none-refusal" | "live-failure" }
+> {
+	if (view.kind === "refusal") {
+		ctx.ui.notify(view.error, "warning");
+		return true;
+	}
+	if (view.kind === "none-refusal") {
+		ctx.ui.notify(view.prefix + noneModeRefusal(verb), "warning");
+		return true;
+	}
+	if (view.kind === "live-failure") {
+		ctx.ui.notify(view.message, "warning");
+		return true;
+	}
+	return false;
+}
+
+/** The `list` subcommand: render the target profile's cookies — the live
+ * jar when this conversation's own session runs on the target, otherwise
+ * the profile's saved state on disk under the saved-state label. The
+ * target is the chosen profile (conversation default > settings default);
+ * session state never overrides it, so a session on another profile is
+ * never read. A failed live read degrades to the labeled saved state with
+ * no refusal — a read cannot create the write hazard, and a labeled,
+ * possibly-stale answer touches nothing. */
+async function listCookies(ctx: ExtensionContext): Promise<void> {
+	const view = await readCookieView(ctx);
+	if (renderHeadOutcome(ctx, view, "list")) return;
+	if (view.kind === "saved") {
+		renderSavedCookies(ctx, view.profileName, view.cookies, view.label, view.crashedMatch);
+		return;
+	}
+	if (view.kind === "saved-corrupt") {
+		ctx.ui.notify(savedCorruptNotice(view.label, "showing"), "warning");
+		return;
+	}
+	ctx.ui.notify(
+		view.prefix + formatLiveList(view.cookies, view.label),
+		view.degraded ? "warning" : "info",
+	);
+}
+
+/**
+ * The `export [file]` subcommand: write the target's cookies as a Netscape
+ * cookies.txt export — the same read path as `list` (the live jar when this
+ * conversation's own session runs on the target, else the saved state on
+ * disk; a failed live read degrades to the saved state). Without a file
+ * argument the text renders in a notify block for copy-out. `sameSite` has
+ * no field in the format and is dropped. Nothing is persisted to the
+ * profile — export only reads.
+ */
+async function exportCookies(arg: string, ctx: ExtensionContext): Promise<void> {
+	const view = await readCookieView(ctx);
+	if (renderHeadOutcome(ctx, view, "export from")) return;
+	if (view.kind === "saved-corrupt") {
+		ctx.ui.notify(savedCorruptNotice(view.label, "exporting"), "warning");
+		return;
+	}
+	let cookies: Cookie[];
+	let subject: string;
+	// The degrade notice rides the live view only — a saved target cannot
+	// be degraded (a degraded `session` target resolves to none mode).
+	let prefix = "";
+	let severity: "info" | "warning" = "info";
+	if (view.kind === "saved") {
+		cookies = view.cookies;
+		subject = `saved cookies for profile '${view.label}' (read from disk)`;
+	} else {
+		cookies = view.cookies;
+		subject = view.label
+			? `live cookies for profile '${view.label}'`
+			: "the live session's cookies";
+		prefix = view.prefix;
+		severity = view.degraded ? "warning" : "info";
+	}
+	const { text, unrepresentable } = serializeCookiesTxt(cookies);
+	if (unrepresentable > 0) severity = "warning";
+	const omitted =
+		unrepresentable > 0
+			? `\n⚠ ${unrepresentable} cookie(s) could not be represented in cookies.txt and were omitted.`
+			: "";
+	if (arg === "") {
+		// No file argument — render the cookies.txt text for copy-out.
+		ctx.ui.notify(prefix + `Netscape cookies.txt export of ${subject}:${omitted}\n\n${text}`, severity);
+		return;
+	}
+	const filePath = resolveInputPath(arg, ctx.cwd);
+	try {
+		// Cookies are credentials — the export is never world-readable.
+		// `wx` refuses atomically when the path exists — no overwrite race.
+		writeFileSync(filePath, text, {
+			encoding: "utf-8",
+			mode: 0o600,
+			flag: "wx",
+		});
+	} catch (err) {
+		if ((err as NodeJS.ErrnoException).code === "EEXIST") {
+			ctx.ui.notify(
+				`Refusing to overwrite '${arg}' — choose a path that does not exist yet. Nothing was written.`,
+				"warning",
+			);
+			return;
+		}
 		ctx.ui.notify(
-			`Saved state for profile '${label}' is unreadable (corrupt or not valid storage state) — showing nothing.`,
+			`Failed to write '${arg}': ${errMessage(err)}. Nothing was written.`,
 			"warning",
 		);
 		return;
 	}
-	const cookies = read.status === "ok" ? read.state.cookies : [];
-	const lines = [
-		`Saved cookies for profile '${label}' (read from disk — values may be stale).`,
-	];
-	if (isSessionProfile(profileName)) {
-		// Session jars are conversation-scoped: never imply they stay
-		// reachable past this conversation.
-		lines.push(
-			"   This session jar is conversation-scoped — it goes stale when the conversation ends and is swept only by /web profile prune.",
-		);
-	}
-	if (crashedMatch) {
-		lines.push(
-			"   The session on this profile has crashed — recovery reloads this saved state.",
-		);
-	}
-	if (cookies.length === 0) {
-		lines.push("   No saved cookies.");
-	} else {
-		lines.push("", ...cookieLines(cookies));
-	}
-	ctx.ui.notify(lines.join("\n"), "info");
-}
-
-/**
- * The `list` subcommand: render the target profile's cookies — the live jar
- * when this conversation's own session runs on the target, otherwise the
- * profile's saved state on disk under the saved-state label. The target is
- * the chosen profile (conversation default > settings default); session
- * state never overrides it, so a session on another profile is never read.
- * A failed live read degrades to the labeled saved state with no follow-up
- * probe and no refusal — a read cannot create the write hazard failure
- * classification guards, and a labeled, possibly-stale answer touches
- * nothing.
- */
-async function listCookies(ctx: ExtensionContext): Promise<void> {
-	const tid = taskId(ctx);
-	const target = resolveCookieTarget(ctx, "fallback-none");
-	if (target.kind === "refusal") {
-		ctx.ui.notify(target.error, "warning");
-		return;
-	}
-	if (target.kind === "none") {
-		// None target — degraded or deliberate. A live none-mode session's
-		// ephemeral jar is served (with nothing persisted); otherwise the
-		// command refuses.
-		const prefix = target.degraded ? `${degradeNotice()}\n` : "";
-		const dispatch = liveDispatch(tid, undefined);
-		if (dispatch.live) {
-			try {
-				const result = await dispatch.plugin.getCookies(tid);
-				if (result.success) {
-					ctx.ui.notify(
-						prefix + formatLiveList(result.cookies),
-						target.degraded ? "warning" : "info",
-					);
-					return;
-				}
-			} catch {
-				// Fall through to the refusal — none mode has no disk target
-				// to degrade to.
-			}
-		}
-		ctx.ui.notify(prefix + noneModeRefusal("list"), "warning");
-		return;
-	}
-
-	const label = getProfileLabel(target.profileName);
-	const dispatch = liveDispatch(tid, target.profileName);
-	if (!dispatch.live) {
-		renderSavedCookies(ctx, target.profileName, label, dispatch.crashedMatch);
-		return;
-	}
-	try {
-		const result = await dispatch.plugin.getCookies(tid);
-		if (result.success) {
-			ctx.ui.notify(formatLiveList(result.cookies, label), "info");
-			return;
-		}
-	} catch {
-		// Degrade to the labeled saved state below.
-	}
-	renderSavedCookies(ctx, target.profileName, label, false);
+	const count = cookies.length - unrepresentable;
+	ctx.ui.notify(
+		prefix + `Exported ${count} cookie(s) from ${subject} to '${arg}'.${omitted}`, severity,
+	);
 }
 
 // ─── Clear ──────────────────────────────────────────────────────
-
-/** Classification of a failed live-jar clear, by re-running the liveness
- * probe — the ground-truth signal error strings cannot supply (Node
- * mid-call deaths surface as arbitrary Playwright messages and the Python
- * adapter collapses transport failures into free-form text, so no message
- * pattern separates "dead" from "transient" in either family). */
-type ClearFailureClass = "verified-dead" | "verified-alive";
-
-function classifyClearFailure(
-	plugin: BrowserPlugin,
-	tid: string,
-): ClearFailureClass {
-	return plugin.hasLiveContext(tid) ? "verified-alive" : "verified-dead";
-}
 
 /**
  * The `clear --confirm` subcommand: empty the target profile's cookie set
@@ -352,23 +428,37 @@ async function clearSavedCookies(ctx: ExtensionContext): Promise<void> {
 	}
 	if (target.kind === "none") {
 		// None target — degraded or deliberate. A live none-mode session's
-		// ephemeral jar is cleared (nothing is persisted); otherwise refuse.
+		// ephemeral jar is cleared (nothing is persisted); a failed clear on
+		// a verified-alive context reports the failure instead of pretending
+		// nothing exists; otherwise refuse.
 		const prefix = target.degraded ? `${degradeNotice()}\n` : "";
 		const dispatch = liveDispatch(tid, undefined);
 		if (dispatch.live) {
+			let failure: string | null = null;
 			try {
 				const result = await dispatch.plugin.clearCookies(tid);
 				if (result.success) {
 					ctx.ui.notify(
 						prefix +
-							"Cleared the live session's cookie jar (profile 'none' — nothing is persisted).",
+							`Cleared the live session's cookie jar (${NONE_MODE_PERSISTENCE}).`,
 						target.degraded ? "warning" : "info",
 					);
 					return;
 				}
-			} catch {
-				// Fall through to the refusal — none mode has no disk target.
+				failure = result.error ?? "unknown error";
+			} catch (err) {
+				failure = errMessage(err);
 			}
+			if (classifyLiveFailure(dispatch.plugin, tid) === "verified-alive") {
+				ctx.ui.notify(
+					prefix +
+						liveFailureNotice("clear", "the live session's cookies", failure),
+					"warning",
+				);
+				return;
+			}
+			// Verified-dead: a dead context saves nothing, so the refusal
+			// below describes the true state.
 		}
 		ctx.ui.notify(prefix + noneModeRefusal("clear"), "warning");
 		return;
@@ -390,7 +480,7 @@ async function clearSavedCookies(ctx: ExtensionContext): Promise<void> {
 		if (failure === null) {
 			detail.push("   Live jar cleared.");
 		} else {
-			const cls = classifyClearFailure(dispatch.plugin, tid);
+			const cls = classifyLiveFailure(dispatch.plugin, tid);
 			if (cls === "verified-alive") {
 				// A transient error must never leave a half-cleared live jar
 				// whose next save revives the cleared state — refuse with
@@ -426,16 +516,13 @@ async function clearSavedCookies(ctx: ExtensionContext): Promise<void> {
 	const unreachableNotice = unreachableJarNotice(sweep.unreachable);
 	if (unreachableNotice) detail.push(`   ${unreachableNotice}`);
 
-	// Shared framing for post-sweep write failures: the live jars are
-	// already empty while disk still holds the old cookies — the next save
-	// would revive them. Say so.
-	const revivalHazard =
-		"The live jars are already empty, but the saved state on disk still holds the old cookies — the next save may restore them.";
+	// Post-sweep write failure: the live jars are already empty while disk
+	// still holds the old cookies — the next save would revive them.
 	if (write.status === "error") {
 		ctx.ui.notify(
 			[
 				`Failed to clear saved cookies for profile '${label}': ${write.error}.`,
-				`   ${revivalHazard}`,
+				`   ${CLEAR_REVIVAL_HAZARD}`,
 				...detail,
 			].join("\n"),
 			"warning",
@@ -463,84 +550,435 @@ async function clearSavedCookies(ctx: ExtensionContext): Promise<void> {
 	);
 }
 
-// ─── Import ──────────────────────────────────────────────────────
+// ─── Curated removal (remove / forget) ──────────────────────
 
-/** The import's cookie text, or why acquiring it was refused. */
-type CookieSource =
-	| { ok: true; text: string; label: string }
-	| { ok: false; msg: string };
-
-const refused = (msg: string): CookieSource => ({ ok: false, msg });
-
-// The paste dialog is TUI-only: an RPC host that never answers the editor
-// request would hang this await forever — the same unworked-around upstream
-// class as the /reload disposal noted below.
-async function readPasteSource(
+/** Resolve what a curated removal deletes — the half shared by the
+ * named-profile and none-mode flows (their tails differ; this must not).
+ * The argument form's filter runs behind its gate; a multi-match `remove`
+ * in the TUI opens the pre-filtered picker and the checked subset — not
+ * the whole name-match set — is what gets removed. The no-argument form
+ * is the picker (the commit row is its confirmation). Returns null when
+ * the flow is done — refusal, empty view, or picker cancelled — having
+ * notified. */
+async function resolveRemovalChoice(
 	ctx: ExtensionContext,
-): Promise<CookieSource | undefined> {
-	if (ctx.mode !== "tui") {
-		return refused(
-			"Usage: /web cookies import [file] — provide the path to a Netscape cookies.txt export. In the TUI, calling it with no file opens a paste dialog instead.",
-		);
+	verb: "remove" | "forget",
+	arg: string | undefined,
+	confirm: boolean,
+	view: Cookie[],
+	phrasing: {
+		/** The gate refusal's location phrase — `profile 'x'` or "the live
+		 * session's jar". */
+		gate: string;
+		/** The picker titles' subject — the gate phrase, plus the none-mode
+		 * persistence note where one exists. */
+		picker: string;
+		/** The no-argument form's empty-view message. */
+		empty: string;
+	},
+	prefix = "",
+): Promise<{
+	predicate: CookieFilter;
+	subject: string;
+	domains: string[] | null;
+} | null> {
+	if (arg) {
+		const predicate = verb === "remove" ? nameFilter(arg) : domainFilter(arg);
+		// The forget subject echoes the normalized domain — dot-blind input
+		// (`forget .example.com`) reads back as its canonical bucket.
+		const subject =
+			verb === "remove"
+				? `named '${arg}'`
+				: `with domain '${normalizeDomain(arg)}'`;
+		const matched = view.filter(predicate);
+		if (verb === "remove" && matched.length > 1 && ctx.mode === "tui") {
+			const picked = await pickCuratedCookies(
+				ctx,
+				"remove",
+				view,
+				`Remove cookies — ${phrasing.picker}`,
+				arg,
+			);
+			if (!picked) return null;
+			return { predicate: picked.predicate, subject: "", domains: null };
+		}
+		const gate = curateGate({
+			verb,
+			arg,
+			phrase: phrasing.gate,
+			confirm,
+			matched,
+		});
+		if (gate) {
+			ctx.ui.notify(prefix + gate.msg, gate.severity);
+			return null;
+		}
+		return { predicate, subject, domains: null };
 	}
-	// shortcut: a dialog disposed by resetExtensionUI() (/reload, session
-	// invalidation) never resolves this await — upstream pi-tui, not
-	// worked around.
-	let pasted: string | undefined;
-	try {
-		pasted = await ctx.ui.editor("Paste a Netscape cookies.txt export");
-	} catch (err) {
-		return refused(`Failed to open the paste dialog: ${errMessage(err)}.`);
+	if (view.length === 0) {
+		ctx.ui.notify(prefix + phrasing.empty, "info");
+		return null;
 	}
-	// undefined = cancel; "" = empty submit (refused below) — branch on ===,
-	// not truthiness.
-	if (pasted === undefined) return undefined;
-	if (!pasted.trim()) return refused("Nothing pasted.");
-	if (Buffer.byteLength(pasted, "utf-8") > MAX_COOKIE_IMPORT_BYTES) {
-		return refused(
-			`Refusing to import the pasted text: it exceeds the ${MAX_COOKIE_IMPORT_MB} MB import limit.`,
-		);
-	}
-	const restored = restorePastedTabs(pasted);
-	if (!restored.ok) {
-		return refused(
-			"Refusing to import the pasted text: ambiguous space runs — paste mode cannot distinguish delimiters from real spaces; use import <file> instead.",
-		);
-	}
-	return { ok: true, text: restored.text, label: "the pasted text" };
+	const picked = await pickCuratedCookies(
+		ctx,
+		verb,
+		view,
+		verb === "remove"
+			? `Remove cookies — ${phrasing.picker}`
+			: `Forget domains — ${phrasing.picker}`,
+		"",
+	);
+	if (!picked) return null;
+	return { predicate: picked.predicate, subject: "", domains: picked.domains };
 }
 
-function readFileSource(arg: string, ctx: ExtensionContext): CookieSource {
-	// Expand a leading `~/` (or bare `~`); `~user/` forms are unsupported and
-	// fail as literal paths. Relative paths resolve against the session's
-	// cwd, not the pi process's launch directory. Never lowercased — real
-	// exports have cased filenames and Linux is case-sensitive.
-	let filePath = arg;
-	if (filePath === "~" || filePath.startsWith("~/")) {
-		filePath = join(homedir(), filePath.slice(1));
+/** The none-target branch of a curated removal: a live none-mode session's
+ * ephemeral jar is curated (nothing is persisted — no lifecycle call, no
+ * saved store); otherwise the command refuses, naming none and the remedy.
+ * With no argument the TUI picker chooses the removals (the commit row is
+ * its confirmation); the argument form filters behind its gate, with a
+ * multi-match `remove` opening the pre-filtered picker in the TUI — the
+ * checked subset is what gets removed. */
+async function curateNone(
+	verb: "remove" | "forget",
+	arg: string | undefined,
+	confirm: boolean,
+	tid: string,
+	target: Extract<ProfileTarget, { kind: "none" }>,
+	ctx: ExtensionContext,
+): Promise<void> {
+	const prefix = target.degraded ? `${degradeNotice()}\n` : "";
+	const severity = target.degraded ? "warning" : "info";
+	const dispatch = liveDispatch(tid, undefined);
+	if (!dispatch.live) {
+		ctx.ui.notify(prefix + noneModeRefusal(verb), "warning");
+		return;
 	}
-	filePath = resolve(ctx.cwd, filePath);
-	// Bounded by stat before read — a multi-GB export must not be slurped
-	// and a FIFO/char device must not block readFileSync forever.
-	try {
-		const stats: Stats = statSync(filePath);
-		if (!stats.isFile()) {
-			return refused(`Refusing to import '${arg}': not a regular file.`);
+	// None mode has no disk target to fall back to — a verified-dead read
+	// failure falls to the refusal; a verified-alive one reports it.
+	const read = await readLiveJar(dispatch.plugin, tid);
+	if (!read.ok) {
+		if (read.outcome === "verified-alive") {
+			// The degrade prefix every other none-mode message carries.
+			ctx.ui.notify(
+				prefix +
+					liveFailureNotice("read", "the live session's cookies", read.error),
+				"warning",
+			);
+		} else {
+			ctx.ui.notify(prefix + noneModeRefusal(verb), "warning");
 		}
-		if (stats.size > MAX_COOKIE_IMPORT_BYTES) {
-			return refused(
-				`Refusing to import '${arg}': file exceeds the ${MAX_COOKIE_IMPORT_MB} MB import limit.`,
+		return;
+	}
+	const cookies = read.cookies;
+	// Resolve what gets removed — shared with the named-profile flow.
+	const choice = await resolveRemovalChoice(ctx, verb, arg, confirm, cookies, {
+		gate: "the live session's jar",
+		picker: "the live session's jar (nothing is persisted)",
+		empty:
+			`No cookies in the live session's jar (${NONE_MODE_PERSISTENCE}).`,
+	}, prefix);
+	if (!choice) return;
+	const removal = choice.predicate;
+	const subject = choice.subject;
+	const pickerDomains = choice.domains;
+	const outcome = await sweepFilteredJar(
+		tid,
+		dispatch.plugin,
+		undefined,
+		removal,
+	);
+	if (outcome && outcome.status !== "removed") {
+		ctx.ui.notify(
+			prefix +
+				`Removed ${outcome.removed} of ${outcome.total} matched cookie(s) from the live session's jar before the removal failed (${NONE_MODE_PERSISTENCE}).`,
+			"warning",
+		);
+		return;
+	}
+	const removed = outcome?.removed ?? 0;
+	const matched = cookies.filter(removal);
+	const removedMsg = `Removed ${removed} cookie(s) from the live session's jar (${NONE_MODE_PERSISTENCE}).\n   Names: ${cappedList([...new Set(matched.map((c) => c.name))])}`;
+	const noMatchMsg = `No cookies ${subject} in the live session's jar (${NONE_MODE_PERSISTENCE}).`;
+	const nothingMsg = `Nothing was removed from the live session's jar (${NONE_MODE_PERSISTENCE}).`;
+	let message = nothingMsg;
+	if (removed > 0) message = removedMsg;
+	else if (matched.length === 0) message = noMatchMsg;
+	// The forget picker's chosen domains are echoed like the named path's.
+	if (removed > 0 && pickerDomains && pickerDomains.length > 0) {
+		message += `\n   Domains: ${cappedList(pickerDomains)}`;
+	}
+	ctx.ui.notify(prefix + message, severity);
+}
+
+/**
+ * The `remove <name>` / `forget <domain>` subcommands: curate the resolved
+ * target profile's cookies through the shared destructive-write lifecycle
+ * with a command-layer filter — the same predicate governs the own jar's
+ * fan-out, the other sessions' sweep, and the saved-store write.
+ *
+ * `remove <name>` matches case-sensitively by name; `forget <domain>`
+ * matches dot-blind by domain. Both require `--confirm` (the refusal names
+ * the match count and the remedy); a multi-match `remove` disambiguates
+ * through the TUI picker — pre-filtered to the matches, the checked subset
+ * is what gets removed — and refuses in non-TUI modes, listing the
+ * matching domains. The no-argument forms open the pickers (TUI only).
+ * The corrupt-saved-state preflight runs before any jar is touched (or
+ * a picker opens): a curated removal refuses over corrupt state, and
+ * `clear` remains the only repairer.
+ *
+ * On the live path the own jar's removal is the per-triple fan-out. A
+ * mid-batch failure on a context the probe verifies alive aborts there —
+ * the saved-store write is skipped and the partial removal is reported (a
+ * complete-looking report would hide that the jar still holds surviving
+ * matches). A verified-dead failure proceeds to the disk path: a dead
+ * context saves nothing, so its partial jar cannot revive. The lifecycle
+ * helper is called with `excludeTaskId`, so its sweep covers only the other
+ * sessions and its saved-store write lands after all jar removals.
+ */
+async function curateCookies(
+	verb: "remove" | "forget",
+	rest: string,
+	ctx: ExtensionContext,
+): Promise<void> {
+	const { arg, confirm } = splitConfirm(rest);
+	// The no-argument form is the TUI picker (both verbs); without a TUI
+	// dialog there is no way to choose, so every mode refuses.
+	if (!arg && ctx.mode !== "tui") {
+		ctx.ui.notify(
+			`Usage: /web cookies ${verb} <${verb === "remove" ? "name" : "domain"}> [--confirm].`,
+			"warning",
+		);
+		return;
+	}
+	const tid = taskId(ctx);
+	const target = resolveCookieTarget(ctx, "fallback-none");
+	if (target.kind === "refusal") {
+		ctx.ui.notify(target.error, "warning");
+		return;
+	}
+
+	if (target.kind === "none") {
+		await curateNone(verb, arg || undefined, confirm, tid, target, ctx);
+		return;
+	}
+
+	const profileName = target.profileName;
+	const label = getProfileLabel(profileName);
+
+	// One read classifies the state and supplies it: on the
+	// disk path the same read is the picker/gate view; on the live path the
+	// parsed state is unused — the view comes from the jar.
+	const savedRead = readProfileState(profileName);
+	if (savedRead.status === "corrupt") {
+		ctx.ui.notify(
+			`Saved state for profile '${label}' is corrupt (unreadable or not valid storage state) — nothing was removed. ` +
+				"Repair it first: /web cookies clear --confirm.",
+			"warning",
+		);
+		return;
+	}
+
+	const maxSizeBytes = loadFullConfig().browser.maxStorageStateSize;
+	const dispatch = liveDispatch(tid, profileName);
+
+	// Own-view state from the live path (all null/0 when the disk path
+	// supplies the view). `ownDeadPartial` marks a mid-batch failure the
+	// probe verified dead — reported without a stale-jar warning, since a
+	// dead context saves nothing.
+	let liveOwn = false;
+	let ownTotal: number | null = null;
+	let ownRemoved = 0;
+	let ownDeadPartial = false;
+	let ownPlugin: BrowserPlugin | null = null;
+
+	// The target view — the live jar when this conversation's session runs
+	// on the target, else the saved store. Both the gate and the picker's
+	// rows draw from this one pre-dialog read (the same dispatch `list`
+	// uses). A failed live read re-runs the liveness probe: verified-alive
+	// refuses (an unreadable jar's matches must not be treated as absent —
+	// its next save would contradict the removal); verified-dead proceeds
+	// with the saved store's view.
+	let view: Cookie[] = [];
+	if (dispatch.live) {
+		const read = await readLiveJar(dispatch.plugin, tid);
+		if (read.ok) {
+			liveOwn = true;
+			ownPlugin = dispatch.plugin;
+			view = read.cookies;
+		} else if (read.outcome === "verified-alive") {
+			// An unreadable jar's matches must not be treated as absent —
+			// its next save would contradict the removal.
+			ctx.ui.notify(
+				liveFailureNotice(
+					"read",
+					`cookies for profile '${label}'`,
+					read.error,
+				),
+				"warning",
+			);
+			return;
+		}
+	}
+	if (!liveOwn) {
+		view = savedRead.status === "ok" ? savedRead.state.cookies : [];
+	}
+
+	// Resolve what gets removed — shared with the none-mode flow.
+	const choice = await resolveRemovalChoice(ctx, verb, arg, confirm, view, {
+		gate: `profile '${label}'`,
+		picker: `profile '${label}'`,
+		empty: `No cookies to curate for profile '${label}'.`,
+	});
+	if (!choice) return;
+	const predicate = choice.predicate;
+	const subject = choice.subject;
+	const pickerDomains = choice.domains;
+	const viewNames = [...new Set(view.filter(predicate).map((c) => c.name))];
+
+	if (ownPlugin) {
+		const outcome = await sweepFilteredJar(
+			tid,
+			ownPlugin,
+			profileName,
+			predicate,
+		);
+		// `outcome === null` = the session flipped away before anything was
+		// removed — the saved-store removal below still applies to the
+		// target.
+		if (outcome?.status === "removed") {
+			ownTotal = outcome.total;
+			ownRemoved = outcome.removed;
+		} else if (
+			outcome &&
+			classifyLiveFailure(ownPlugin, tid) === "verified-dead"
+		) {
+			// Verified-dead mid-batch failure: the dead context saves
+			// nothing, so its partial jar cannot revive — the disk path
+			// still applies.
+			ownTotal = outcome.total;
+			ownRemoved = outcome.removed;
+			ownDeadPartial = true;
+		} else if (outcome) {
+			// Living-context failure: an unreadable-jar enumeration refuses
+			// the same way the gate read does; a mid-batch failure has
+			// already removed earlier triples, so the saved-store write is
+			// skipped either way — persisting a partial removal as if
+			// complete would misreport it.
+			const unreadable = outcome.status === "failed" && outcome.total === 0;
+			ctx.ui.notify(
+				unreadable
+					? liveFailureNotice(
+							"read",
+							`cookies for profile '${label}'`,
+							"the jar could not be enumerated",
+						)
+						: `Removed ${outcome.removed} of ${outcome.total} matched cookie(s) from the live jar for profile '${label}' before the removal failed. ` +
+								"Nothing was written to disk — the surviving matches are still in the jar and the removed ones are still in the saved state, so the next save or reload may restore them. " +
+								"Re-navigate to recover the session and try again.",
+				"warning",
+			);
+			return;
+		}
+	}
+
+	const { sweep, write } = await clearProfileState(profileName, {
+		mode: "cookies",
+		excludeTaskId: tid,
+		maxSizeBytes,
+		filter: predicate,
+		onCorrupt: "refuse",
+	});
+	const sessions = sweep.sessions ?? [];
+	const sweepRemoved = sessions.reduce((n, s) => n + s.removed, 0);
+	const sweepHazard = sessions.some((s) => s.status !== "removed");
+	const jarTouched = ownRemoved > 0 || sweepRemoved > 0;
+	// `ownTotal === null` means the own jar contributed nothing on the live
+	// path (never live, or flipped away before any removal) — the disk
+	// write is then the whole truth for the headline count.
+	const ownViewRemoved =
+		ownTotal !== null
+			? ownRemoved
+			: write.status === "ok"
+				? write.removedCookies
+				: 0;
+	const total = ownViewRemoved + sweepRemoved;
+
+	const detail: string[] = [];
+	if (pickerDomains && pickerDomains.length > 0) {
+		detail.push(`   Domains: ${cappedList(pickerDomains)}`);
+	}
+	if (liveOwn) {
+		if (ownDeadPartial && (ownTotal ?? 0) > 0) {
+			detail.push(
+				`   Removed ${ownRemoved} of ${ownTotal} matched cookie(s) from the live jar before the session died — it saves nothing, so nothing can restore the survivors.`,
+			);
+		} else if (ownRemoved > 0) {
+			detail.push(
+				`   Removed ${ownRemoved} matched cookie(s) from the live jar.`,
 			);
 		}
-		return {
-			ok: true,
-			text: readFileSync(filePath, "utf-8"),
-			label: `'${arg}'`,
-		};
-	} catch (err) {
-		return refused(`Failed to read '${arg}': ${errMessage(err)}.`);
 	}
+	if (write.status === "ok" && write.removedCookies > 0) {
+		detail.push(
+			`   ${write.removedCookies} saved cookie(s) removed from disk.`,
+		);
+	}
+	if (write.status === "missing") {
+		detail.push("   No saved state on disk — nothing written.");
+	}
+	detail.push(...sweepOutcomeLines(sessions));
+	const unreachableNotice = unreachableJarNotice(sweep.unreachable);
+	if (unreachableNotice) detail.push(`   ${unreachableNotice}`);
+
+	// Post-sweep write failure: the jars already lost the matches while
+	// the saved state still holds them — the next save may restore them.
+	if (write.status === "corrupt") {
+		// Surfaced after the preflight (a race) — reported, never repaired:
+		// `clear` remains the only repairer.
+		ctx.ui.notify(
+			[
+				`The saved state for profile '${label}' is corrupt — the removal could not be persisted.`,
+				jarTouched
+					? `   ${CURATED_REVIVAL_HAZARD}`
+					: "   Nothing was removed.",
+				"   Repair the saved state first: /web cookies clear --confirm.",
+				...detail,
+			].join("\n"),
+			"warning",
+		);
+		return;
+	}
+	if (write.status === "error") {
+		ctx.ui.notify(
+			[
+				`Failed to remove saved cookies for profile '${label}': ${write.error}.`,
+				jarTouched
+					? `   ${CURATED_REVIVAL_HAZARD}`
+					: "   Nothing was removed.",
+				...detail,
+			].join("\n"),
+			"warning",
+		);
+		return;
+	}
+
+	const severity = sweepHazard ? "warning" : "info";
+	const headline =
+		total > 0
+			? `Removed ${total} cookie(s)${subject ? ` ${subject}` : ""} for profile '${label}'.`
+			: `No matching cookies were removed for profile '${label}'.`;
+	const namesLine =
+		total > 0 && viewNames.length > 0
+			? `   Names: ${cappedList(viewNames)}`
+			: null;
+	ctx.ui.notify(
+		[headline, namesLine, ...detail].filter(Boolean).join("\n"),
+		severity,
+	);
 }
+
+// ─── Import ──────────────────────────────────────────────────────
 
 /**
  * Import a Netscape cookies.txt export into the active profile. One flow
@@ -618,7 +1056,7 @@ async function importCookies(arg: string, ctx: ExtensionContext): Promise<void> 
 	// multiply one real collision across every target.
 	const collisionKeys = new Set<string>();
 	const rejectedKeys = new Set<string>();
-	const { unreachable, flipped } = await forEachLiveSession(
+	const { unreachable } = await forEachLiveSession(
 		profileName,
 		undefined,
 		async ({ taskId, plugin }) => {
@@ -649,7 +1087,6 @@ async function importCookies(arg: string, ctx: ExtensionContext): Promise<void> 
 			}
 		},
 	);
-	syncSkipped += flipped;
 
 	// Post-sync outcome framing for both failure exits: a synced context
 	// holds the imported cookies (its next save heals the file); otherwise

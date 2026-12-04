@@ -713,6 +713,61 @@ export function runContractTests(
 				expect(result).toBeDefined();
 				expect(typeof result.success).toBe("boolean");
 			});
+
+			// Filter-contract pinning: a name filter removes exactly the named
+			// cookie(s) and nothing else (exact, conjunctive, case-sensitive).
+			// Requires real jar semantics — skipped for the structural mock.
+			if (realBrowser)
+				_it("name filter is exact — the other cookie survives", async () => {
+					await plugin.navigate("https://example.com/", TASK_ID, 30_000);
+
+					const addResult = await plugin.addCookies(TASK_ID, [
+						{ name: "exact-a", value: "a", domain: ".example.com", path: "/" },
+						{ name: "exact-b", value: "b", domain: ".example.com", path: "/" },
+					]);
+					expect(addResult.success).toBe(true);
+
+					const clearResult = await plugin.clearCookies(TASK_ID, {
+						name: "exact-a",
+					});
+					expect(clearResult.success).toBe(true);
+
+					const listResult = await plugin.getCookies(TASK_ID);
+					expect(listResult.success).toBe(true);
+					const names = (listResult.cookies ?? []).map((c) => c.name);
+					expect(names).not.toContain("exact-a");
+					expect(names).toContain("exact-b");
+				});
+
+			if (realBrowser)
+				_it("domain filter is dot-exact — host and subdomain cookies survive", async () => {
+					// The curated `forget` fan-out sends one exact-triple
+					// clearCookies call per match; a dot-blind engine filter
+					// would delete the parent domain's and subdomains' cookies
+					// from the same jar.
+					await plugin.navigate("https://example.com/", TASK_ID, 30_000);
+
+					const addResult = await plugin.addCookies(TASK_ID, [
+						{ name: "dot", value: "1", domain: ".example.com", path: "/" },
+						{ name: "dot", value: "2", domain: "example.com", path: "/" },
+						{ name: "dot", value: "3", domain: ".api.example.com", path: "/" },
+					]);
+					expect(addResult.success).toBe(true);
+
+					const clearResult = await plugin.clearCookies(TASK_ID, {
+						name: "dot",
+						domain: ".example.com",
+						path: "/",
+					});
+					expect(clearResult.success).toBe(true);
+
+					const listResult = await plugin.getCookies(TASK_ID);
+					expect(listResult.success).toBe(true);
+					const domains = (listResult.cookies ?? []).map((c) => c.domain);
+					expect(domains).not.toContain(".example.com");
+					expect(domains).toContain("example.com");
+					expect(domains).toContain(".api.example.com");
+				});
 		});
 
 		// ─── Cleanup ────────────────────────────────────────

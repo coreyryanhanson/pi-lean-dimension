@@ -565,10 +565,52 @@ describe("describeQuirks", () => {
 			skip_default_viewport: false,
 			skip_networkidle: false,
 			wrap_mw_eval_in_eval: false,
-			retry_context_destroyed: false,
-			csp_safe_readonly_via_init_script: false,
-			error: "bridge died",
-		});
+				retry_context_destroyed: false,
+				csp_safe_readonly_via_init_script: false,
+				error: "bridge died",
+			});
+	});
+});
+
+// clearCookies filter wiring (Python not required — _rpcCall stubbed): the
+// ClearCookiesOptions presence-vs-truthiness contract — an empty string is
+// a present filter value and must be forwarded to the bridge, never dropped
+// (dropping it would widen a name-filtered removal to a whole-jar clear).
+describe("clearCookies filter params", () => {
+	function stubClearRpc(
+		adapter: PythonPluginAdapter,
+		calls: Array<{ method: string; params: Record<string, unknown> }>,
+	): void {
+		(adapter as unknown as Record<string, unknown>)["_rpcCall"] = (
+			method: string,
+			params: Record<string, unknown>,
+		) => {
+			calls.push({ method, params });
+			return Promise.resolve({ success: true });
+		};
+	}
+
+	it("an empty-string filter value is forwarded as present, not dropped", async () => {
+		const adapter = createAdapter();
+		const calls: Array<{ method: string; params: Record<string, unknown> }> = [];
+		stubClearRpc(adapter, calls);
+		await adapter.clearCookies("t1", { name: "", domain: "" });
+		expect(calls).toEqual([
+			{
+				method: "browser.clearCookies",
+				params: { taskId: "t1", name: "", domain: "" },
+			},
+		]);
+	});
+
+	it("absent filter options are omitted from the params, not nulled", async () => {
+		const adapter = createAdapter();
+		const calls: Array<{ method: string; params: Record<string, unknown> }> = [];
+		stubClearRpc(adapter, calls);
+		await adapter.clearCookies("t1");
+		expect(calls).toEqual([
+			{ method: "browser.clearCookies", params: { taskId: "t1" } },
+		]);
 	});
 });
 

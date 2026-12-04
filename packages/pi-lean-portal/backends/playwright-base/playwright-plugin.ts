@@ -1204,9 +1204,11 @@ export abstract class PlaywrightPluginBase implements BrowserPlugin {
 		return this._logOp("clearCookies", { taskId }, async () => {
 			try {
 				await entry.context.clearCookies({
-					...(options?.name ? { name: options.name } : {}),
-					...(options?.domain ? { domain: options.domain } : {}),
-					...(options?.path ? { path: options.path } : {}),
+					// Exact-match contract: presence, not truthiness — an empty-string
+					// filter matches cookies whose field is "" and must not widen.
+					...(options?.name === undefined ? {} : { name: options.name }),
+					...(options?.domain === undefined ? {} : { domain: options.domain }),
+					...(options?.path === undefined ? {} : { path: options.path }),
 				});
 				return { success: true };
 			} catch (err: unknown) {

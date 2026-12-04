@@ -274,7 +274,7 @@ export default function initBrowserToggle(pi: ExtensionAPI) {
 					`🌐 Browser tools: ${webOn}\n` +
 						`📖 Learn mode: ${learnOn}\n` +
 						`   /web profile     manage browser profiles\n` +
-						`   /web cookies     inspect, import, or clear session cookies\n` +
+						`   /web cookies     inspect, curate, export, import, or clear session cookies\n` +
 						`   /web install     install browser binaries (bundled playwright CLI)\n` +
 						`   /web off         disable all browser tools\n` +
 						`   /web on          enable browsing only\n` +

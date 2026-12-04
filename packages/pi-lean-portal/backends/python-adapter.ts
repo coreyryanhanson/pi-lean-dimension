@@ -1028,9 +1028,11 @@ export class PythonPluginAdapter implements BrowserPlugin {
 			"browser.clearCookies",
 			{
 				taskId,
-				...(options?.name ? { name: options.name } : {}),
-				...(options?.domain ? { domain: options.domain } : {}),
-				...(options?.path ? { path: options.path } : {}),
+				// Exact-match contract: presence, not truthiness — an empty-string
+				// filter matches cookies whose field is "" and must not widen.
+				...(options?.name === undefined ? {} : { name: options.name }),
+				...(options?.domain === undefined ? {} : { domain: options.domain }),
+				...(options?.path === undefined ? {} : { path: options.path }),
 			},
 			(raw) => ({
 				success: Boolean(raw.success),

@@ -120,7 +120,10 @@ The `/web cookies` command acts on the **selected profile** — the conversation
 | ----------- | ------ |
 | `/web cookies list` | List cookies of the selected profile (live jar if this conversation runs on it, else its saved state on disk) |
 | `/web cookies clear --confirm` | Clear ALL cookies of the selected profile, wherever they live |
+| `/web cookies remove [name]` | Remove individual cookies of the selected profile: with a `name` and `--confirm`, every case-sensitive name match; with several matches, choose the subset in a TUI picker pre-filtered to the matches; with no argument, a TUI multi-select picker over the profile's cookies |
+| `/web cookies forget [domain]` | Forget whole domains of the selected profile: with a `domain` and `--confirm`, every domain match (`example.com` covers `.example.com`, never subdomains); with no argument, a TUI multi-select picker over the profile's domains |
 | `/web cookies import [file]` | Import a Netscape `cookies.txt` export (from a browser cookie-export extension) into the selected profile; with no file, paste the export into an editor dialog (TUI only) |
+| `/web cookies export [file]` | Write the selected profile's cookies as a Netscape `cookies.txt` file (round-trips back through import; `sameSite` is not expressible in the format and is dropped); with no file, render the text for copy-out. Refuses to overwrite an existing file |
 
 > Cookies are saved as part of profile state. When you switch profiles,
 > the cookies from the old profile are preserved and the new profile's
