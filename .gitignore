@@ -188,3 +188,6 @@ packages/pi-lean-portal/__tests__/contributed/*
 # Pi settings
 .pi
 
+
+# husky internals (hooks live in .husky/pre-commit)
+.husky/_

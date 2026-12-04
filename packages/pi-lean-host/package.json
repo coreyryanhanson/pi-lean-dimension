@@ -73,7 +73,8 @@
 		"tools/api-probe.ts",
 		"tools/utils.ts",
 		"docs/migration-v1.md",
-		"README.md"
+		"README.md",
+		"CHANGELOG.md"
 	],
 	"pi": {
 		"extensions": [

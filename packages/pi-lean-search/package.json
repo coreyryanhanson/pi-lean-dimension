@@ -24,7 +24,8 @@
 		"LICENSE",
 		"web-search-tool.ts",
 		"search-config.ts",
-		"README.md"
+		"README.md",
+		"CHANGELOG.md"
 	],
 	"pi": {
 		"extensions": [

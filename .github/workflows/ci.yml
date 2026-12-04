@@ -1,21 +1,15 @@
 # CI workflow for pi-lean-dimension monorepo
 #
-# Runs structural tests (test:ci) and MiniWoB++ browser tests
-# (test:miniwob) on every PR and push to main.
+# Runs on every PR and push to main:
 #
-# ── Structure ──────────────────────────────────────────────────────
+# - structural: markdown lint (lint:md), structural tests (test:ci),
+#   and Python bridge unit tests (test:py-bridge); no browser required.
+# - miniwob: MiniWoB++ browser tests (test:miniwob) across chromium,
+#   firefox, and the Python bridge backends; individual backends
+#   auto-skip when prerequisites are absent.
+# - contributed: Camoufox backend validation; workflow_dispatch only.
 #
-# - Fast structural tests run first (no browser required).
-# - MiniWoB++ browser tests run after, gated by:
-#   1. Playwright Chromium + Firefox (Node backends)
-#   2. Python 3.12 venv with Playwright (Python bridge backends)
-#   3. Cloned MiniWoB++ content at the pinned commit
-#
-# Suites run in parallel by default (vitest file-level parallelism).
-# The former CDP-scan concurrency race that forced serialization is
-# gone — the cross-process attach was eliminated and the episode
-# lifecycle now runs as plugin.evaluate calls on each plugin's own
-# page (see docs/decisions/miniwob-and-host-setup.md).
+# Suites run in parallel (vitest file-level parallelism).
 #
 # ── Attribution ────────────────────────────────────────────────────
 #
@@ -24,14 +18,14 @@
 #
 # ── Manual trigger ─────────────────────────────────────────────────
 #
-# workflow_dispatch lets you re-run from the Actions tab without
-# pushing a new commit.
+# workflow_dispatch re-runs are available from the Actions tab; the
+# miniwob and contributed inputs default to off so a bare manual run
+# only hits structural.
 #
 # ── Environment ────────────────────────────────────────────────────
 #
-# Node 22 (matching engines requirement in package.json)
-# Ubuntu latest (for Playwright system deps)
-# Python 3.12 + venv for bridge backends (chromium-py, firefox-py)
+# Node 22 (matching engines in package.json), Ubuntu latest
+# (Playwright system deps), Python 3.12 (bridge backends).
 
 name: CI
 
@@ -62,9 +56,14 @@ jobs:
     name: Structural tests
     runs-on: ubuntu-latest
 
+    permissions:
+      contents: read
+
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
+        with:
+          persist-credentials: false
 
       - name: Setup Node.js 22
         uses: actions/setup-node@v4
@@ -74,6 +73,12 @@ jobs:
 
       - name: Install dependencies
         run: npm ci
+
+      # Markdown lint + format check over the changelog files
+      # (lint:md = prettier --check + markdownlint-cli2). Runs before
+      # the suites so a lint failure fails the job fast.
+      - name: Lint markdown (lint:md)
+        run: npm run lint:md
 
       - name: Run structural tests (test:ci)
         run: npm run test:ci
@@ -104,8 +109,8 @@ jobs:
     name: MiniWoB browser tests
     runs-on: ubuntu-latest
     needs: structural
-    # On push/PR always run (existing behaviour).  On workflow_dispatch only
-    # when the "miniwob" input is toggled on.
+    # On push/PR always run; on workflow_dispatch only when the
+    # "miniwob" input is toggled on.
     if: >-
       ${{ github.event_name != 'workflow_dispatch' ||
       github.event.inputs.miniwob == 'true' }}
@@ -158,8 +163,6 @@ jobs:
         run: npm run setup:miniwob
 
       - name: Run MiniWoB browser tests (test:miniwob)
-        # Runs in parallel by default — no serialization flag needed
-        # (the CDP-scan concurrency race is gone post-attach-elimination).
         run: npm run test:miniwob
 
       - name: Upload test results on failure
@@ -229,8 +232,7 @@ jobs:
           PLAYWRIGHT_PIN="$(jq -r '.playwright' "$PIN_JSON")"
           # playwright is a transitive dep of cloverlabs-camoufox with no
           # upper bound — unpinned, a new playwright release can send
-          # protocol fields the pinned binary rejects (this happened with
-          # Browser.setDownloadOptions legacyInterceptor on 1.65.x).
+          # protocol fields the pinned binary rejects.
           "$VENV/bin/pip" install --quiet \
             "$PACKAGE_SPEC" "playwright==$PLAYWRIGHT_PIN"
           "$VENV/bin/python" -m camoufox fetch "$BINARY_REF"

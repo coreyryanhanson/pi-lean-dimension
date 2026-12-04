@@ -45,7 +45,8 @@
 		"!**/*.egg-info/",
 		"core/",
 		"tools/",
-		"README.md"
+		"README.md",
+		"CHANGELOG.md"
 	],
 	"pi": {
 		"extensions": [
