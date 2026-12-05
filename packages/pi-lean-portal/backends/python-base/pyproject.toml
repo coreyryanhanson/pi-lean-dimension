@@ -15,4 +15,3 @@ dev = ["pytest>=9.0", "ruff==0.14.6"]
 [tool.pytest.ini_options]
 minversion = "9.0"
 testpaths = ["tests"]
-pythonpath = ["pi_browser_bridge"]

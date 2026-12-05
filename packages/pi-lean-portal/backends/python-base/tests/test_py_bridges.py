@@ -13,7 +13,7 @@ from conftest import METHOD_NAMES, _load_bridge_class, _MockConsolePage
 
 
 class TestChromiumPyBridgeConstruction:
-    def test_constructs_without_playwright_browser(self):
+    def test_constructs_without_playwright_browser(self) -> None:
         """ChromiumPyBridge can be instantiated without a Playwright browser."""
         Cls = _load_bridge_class("chromium-py")
         bridge = Cls()
@@ -24,7 +24,7 @@ class TestChromiumPyBridgeConstruction:
 
 
 class TestFirefoxPyBridgeConstruction:
-    def test_constructs_without_playwright_browser(self):
+    def test_constructs_without_playwright_browser(self) -> None:
         """FirefoxPyBridge has engine-specific name, UA hint, and install hint."""
         Cls = _load_bridge_class("firefox-py")
         bridge = Cls()
@@ -42,7 +42,7 @@ class TestFirefoxPyBridgeConstruction:
 class TestDispatch:
     """Verify that all methods are routed correctly in handle_command."""
 
-    def test_all_methods_have_dispatch_entries(self, bridge_factory):
+    def test_all_methods_have_dispatch_entries(self, bridge_factory) -> None:
         """Every method gets routed (even if it returns a session error)."""
         _, bridge = bridge_factory
         # Exact _DISPATCH keys; ping/shutdown are bare (unprefixed) there.
@@ -66,14 +66,14 @@ class TestDispatch:
             _msg = f"{method}: unexpected error code {code}: {result['error']['message'][:60]}"
             assert code in _valid, _msg
 
-    def test_navigate_missing_url(self, bridge_factory):
+    def test_navigate_missing_url(self, bridge_factory) -> None:
         """navigate without url returns an error mentioning url."""
         _, bridge = bridge_factory
         result = bridge.handle_command("browser.navigate", {"taskId": "t"}, 1)
         assert "error" in result
         assert "url" in result["error"]["message"]
 
-    def test_navigate_missing_task_id(self, bridge_factory):
+    def test_navigate_missing_task_id(self, bridge_factory) -> None:
         """navigate without taskId returns an error mentioning taskId."""
         _, bridge = bridge_factory
         result = bridge.handle_command(
@@ -82,35 +82,35 @@ class TestDispatch:
         assert "error" in result
         assert "taskId" in result["error"]["message"]
 
-    def test_click_missing_ref(self, bridge_factory):
+    def test_click_missing_ref(self, bridge_factory) -> None:
         """click without ref returns INVALID_PARAMS."""
         _, bridge = bridge_factory
         result = bridge.handle_command("browser.click", {"taskId": "t"}, 3)
         assert "error" in result
         assert "ref" in result["error"]["message"]
 
-    def test_type_missing_text(self, bridge_factory):
+    def test_type_missing_text(self, bridge_factory) -> None:
         """type without text returns INVALID_PARAMS."""
         _, bridge = bridge_factory
         result = bridge.handle_command("browser.type", {"taskId": "t", "ref": "e1"}, 4)
         assert "error" in result
         assert "text" in result["error"]["message"]
 
-    def test_evaluate_missing_expression(self, bridge_factory):
+    def test_evaluate_missing_expression(self, bridge_factory) -> None:
         """evaluate without expression returns INVALID_PARAMS."""
         _, bridge = bridge_factory
         result = bridge.handle_command("browser.evaluate", {"taskId": "t"}, 5)
         assert "error" in result
         assert "expression" in result["error"]["message"]
 
-    def test_shutdown_command(self, bridge_factory):
+    def test_shutdown_command(self, bridge_factory) -> None:
         """shutdown returns success and sets _running to False."""
         _, bridge = bridge_factory
         result = bridge.handle_command("shutdown", {}, 6)
         assert result["result"] == "shutting_down"
         assert not bridge._running
 
-    def test_cleanup_missing_task_id(self, bridge_factory):
+    def test_cleanup_missing_task_id(self, bridge_factory) -> None:
         """cleanup without taskId returns INVALID_PARAMS."""
         _, bridge = bridge_factory
         result = bridge.handle_command("browser.cleanup", {}, 7)
@@ -126,7 +126,7 @@ class TestDispatch:
 class TestConsoleCap:
     """Verify the 500-entry ring buffer on console capture."""
 
-    def test_console_capped_at_500(self, bridge_factory):
+    def test_console_capped_at_500(self, bridge_factory) -> None:
         """After 501 events, only the last 500 are retained."""
         _, bridge = bridge_factory
         page = _MockConsolePage()
@@ -142,7 +142,7 @@ class TestConsoleCap:
         )
         assert messages[-1]["text"] == "msg-500", "Last entry should be msg-500"
 
-    def test_console_under_cap_retains_all(self, bridge_factory):
+    def test_console_under_cap_retains_all(self, bridge_factory) -> None:
         """Fewer than 501 events are all retained."""
         _, bridge = bridge_factory
         page = _MockConsolePage()
@@ -166,7 +166,7 @@ class TestEvaluateReadOnly:
     """Verify ``browser.evaluate`` reads the ``readOnly`` param
     and forwards it to ``do_evaluate`` as ``read_only``."""
 
-    def test_readonly_true_reaches_do_evaluate(self, bridge_factory):
+    def test_readonly_true_reaches_do_evaluate(self, bridge_factory) -> None:
         """readOnly: True in params reaches do_evaluate as read_only=True."""
         _, bridge = bridge_factory
         recorded: list[bool] = []
@@ -183,7 +183,7 @@ class TestEvaluateReadOnly:
         )
         assert recorded == [True]
 
-    def test_readonly_omitted_defaults_false(self, bridge_factory):
+    def test_readonly_omitted_defaults_false(self, bridge_factory) -> None:
         """No readOnly param: defaults to False."""
         _, bridge = bridge_factory
         recorded: list[bool] = []

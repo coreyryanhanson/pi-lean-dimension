@@ -36,7 +36,7 @@ def _load_bridge_class():
 class TestCamoufoxBridgeQuirkContract:
     """Pins the quirk flags the shipped Camoufox template must declare."""
 
-    def test_describe_quirks_reports_the_contract(self):
+    def test_describe_quirks_reports_the_contract(self) -> None:
         bridge = _load_bridge_class()()
         result = bridge.handle_command("browser.describeQuirks", {}, 1)
         q = result["result"]
@@ -60,7 +60,7 @@ class TestLaunchStdoutHygiene:
         stub.__dict__["NewBrowser"] = new_browser
         monkeypatch.setitem(sys.modules, "camoufox", stub)
 
-    def test_launch_redirects_stdout_pollution_to_stderr(self, monkeypatch):
+    def test_launch_redirects_stdout_pollution_to_stderr(self, monkeypatch) -> None:
         """camoufox's launch-time prints go to stderr; stdout stays clean."""
         real_stdout = sys.stdout
 
@@ -83,7 +83,7 @@ class TestLaunchStdoutHygiene:
         assert "Skipping unknown patch" in captured_err.getvalue()
         assert sys.stdout is real_stdout
 
-    def test_launch_restores_stdout_on_error(self, monkeypatch):
+    def test_launch_restores_stdout_on_error(self, monkeypatch) -> None:
         """``sys.stdout`` is restored even when the launch raises."""
         real_stdout = sys.stdout
 

@@ -159,11 +159,11 @@ def _bind_session(bridge: _FakePlaywrightBridge, page: _FakePage) -> None:
 
 
 class TestPluginConfig:
-    def test_defaults_to_empty_dict(self):
+    def test_defaults_to_empty_dict(self) -> None:
         bridge = _FakePlaywrightBridge()
         assert bridge.plugin_config == {}
 
-    def test_init_handler_populates_plugin_config(self):
+    def test_init_handler_populates_plugin_config(self) -> None:
         bridge = _FakePlaywrightBridge()
         result = bridge.handle_command(
             "browser.init",
@@ -174,13 +174,13 @@ class TestPluginConfig:
         assert bridge.plugin_config == {"launch": {"headless": True}}
 
     @pytest.mark.parametrize("init_arg", [{}, {"config": None}])
-    def test_init_handler_defaults_to_empty_when_config_missing(self, init_arg):
+    def test_init_handler_defaults_to_empty_when_config_missing(self, init_arg) -> None:
         bridge = _FakePlaywrightBridge()
         result = bridge.handle_command("browser.init", init_arg, cmd_id=2)
         assert result["result"] == {"ok": True}
         assert bridge.plugin_config == {}
 
-    def test_init_handler_on_playwright_bridge(self):
+    def test_init_handler_on_playwright_bridge(self) -> None:
         """The handler is available on a plain PlaywrightBridge without Playwright."""
         bridge = PlaywrightBridge()
         result = bridge.handle_command("browser.init", {"config": {"x": 1}}, cmd_id=7)
@@ -197,7 +197,9 @@ class TestFingerprintManagedContext:
     @pytest.mark.parametrize(
         "flag,has_viewport,has_ua", [(False, True, True), (True, False, False)]
     )
-    def test_context_viewport_and_user_agent_presence(self, flag, has_viewport, has_ua):
+    def test_context_viewport_and_user_agent_presence(
+        self, flag, has_viewport, has_ua
+    ) -> None:
         bridge = _FakePlaywrightBridge()
         bridge._fingerprint_managed_context = flag
         bridge.create_browser_context({})
@@ -207,7 +209,7 @@ class TestFingerprintManagedContext:
             assert call["viewport"] == {"width": 1280, "height": 720}
         assert ("user_agent" in call) == has_ua
 
-    def test_storage_state_forwarded_in_both_modes(self):
+    def test_storage_state_forwarded_in_both_modes(self) -> None:
         bridge = _FakePlaywrightBridge()
         state = {"cookies": [], "origins": []}
         # Default mode
@@ -232,7 +234,7 @@ class TestSkipDefaultViewport:
     ``_fingerprint_managed_context = True``.
     """
 
-    def test_default_does_not_pass_no_viewport(self):
+    def test_default_does_not_pass_no_viewport(self) -> None:
         bridge = _FakePlaywrightBridge()
         bridge._fingerprint_managed_context = True
         # default _skip_default_viewport = False
@@ -240,7 +242,7 @@ class TestSkipDefaultViewport:
         call = bridge._fake_browser.new_context_calls[-1]
         assert "no_viewport" not in call
 
-    def test_skip_passes_no_viewport_true(self):
+    def test_skip_passes_no_viewport_true(self) -> None:
         bridge = _FakePlaywrightBridge()
         bridge._fingerprint_managed_context = True
         bridge._skip_default_viewport = True
@@ -251,7 +253,7 @@ class TestSkipDefaultViewport:
         assert "viewport" not in call
         assert "user_agent" not in call
 
-    def test_skip_ignored_when_not_fingerprint_managed(self):
+    def test_skip_ignored_when_not_fingerprint_managed(self) -> None:
         # The elif branch only fires under fingerprint-managed mode;
         # shipped bridges keep their hard-coded viewport/UA regardless.
         bridge = _FakePlaywrightBridge()
@@ -262,7 +264,7 @@ class TestSkipDefaultViewport:
         assert call["viewport"] == {"width": 1280, "height": 720}
         assert "user_agent" in call
 
-    def test_skip_forwards_storage_state(self):
+    def test_skip_forwards_storage_state(self) -> None:
         bridge = _FakePlaywrightBridge()
         bridge._fingerprint_managed_context = True
         bridge._skip_default_viewport = True
@@ -283,17 +285,17 @@ class TestLocalNetworkAccess:
     and a raising grant (pre-LNA Chromium / older Playwright) is
     suppressed so context creation still succeeds."""
 
-    def test_flag_off_does_not_grant(self):
+    def test_flag_off_does_not_grant(self) -> None:
         context = _FakePlaywrightBridge().create_browser_context({})
         assert context.grant_calls == []
 
-    def test_flag_on_grants_lna(self):
+    def test_flag_on_grants_lna(self) -> None:
         bridge = _FakePlaywrightBridge()
         bridge._local_network_access = True
         context = bridge.create_browser_context({})
         assert context.grant_calls == [["local-network-access"]]
 
-    def test_raising_grant_is_suppressed(self):
+    def test_raising_grant_is_suppressed(self) -> None:
         bridge = _FakePlaywrightBridge(raise_on_grant=True)
         bridge._local_network_access = True
         context = bridge.create_browser_context({})
@@ -306,7 +308,7 @@ class TestLocalNetworkAccess:
 
 
 class TestScrollViaWheel:
-    def test_default_uses_eval_scrollby(self):
+    def test_default_uses_eval_scrollby(self) -> None:
         bridge = _FakePlaywrightBridge()
         page = _FakePage()
         _bind_session(bridge, page)
@@ -318,7 +320,7 @@ class TestScrollViaWheel:
         assert arg == 800
 
     @pytest.mark.parametrize("direction,expected_dy", [("down", 800), ("up", -800)])
-    def test_scroll_via_wheel_uses_mouse_wheel(self, direction, expected_dy):
+    def test_scroll_via_wheel_uses_mouse_wheel(self, direction, expected_dy) -> None:
         bridge = _FakePlaywrightBridge()
         bridge._scroll_via_wheel = True
         page = _FakePage()
@@ -345,7 +347,7 @@ class TestEvalPrefix:
             ("mw:", "() => navigator.userAgent", "mw:", "UA-string"),
         ],
     )
-    def test_eval_prefix(self, prefix, expression, eval_key, expected_result):
+    def test_eval_prefix(self, prefix, expression, eval_key, expected_result) -> None:
         # Prefix is prepended unconditionally — writes and reads both get it.
         bridge = _FakePlaywrightBridge()
         bridge._eval_prefix = prefix
@@ -373,7 +375,7 @@ class TestWrapMwEvalInEval:
     @pytest.mark.parametrize(
         "prefix,expected", [("", "let x = 5; x + 1"), ("mw:", "mw:let x = 5; x + 1")]
     )
-    def test_default_off_expression_unwrapped(self, prefix, expected):
+    def test_default_off_expression_unwrapped(self, prefix, expected) -> None:
         """Default off: expression is passed through unwrapped (bit-identical),
         with only the prefix prepended when set."""
         bridge = _FakePlaywrightBridge()
@@ -394,7 +396,7 @@ class TestWrapMwEvalInEval:
     )
     def test_flag_on_wraps_in_eval(
         self, prefix, script, expected_expr, eval_key, expected_result
-    ):
+    ) -> None:
         """Flag on: expression becomes ``eval(<json>)`` (with ``_eval_prefix``
         prepended when set) — the production shape; a plain expression still
         round-trips its value."""
@@ -412,7 +414,7 @@ class TestWrapMwEvalInEval:
             assert result["success"] is True
             assert result["result"] == expected_result
 
-    def test_flag_on_escapes_special_characters(self):
+    def test_flag_on_escapes_special_characters(self) -> None:
         """Flag on: quotes / newlines / backslashes in the script are JSON-escaped
         so the embedded string literal is always valid JS."""
         bridge = _FakePlaywrightBridge()
@@ -432,7 +434,7 @@ class TestWrapMwEvalInEval:
         literal = sent[len("mw:eval(") : -1]
         assert _json.loads(literal) == script
 
-    def test_no_retry_on_syntax_error(self):
+    def test_no_retry_on_syntax_error(self) -> None:
         """A terminal eval error (e.g. a genuine SyntaxError through the
         eval wrap) propagates after a SINGLE call — no retry, no
         wait_for_load_state."""
@@ -450,7 +452,7 @@ class TestWrapMwEvalInEval:
         assert len(page.eval_calls) == 1  # no retry
         assert page.wait_for_load_state_calls == []  # no recovery machinery
 
-    def test_retry_once_on_context_destroyed(self):
+    def test_retry_once_on_context_destroyed(self) -> None:
         """A transient "Execution context was destroyed" error triggers one
         wait_for_load_state + retry.  After the retry succeeds, the result
         is returned as success."""
@@ -539,7 +541,7 @@ class TestDescribeQuirks:
             ),
         ],
     )
-    def test_describe_quirks_surfaces_overrides(self, overrides, expected):
+    def test_describe_quirks_surfaces_overrides(self, overrides, expected) -> None:
         """The handler surfaces overridden quirks alongside the defaults."""
         bridge = _FakePlaywrightBridge()
         for k, v in overrides.items():
@@ -548,7 +550,7 @@ class TestDescribeQuirks:
         assert "result" in result
         assert result["result"] == expected
 
-    def test_plain_playwright_bridge_returns_all_defaults(self):
+    def test_plain_playwright_bridge_returns_all_defaults(self) -> None:
         """A plain ``PlaywrightBridge`` returns default quirks values."""
         bridge = PlaywrightBridge()
         result = bridge.handle_command("browser.describeQuirks", {}, 4)
@@ -563,7 +565,7 @@ class TestDescribeQuirks:
         assert q["retry_context_destroyed"] is False
         assert q["csp_safe_readonly_via_init_script"] is False
 
-    def test_descriptor_is_built_from_the_registry(self):
+    def test_descriptor_is_built_from_the_registry(self) -> None:
         """The handler response equals the ``_QUIRK_FLAGS`` registry: each
         entry's class attribute supplies the value under its de-underscored
         key."""
@@ -574,7 +576,7 @@ class TestDescribeQuirks:
         }
         assert result["result"] == expected
 
-    def test_registry_names_are_declared_attributes(self):
+    def test_registry_names_are_declared_attributes(self) -> None:
         """Every registry name is a declared class attribute, so a renamed
         flag without a registry update fails here instead of silently
         dropping from the descriptor."""
@@ -602,7 +604,7 @@ class TestReadOnlyEval:
     )
     def test_read_only_bypasses_prefix_and_wrap(
         self, prefix, wrap, eval_key, expected_result
-    ):
+    ) -> None:
         """read_only=True: no mw: prefix, no eval() wrap — raw expression."""
         bridge = _FakePlaywrightBridge()
         bridge._eval_prefix = prefix
@@ -617,7 +619,7 @@ class TestReadOnlyEval:
             assert result["success"]
             assert result["result"] == expected_result
 
-    def test_write_path_unchanged(self):
+    def test_write_path_unchanged(self) -> None:
         """The write path with read_only=False explicitly set still applies
         the eval wrap — identical to leaving it unset."""
         bridge = _FakePlaywrightBridge()
@@ -676,11 +678,11 @@ class TestCspSafeReadonlyViaInitScript:
     """Tests for the CSP-safe read-only eval quirk (patched-Firefox stealth
     binaries whose page.evaluate is CSP-blocked on strict sites)."""
 
-    def test_default_off(self):
+    def test_default_off(self) -> None:
         """Shipped bridges keep the quirk off (bit-identical behaviour)."""
         assert not PlaywrightBridge._csp_safe_readonly_via_init_script
 
-    def test_register_noops_without_script(self):
+    def test_register_noops_without_script(self) -> None:
         """No ``readOnlyExtractorScript`` in config → no init script registered."""
         bridge = _FakePlaywrightBridge()
         bridge._plugin_config = {}
@@ -689,7 +691,7 @@ class TestCspSafeReadonlyViaInitScript:
         assert ctx.init_scripts == []
         assert bridge._readonly_extractor_script == ""
 
-    def test_register_strips_trailing_semicolon_and_uses_dcl(self):
+    def test_register_strips_trailing_semicolon_and_uses_dcl(self) -> None:
         """The wrapper assigns the script directly (no wrapping parens that
         would put the script's trailing ``;`` inside parens → SyntaxError),
         and defers to ``DOMContentLoaded`` (not ``load``)."""
@@ -718,7 +720,7 @@ class TestCspSafeReadonlyViaInitScript:
         # Writes to the known meta tag.
         assert "__pi-extract" in wrapper
 
-    def test_do_evaluate_read_only_serves_from_meta(self):
+    def test_do_evaluate_read_only_serves_from_meta(self) -> None:
         """``do_evaluate(read_only=True)`` with the matching expression reads
         the stashed meta and returns the urldecoded JSON — no ``page.evaluate``."""
         from urllib.parse import quote
@@ -762,7 +764,7 @@ class TestCspSafeReadonlyViaInitScript:
         eval_key,
         expected_result,
         expect_query,
-    ):
+    ) -> None:
         """A read_only eval that can't be served from the meta (expression
         doesn't match the gate, or the meta is absent) falls through to
         ``page.evaluate`` — no silent stale-meta return."""
@@ -786,12 +788,12 @@ class TestSettleDefaultsFromSharedJson:
     """Settle defaults derive from ``browser-data.json`` (navSettle) so the
     TS and Python settles stay in lockstep — no hard-coded copies."""
 
-    def test_settle_budget_default_matches_shared_json(self):
+    def test_settle_budget_default_matches_shared_json(self) -> None:
         from pi_browser_bridge.browser_data import NAV_SETTLE
 
         assert PlaywrightBridge._settle_budget_ms == NAV_SETTLE["settleTimeoutMs"]
 
-    def test_race_window_uses_shared_settle_race_ms(self):
+    def test_race_window_uses_shared_settle_race_ms(self) -> None:
         """The race window waits exactly the shared ``navSettle.settleRaceMs``
         duration — no hard-coded copy and no premature load-wait."""
         from pi_browser_bridge.browser_data import NAV_SETTLE

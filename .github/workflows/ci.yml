@@ -63,6 +63,7 @@ jobs:
   structural:
     name: Structural tests
     runs-on: ubuntu-latest
+    timeout-minutes: 30
 
     permissions:
       contents: read
@@ -103,20 +104,29 @@ jobs:
       - name: Lint TypeScript (lint)
         run: npm run lint
 
-      # JSON format check (prettier --check), matching the hook's JSON
-      # entry so a --no-verify commit can't slip a misformatted file by.
-      - name: Format check JSON (lint:json)
+      # Type-check all workspace packages with the strict shared
+      # tsconfig (tsc --noEmit per package; no root tsconfig.json).
+      - name: Type-check TypeScript (typecheck)
+        run: npm run typecheck
+
+      # JSON + YAML format check (prettier --check), matching the
+      # hook's JSON entry so a --no-verify commit can't slip a
+      # misformatted file by.
+      - name: Format check JSON/YAML (lint:json)
         run: npm run lint:json
 
       # Python lint + format check (ruff, declared in python-base's
       # dev dependency-group and provisioned by `uv run`; see ruff.toml).
       - name: Setup uv (Python tooling runner)
         uses: astral-sh/setup-uv@v6
+        with:
+          enable-cache: true
 
       # Assert the committed uv.lock is in sync with pyproject.toml so
       # the UV_FROZEN runs below always install exactly the locked set.
       - name: Check uv.lock is up to date
-        run: uv lock --check --project packages/pi-lean-portal/backends/python-base
+        run:
+          uv lock --check --project packages/pi-lean-portal/backends/python-base
 
       - name: Lint Python (lint:py)
         run: npm run lint:py
@@ -146,7 +156,11 @@ jobs:
   miniwob:
     name: MiniWoB browser tests
     runs-on: ubuntu-latest
+    timeout-minutes: 60
     needs: structural
+
+    permissions:
+      contents: read
     # On push/PR always run; on workflow_dispatch only when the
     # "miniwob" input is toggled on.
     if: >-
@@ -194,12 +208,16 @@ jobs:
       # structural job provisions.
       - name: Setup uv (Python tooling runner)
         uses: astral-sh/setup-uv@v6
+        with:
+          enable-cache: true
 
       - name: Sync bridge backend environment
         run: uv sync --project packages/pi-lean-portal/backends/python-base
 
       - name: Install bridge backend browsers (chromium, firefox)
-        run: uv run --project packages/pi-lean-portal/backends/python-base playwright install chromium firefox
+        run:
+          uv run --project packages/pi-lean-portal/backends/python-base
+          playwright install chromium firefox
 
       - name: Setup MiniWoB++ content
         run: npm run setup:miniwob
@@ -227,6 +245,9 @@ jobs:
   contributed:
     name: Contributed backends (Camoufox)
     runs-on: ubuntu-latest
+    timeout-minutes: 60
+    permissions:
+      contents: read
     if: >-
       ${{ github.event_name == 'workflow_dispatch' &&
       github.event.inputs.contributed == 'true' }}

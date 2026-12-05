@@ -48,9 +48,12 @@ npm run test:ci                          # Structural + contributed-backend cont
 npm run lint                             # oxlint over the whole tree (warnings denied)
 npm run fmt:check                        # oxfmt format check over the whole tree
 npm run lint:md                          # prettier + markdownlint over **/*.md
-npm run lint:json                        # prettier over **/*.json
+npm run lint:json                        # prettier over **/*.{json,yml,yaml}
 npm run lint:py                          # ruff lint over Python (via uv)
 npm run fmt:py:check                     # ruff format check over Python (via uv)
+npm run fmt:md                           # prettier --write over markdown
+npm run fmt:json                         # prettier --write over JSON/YAML
+npm run typecheck                        # tsc --noEmit per workspace package
 npm run test:py-bridge                   # Python bridge unit tests (pytest, no browser)
 npm run test:miniwob                     # MiniWoB++ cross-engine suite (auto-skips without browsers) — see bench/AGENTS.md
 npm run setup:miniwob                    # one-time clone of MiniWoB++ content
@@ -237,10 +240,12 @@ ruff-format default).
 - **TS/JS** is formatted by **oxfmt** and linted by **oxlint** (both pinned in
   root `package.json`; configs live in `.oxfmtrc.json` / `.oxlintrc.json`). The
   husky pre-commit hook runs lint-staged: `oxfmt` then
-  `oxlint --fix --deny-warnings` on staged `.ts` files. `npm run fmt` /
-  `npm run fmt:check` / `npm run lint` cover the whole tree.
-- **markdown + JSON** stay on prettier (`.prettierrc.json`, `lint:md`,
-  `lint:json`, lint-staged).
+  `oxlint --fix --deny-warnings` on staged TS/JS files, prettier and
+  markdownlint on staged markdown, prettier on staged JSON, and ruff
+  format/check on staged Python files. `npm run fmt` / `npm run fmt:check` /
+  `npm run lint` cover the whole tree.
+- **markdown, JSON, and YAML** stay on prettier (`.prettierrc.json`, `lint:md`,
+  `lint:json` (also covers yml/yaml), lint-staged).
 - **Python** is formatted and linted by **ruff** (pinned as an official dev
   dependency in `packages/pi-lean-portal/backends/python-base/pyproject.toml`
   `[dependency-groups]`; invoked everywhere via

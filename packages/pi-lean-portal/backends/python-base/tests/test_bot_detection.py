@@ -38,22 +38,22 @@ class _MockPage:
 class TestCheckBotDetection:
     """Tests for check_bot_detection() with mock pages."""
 
-    def test_normal_page_not_detected(self):
+    def test_normal_page_not_detected(self) -> None:
         """A normal page with no bot signals returns False."""
         page = _MockPage(title="Example Domain", body_text="Welcome to Example")
         assert check_bot_detection(page) == False
 
-    def test_cloudflare_in_title(self):
+    def test_cloudflare_in_title(self) -> None:
         """'cloudflare' in the title triggers bot detection."""
         page = _MockPage(title="Just a moment... | Cloudflare")
         assert check_bot_detection(page) == True
 
-    def test_verify_human_in_title(self):
+    def test_verify_human_in_title(self) -> None:
         """'verify you are human' in the title triggers bot detection."""
         page = _MockPage(title="Verify you are human")
         assert check_bot_detection(page) == True
 
-    def test_captcha_in_title_not_detected(self):
+    def test_captcha_in_title_not_detected(self) -> None:
         """'captcha' in the title does NOT trigger bot detection.
 
         Single-word signals like 'captcha' are deliberately excluded
@@ -63,7 +63,7 @@ class TestCheckBotDetection:
         page = _MockPage(title="CAPTCHA Challenge")
         assert check_bot_detection(page) == False
 
-    def test_akamai_reference_in_body(self):
+    def test_akamai_reference_in_body(self) -> None:
         """Akamai-style reference codes in body trigger bot detection."""
         page = _MockPage(
             title="Error",
@@ -71,7 +71,7 @@ class TestCheckBotDetection:
         )
         assert check_bot_detection(page) == True
 
-    def test_recaptcha_in_html(self):
+    def test_recaptcha_in_html(self) -> None:
         """'recaptcha' in HTML triggers bot detection."""
         page = _MockPage(
             title="Form",
@@ -80,7 +80,7 @@ class TestCheckBotDetection:
         )
         assert check_bot_detection(page) == True
 
-    def test_exception_during_title_safe(self):
+    def test_exception_during_title_safe(self) -> None:
         """If title() raises, bot detection still checks body and HTML."""
 
         class _BrokenPage:
@@ -96,7 +96,7 @@ class TestCheckBotDetection:
 
         assert check_bot_detection(_BrokenPage()) == True
 
-    def test_exception_during_evaluate_safe(self):
+    def test_exception_during_evaluate_safe(self) -> None:
         """If evaluate() raises, bot detection returns False gracefully."""
 
         class _BrokenEvalPage:
