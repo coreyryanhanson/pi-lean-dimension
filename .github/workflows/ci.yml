@@ -96,6 +96,11 @@ jobs:
       - name: Lint TypeScript (lint)
         run: npm run lint
 
+      # JSON format check (prettier --check), matching the hook's JSON
+      # entry so a --no-verify commit can't slip a misformatted file by.
+      - name: Format check JSON (lint:json)
+        run: npm run lint:json
+
       # Python lint + format check (ruff, declared in python-base's
       # dev dependency-group and provisioned by `uv run`; see ruff.toml).
       - name: Setup uv (Python tooling runner)

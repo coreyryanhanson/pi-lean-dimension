@@ -16,6 +16,8 @@
 		"**/node_modules/**",
 		"**/.venv/**",
 		"**/.pytest_cache/**",
+		"**/.ruff_cache/**",
+		"**/.pi-subagents/**",
 		"backlog/**"
 	]
 }

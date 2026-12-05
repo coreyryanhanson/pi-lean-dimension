@@ -45,6 +45,12 @@ entrypoint: `packages/pi-lean-host/index.ts`. Search entrypoint:
 ```bash
 npm test                                 # vitest run — all workspace tests (may hang if browser binaries missing)
 npm run test:ci                          # Structural + contributed-backend contract tests; 2-3 min with backends installed
+npm run lint                             # oxlint over the whole tree (warnings denied)
+npm run fmt:check                        # oxfmt format check over the whole tree
+npm run lint:md                          # prettier + markdownlint over **/*.md
+npm run lint:json                        # prettier over **/*.json
+npm run lint:py                          # ruff lint over Python (via uv)
+npm run fmt:py:check                     # ruff format check over Python (via uv)
 npm run test:py-bridge                   # Python bridge unit tests (pytest, no browser)
 npm run test:miniwob                     # MiniWoB++ cross-engine suite (auto-skips without browsers) — see bench/AGENTS.md
 npm run setup:miniwob                    # one-time clone of MiniWoB++ content
