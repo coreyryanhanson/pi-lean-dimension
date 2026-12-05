@@ -74,7 +74,7 @@ jobs:
       - name: Install dependencies
         run: npm ci
 
-      # Markdown lint + format check over the changelog files
+      # Markdown lint + format check over the whole tree
       # (lint:md = prettier --check + markdownlint-cli2). Runs before
       # the suites so a lint failure fails the job fast.
       - name: Lint markdown (lint:md)

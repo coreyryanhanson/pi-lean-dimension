@@ -50,7 +50,7 @@
 		"vitest": "^4.1.8"
 	},
 	"lint-staged": {
-		"*.ts": [
+		"*.{ts,mts,cts,js,mjs,cjs}": [
 			"oxfmt",
 			"oxlint --fix --deny-warnings"
 		],

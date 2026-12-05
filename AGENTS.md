@@ -56,10 +56,9 @@ npx vitest run <path/to/test.ts>         # single test file
 
 There is no build step (`noEmit: true` in tsconfig). The extension is loaded
 directly by pi from the source TypeScript files. Markdown is formatted with
-prettier and linted with markdownlint-cli2 (`npm run lint:md`, scoped to the
-per-package CHANGELOGs; enforced by a `lint-staged` pre-commit hook). Lockstep
-versioning via `scripts/sync-versions.js`; release pipeline in
-`scripts/release.mjs`.
+prettier and linted with markdownlint-cli2 (`npm run lint:md`; enforced by a
+`lint-staged` pre-commit hook). Lockstep versioning via
+`scripts/sync-versions.js`; release pipeline in `scripts/release.mjs`.
 
 ## Directory Layout
 
