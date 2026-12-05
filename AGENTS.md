@@ -230,9 +230,9 @@ preflight gate — see [`bench/AGENTS.md`](bench/AGENTS.md).
 
 ## Formatting
 
-Tabs everywhere prettier/oxformat governs (`useTabs: true` covers markdown +
-JSON via prettier, and TS/JS via oxfmt). Exception: Python stays 4 spaces (PEP 8
-/ ruff-format default).
+Tabs everywhere prettier/oxfmt governs (`useTabs: true` covers markdown + JSON
+via prettier, and TS/JS via oxfmt). Exception: Python stays 4 spaces (PEP 8 /
+ruff-format default).
 
 - **TS/JS** is formatted by **oxfmt** and linted by **oxlint** (both pinned in
   root `package.json`; configs live in `.oxfmtrc.json` / `.oxlintrc.json`). The
