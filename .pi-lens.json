@@ -4,9 +4,5 @@
 		"no-non-null-assertion": { "disable": ["no-non-null-assertion"] },
 		"nested-ternary": { "disable": ["nested-ternary"] }
 	},
-	"ignore": [
-		"CHANGELOG.md",
-		"README.md",
-		"packages/*/README.md"
-	]
+	"ignore": ["CHANGELOG.md", "README.md", "packages/*/README.md"]
 }

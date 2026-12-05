@@ -36,21 +36,22 @@ operations:
       minmagnitude:
         description: Include only events with magnitude at least this value.
 ---
+
 # USGS (synthetic axis guide) — transform-builtin on restGet AND paginate
 
 Synthetic coverage fixture for the `transform-builtin` axis (both
-`transform: true × via: restGet` and `transform: true × via: paginate`),
-plus `exec-restGet`, `exec-paginate` (offset-limit), and `transport`. There
-is **no live endpoint** — exercised only against mocked transport.
+`transform: true × via: restGet` and `transform: true × via: paginate`), plus
+`exec-restGet`, `exec-paginate` (offset-limit), and `transport`. There is **no
+live endpoint** — exercised only against mocked transport.
 
 The co-located `helper.ts` exports a named `transform` that reshapes each
-GeoJSON `Feature`'s positional `geometry.coordinates: [lon, lat, depth]`
-into flat `lon`/`lat`/`depth` fields (the G7 non-flat geo shape).
+GeoJSON `Feature`'s positional `geometry.coordinates: [lon, lat, depth]` into
+flat `lon`/`lat`/`depth` fields (the G7 non-flat geo shape).
 
 ## Operations
 
 - **`getAllHour`** (`restGet`, `transform: true`) — a snapshot
   `FeatureCollection`; the transform reshapes the whole body's `features[]`.
 - **`queryEvents`** (`paginate`, offset-limit, `transform: true`) — the
-  transform runs per item; a throwing transform routes the item to
-  `failedItems` (raw, never dropped).
+  transform runs per item; a throwing transform routes the item to `failedItems`
+  (raw, never dropped).

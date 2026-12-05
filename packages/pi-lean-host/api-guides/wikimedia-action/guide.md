@@ -45,29 +45,33 @@ operations:
       format:
         default: json
       titles:
-        description: Page titles to query — at least one of titles, pageids, revids.
+        description:
+          Page titles to query — at least one of titles, pageids, revids.
       pageids:
-        description: Page IDs to query — at least one of titles, pageids, revids.
+        description:
+          Page IDs to query — at least one of titles, pageids, revids.
       revids:
-        description: Revision IDs to query — at least one of titles, pageids, revids.
+        description:
+          Revision IDs to query — at least one of titles, pageids, revids.
 ---
+
 # Wikimedia Action (synthetic axis guide) — tokenBag + transform (paginate)
 
 Synthetic coverage fixture for the `tokenBag` pagination style (the rarest
-style, previously exercised only by the real `en.wikipedia.org-action`
-guide) paired with `transform: true × via: paginate` to reinforce
-`transform-builtin`. Plus `exec-paginate` and `transport`. There is **no
-live endpoint** — exercised only against mocked transport.
+style, previously exercised only by the real `en.wikipedia.org-action` guide)
+paired with `transform: true × via: paginate` to reinforce `transform-builtin`.
+Plus `exec-paginate` and `transport`. There is **no live endpoint** — exercised
+only against mocked transport.
 
 ## Operations
 
-- **`listRecentChanges`** (`paginate`, `tokenBag`, `transform: true`) —
-  merges the continuation keys (`continue.rccontinue`,
-  `continue.continue`) from each page into the next request's query params.
-  A throwing per-item transform routes that item to `failedItems` (raw).
+- **`listRecentChanges`** (`paginate`, `tokenBag`, `transform: true`) — merges
+  the continuation keys (`continue.rccontinue`, `continue.continue`) from each
+  page into the next request's query params. A throwing per-item transform
+  routes that item to `failedItems` (raw).
 - **`queryPages`** (`restGet`, `requiresAnyOf`) — accepts pages by `titles`
   **OR** `pageids` **OR** `revids` (MediaWiki `action=query`): three
   interchangeable single params, the clean v1 shape for `requiresAnyOf`.
-  Soft-enforced by the real API (empty spec → empty batch, not a 400), but
-  as a synthetic fixture the shape fit is what matters — it exercises the
-  field end-to-end (parser → render → verify → `buildQueryParams`).
+  Soft-enforced by the real API (empty spec → empty batch, not a 400), but as a
+  synthetic fixture the shape fit is what matters — it exercises the field
+  end-to-end (parser → render → verify → `buildQueryParams`).

@@ -66,7 +66,7 @@ versioning via `scripts/sync-versions.js`; release pipeline in
 Each subtree with its own `AGENTS.md` owns its internals — don't enumerate them
 here. Pointers below are for locating the child file.
 
-```
+```text
 pi-lean-dimension/                       (monorepo root)
 ├── package.json                         (name: pi-lean-portal-workspace, private, workspaces: ["packages/*"])
 ├── tsconfig.base.json
@@ -219,6 +219,12 @@ truth for the step lists.
 Both `workflow_dispatch` inputs (**miniwob**, **contributed**) default to off,
 so a bare manual run only exercises `structural`. Never bypass the MiniWoB
 preflight gate — see [`bench/AGENTS.md`](bench/AGENTS.md).
+
+## Formatting
+
+Tabs everywhere prettier/oxformat governs (`useTabs: true` already covers
+markdown + JSON; set `indentStyle: "tab"` when oxformat is added for TS).
+Exception: Python stays 4 spaces (PEP 8 / ruff-format default).
 
 ## TypeScript Quirks
 

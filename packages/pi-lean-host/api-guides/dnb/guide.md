@@ -29,6 +29,7 @@ operations:
       metadataPrefix:
         default: oai_dc
 ---
+
 # DNB OAI-PMH (synthetic axis guide) — resumptionToken + XML
 
 Synthetic coverage fixture for the `resumptionToken` pagination style,
@@ -38,12 +39,12 @@ transport.
 
 ## Operations
 
-- **`oaiListRecords`** (`paginate`, `resumptionToken`, XML) — echoes the
-  opaque `resumptionToken` from each page into the next request; a terminal
-  token (no `#text`) stops pagination. `totalCountPath` surfaces
-  `@_completeListSize` as `serverTotal`.
+- **`oaiListRecords`** (`paginate`, `resumptionToken`, XML) — echoes the opaque
+  `resumptionToken` from each page into the next request; a terminal token (no
+  `#text`) stops pagination. `totalCountPath` surfaces `@_completeListSize` as
+  `serverTotal`.
 - **`errorPath: OAI-PMH.error`** — an OAI-PMH error page
-  (`<OAI-PMH><error code="noRecordsMatch">…</error></OAI-PMH>`, no
-  `ListRecords` at all) fails loudly via the 200-envelope check instead of
-  exiting the walk with silent `items: []`; a clean page has no `<error>`
-  element (declared-absent = not an error).
+  (`<OAI-PMH><error code="noRecordsMatch">…</error></OAI-PMH>`, no `ListRecords`
+  at all) fails loudly via the 200-envelope check instead of exiting the walk
+  with silent `items: []`; a clean page has no `<error>` element
+  (declared-absent = not an error).

@@ -31,12 +31,13 @@ operations:
           Include the server-reported total (`@iot.count`) in the response —
           surfaced as `serverTotal`.
 ---
+
 # FROST SensorThings (axis guide) — quoted dotted keys + nextLink
 
 Axis-guide fixture for the **dotted-key** axis: OData v4 pagination lives in
 literal top-level keys whose dots are part of the key name (`@iot.nextLink`,
-`@iot.count`), so every path goes through the quoted-bracket form `['…']`.
-Also carries `exec-paginate` (nextLink style — the sole server-supplied-URL
+`@iot.count`), so every path goes through the quoted-bracket form `['…']`. Also
+carries `exec-paginate` (nextLink style — the sole server-supplied-URL
 SSRF-guard path) and `transport`.
 
 Response payloads are **real** (EEA air-quality instance, Fraunhofer FROST
@@ -46,6 +47,6 @@ claim** here — the full live-verified recipe lives in caritas.
 
 ## Operations
 
-- **`listThings`** (`paginate`, nextLink) — walks `['@iot.nextLink']` past
-  page 1; `['@iot.count']` surfaces `serverTotal`. OData system query
-  options (`$top`, `$filter`, …) flow through via `passthrough: true`.
+- **`listThings`** (`paginate`, nextLink) — walks `['@iot.nextLink']` past page
+  1; `['@iot.count']` surfaces `serverTotal`. OData system query options
+  (`$top`, `$filter`, …) flow through via `passthrough: true`.

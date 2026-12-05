@@ -1,7 +1,8 @@
 ---
 kind: api
 schemaVersion: 1
-description: Google Drive v3 file reads — metadata JSON and binary content downloads.
+description:
+  Google Drive v3 file reads — metadata JSON and binary content downloads.
 domains:
   - drive.google.com
 shortName: Google Drive
@@ -68,30 +69,30 @@ operations:
       fileId:
         description: The ID of the file whose metadata to read.
       fields:
-        description: Comma-separated metadata fields to return (partial response).
+        description:
+          Comma-separated metadata fields to return (partial response).
 ---
+
 # Google Drive v3 downloads (synthetic axis guide) — download axis
 
-Compressed twin of the real Google Drive v3 API shape — the only
-provider whose byte-download behavior is probe-verified end-to-end
-(plain authenticated GETs serve `200` + full `Content-Length` at
-multi-GB sizes, so the plain streaming download arm covers the full
-range; no chunked op is declared). Covers the `download` axis the way
-`dnb` carries the error envelope: `download: true` on `restGet` ops,
-the omitted-`accept` → `*/*` parser substitution, and the production
-combination no other fixture carries (`oauth2 authorization_code` +
-`authorizeParams` + `download: true`). No live endpoint — exercised
-only against mocked transport. Doubles as the authoring template for
-the caritas `google-drive-v3` port.
+Compressed twin of the real Google Drive v3 API shape — the only provider whose
+byte-download behavior is probe-verified end-to-end (plain authenticated GETs
+serve `200` + full `Content-Length` at multi-GB sizes, so the plain streaming
+download arm covers the full range; no chunked op is declared). Covers the
+`download` axis the way `dnb` carries the error envelope: `download: true` on
+`restGet` ops, the omitted-`accept` → `*/*` parser substitution, and the
+production combination no other fixture carries (`oauth2 authorization_code` +
+`authorizeParams` + `download: true`). No live endpoint — exercised only against
+mocked transport. Doubles as the authoring template for the caritas
+`google-drive-v3` port.
 
 ## Operations
 
-- **`filesDownload`** (`restGet`, `download: true`) —
-  `/drive/v3/files/{fileId}` with `alt=media` (defaulted): the file's
-  binary content, streamed to `saveTo`.
+- **`filesDownload`** (`restGet`, `download: true`) — `/drive/v3/files/{fileId}`
+  with `alt=media` (defaulted): the file's binary content, streamed to `saveTo`.
 - **`filesExport`** (`restGet`, `download: true`) —
-  `/drive/v3/files/{fileId}/export?mimeType=…`: a Google Workspace
-  file exported to the requested MIME type, streamed to `saveTo`.
-- **`filesMetadata`** (`restGet`, inline JSON) —
-  `/drive/v3/files/{fileId}` without `alt=media`: the file's metadata
-  document — the sibling text op on the same guide.
+  `/drive/v3/files/{fileId}/export?mimeType=…`: a Google Workspace file exported
+  to the requested MIME type, streamed to `saveTo`.
+- **`filesMetadata`** (`restGet`, inline JSON) — `/drive/v3/files/{fileId}`
+  without `alt=media`: the file's metadata document — the sibling text op on the
+  same guide.

@@ -41,22 +41,23 @@ operations:
     path: /repos/{owner}/{repo}
     accept: json
 ---
+
 # GitHub API (synthetic axis guide) — static-key auth + page pagination
 
 Synthetic coverage fixture for the `static-key-auth` axis (header-secret
-injection + fail-closed-before-request) and the `page` pagination style,
-plus `exec-restGet`, `exec-paginate`, and `transport`. There is **no live
-endpoint** — exercised only against mocked transport.
+injection + fail-closed-before-request) and the `page` pagination style, plus
+`exec-restGet`, `exec-paginate`, and `transport`. There is **no live endpoint**
+— exercised only against mocked transport.
 
-`auth.kind: static-key` with `secretRefs: { Authorization: { secret: api_key, optional: true } }`
-— a missing key proceeds unauthenticated; the request is only ever
-fail-closed when a *required* secret is absent (not exercised here — this
-guide marks the key optional to keep the fixture runnable without
-provisioning).
+`auth.kind: static-key` with
+`secretRefs: { Authorization: { secret: api_key, optional: true } }` — a missing
+key proceeds unauthenticated; the request is only ever fail-closed when a
+_required_ secret is absent (not exercised here — this guide marks the key
+optional to keep the fixture runnable without provisioning).
 
 ## Operations
 
-- **`searchRepos`** (`paginate`, `page` style) — `/search/repositories`
-  with `itemsPath: items`. When a key is provisioned, the transport's
-  captured headers must include `Authorization`.
+- **`searchRepos`** (`paginate`, `page` style) — `/search/repositories` with
+  `itemsPath: items`. When a key is provisioned, the transport's captured
+  headers must include `Authorization`.
 - **`getRepo`** (`restGet`) — a single repo by `{owner}/{repo}`.

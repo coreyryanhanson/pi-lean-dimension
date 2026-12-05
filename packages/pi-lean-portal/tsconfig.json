@@ -2,15 +2,8 @@
 	"extends": "../../tsconfig.base.json",
 	"compilerOptions": {
 		"jsx": "react-jsx",
-		"types": [
-			"node",
-			"vitest/globals"
-		]
+		"types": ["node", "vitest/globals"]
 	},
-	"include": [
-		"**/*.ts"
-	],
-	"exclude": [
-		"node_modules"
-	]
+	"include": ["**/*.ts"],
+	"exclude": ["node_modules"]
 }
