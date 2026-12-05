@@ -49,17 +49,15 @@ def check_bot_detection(page: Any) -> bool:
         title = ""
 
     try:
-        body_text: str = page.evaluate(
-            "() => document.body?.innerText || ''"
-        ) or ""
+        body_text: str = page.evaluate("() => document.body?.innerText || ''") or ""
         body_text = body_text.lower()
     except Exception:
         body_text = ""
 
     try:
-        html: str = page.evaluate(
-            "() => document.documentElement?.innerHTML || ''"
-        ) or ""
+        html: str = (
+            page.evaluate("() => document.documentElement?.innerHTML || ''") or ""
+        )
         html = html.lower()
     except Exception:
         html = ""

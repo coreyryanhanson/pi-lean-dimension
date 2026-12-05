@@ -13,15 +13,28 @@ import json
 import os
 
 import pytest
-from pi_browser_bridge.bot_detection import _BLOCK_SIGNALS, _BODY_ONLY_SIGNALS, _BODY_ONLY_PATTERNS, _HTML_SIGNALS
-from pi_browser_bridge.accessibility import INTERACTIVE_ROLES, INFORMATIONAL_ROLES, _role_icon
+from pi_browser_bridge.bot_detection import (
+    _BLOCK_SIGNALS,
+    _BODY_ONLY_SIGNALS,
+    _BODY_ONLY_PATTERNS,
+    _HTML_SIGNALS,
+)
+from pi_browser_bridge.accessibility import (
+    INTERACTIVE_ROLES,
+    INFORMATIONAL_ROLES,
+    _role_icon,
+)
 
 # Path to the shared JSON file (relative to this test file)
 # tests/ -> python-base/ -> backends/ -> pi-lean-portal/ -> core/shared/browser-data.json
 _SHARED_JSON = os.path.join(
     os.path.dirname(__file__),
-    "..", "..", "..",
-    "core", "shared", "browser-data.json",
+    "..",
+    "..",
+    "..",
+    "core",
+    "shared",
+    "browser-data.json",
 )
 
 

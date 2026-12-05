@@ -88,6 +88,16 @@ jobs:
       - name: Lint TypeScript (lint)
         run: npm run lint
 
+      # Python lint + format check (ruff, pinned via uvx; see ruff.toml).
+      - name: Setup uv (ruff runner)
+        uses: astral-sh/setup-uv@v6
+
+      - name: Lint Python (lint:py)
+        run: npm run lint:py
+
+      - name: Format check Python (fmt:py:check)
+        run: npm run fmt:py:check
+
       - name: Run structural tests (test:ci)
         run: npm run test:ci
 

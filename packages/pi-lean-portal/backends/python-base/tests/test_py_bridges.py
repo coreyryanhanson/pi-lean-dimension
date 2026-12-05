@@ -92,9 +92,7 @@ class TestDispatch:
     def test_type_missing_text(self, bridge_factory):
         """type without text returns INVALID_PARAMS."""
         _, bridge = bridge_factory
-        result = bridge.handle_command(
-            "browser.type", {"taskId": "t", "ref": "e1"}, 4
-        )
+        result = bridge.handle_command("browser.type", {"taskId": "t", "ref": "e1"}, 4)
         assert "error" in result
         assert "text" in result["error"]["message"]
 
@@ -139,9 +137,9 @@ class TestConsoleCap:
             page.fire_console(f"msg-{i}")
 
         assert len(messages) == 500, f"Expected 500, got {len(messages)}"
-        assert (
-            messages[0]["text"] == "msg-1"
-        ), "First entry should be msg-1 (msg-0 popped)"
+        assert messages[0]["text"] == "msg-1", (
+            "First entry should be msg-1 (msg-0 popped)"
+        )
         assert messages[-1]["text"] == "msg-500", "Last entry should be msg-500"
 
     def test_console_under_cap_retains_all(self, bridge_factory):

@@ -233,6 +233,11 @@ JSON via prettier, and TS/JS via oxfmt). Exception: Python stays 4 spaces (PEP 8
   `npm run fmt:check` / `npm run lint` cover the whole tree.
 - **markdown + JSON** stay on prettier (`.prettierrc.json`, `lint:md`,
   `lint:json`, lint-staged).
+- **Python** is formatted and linted by **ruff** (pinned via
+  `uvx ruff@<version>` in `package.json` scripts and lint-staged; config in
+  `ruff.toml` — E712 is ignored under `**/tests/**` where `== True/False` pytest
+  assertions are deliberate). The python-base venv also carries ruff so pi-lens
+  finds it in `.venv/bin`.
 - **pi-lens auto-format is disabled** (`.pi-lens.json` `format.enabled: false`):
   its formatter detection would pick prettier for `.ts` (prettier's config file
   sorts ahead of oxfmt's in pi-lens selection), fighting oxfmt at the pre-commit
