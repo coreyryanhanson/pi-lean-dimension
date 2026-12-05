@@ -224,7 +224,9 @@ function renderGuideDetail(
 			// primary guidance for shaping values, so they get their own lines.
 			for (const [k, spec] of qParams) {
 				if (spec.description) {
-					lines.push(`      ${k}: ${spec.description.replace(/\s+/g, " ").trim()}`);
+					lines.push(
+						`      ${k}: ${spec.description.replace(/\s+/g, " ").trim()}`,
+					);
 				}
 			}
 		}

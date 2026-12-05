@@ -24,10 +24,7 @@ import { describe, it, expect } from "vitest";
 import { mkdtempSync, mkdirSync, writeFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import {
-	parseApiGuide,
-	isStaleSchema,
-} from "../core/parse-api-guide.js";
+import { parseApiGuide, isStaleSchema } from "../core/parse-api-guide.js";
 import { loadApiGuidesFromDir } from "../core/guide-catalog.js";
 import { GUIDE_SCHEMA_VERSION } from "../core/api-guide-types.js";
 import type { ApiGuide, LoadedApiGuides } from "../core/api-guide-types.js";
@@ -99,7 +96,9 @@ describe("schemaVersion — hard gate", () => {
 		expect(result.error.field).toBe("schemaVersion");
 		// The fix teaches the re-stamp even though the author wrote nothing —
 		// an unversioned guide is treated as pre-v1.
-		expect(result.error.fix).toContain(`schemaVersion: ${GUIDE_SCHEMA_VERSION}`);
+		expect(result.error.fix).toContain(
+			`schemaVersion: ${GUIDE_SCHEMA_VERSION}`,
+		);
 		expect(result.error.fix).toContain("docs/migration-v1.md");
 	});
 
@@ -111,7 +110,9 @@ describe("schemaVersion — hard gate", () => {
 		]) {
 			const raw = STALE.replace("schemaVersion: 0", bad);
 			const result = parseApiGuide(raw, { filename: "example.com" });
-			expect(result.ok, `should refuse with ${JSON.stringify(bad)}`).toBe(false);
+			expect(result.ok, `should refuse with ${JSON.stringify(bad)}`).toBe(
+				false,
+			);
 			if (!result.ok) {
 				expect(result.error.field).toBe("schemaVersion");
 			}
@@ -210,7 +211,9 @@ describe("schemaVersion — loader arm (loadApiGuidesFromDir)", () => {
 				);
 				expect(bannerIdx).toBeGreaterThanOrEqual(0);
 				expect(
-					warns.filter((w) => w.includes("authored against an older guide schema")),
+					warns.filter((w) =>
+						w.includes("authored against an older guide schema"),
+					),
 				).toHaveLength(1);
 				expect(bannerIdx).toBeLessThan(
 					warns.findIndex((w) => w.includes("Malformed guide")),

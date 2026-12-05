@@ -64,9 +64,9 @@ export function handleStatusSubcommand(
 		try {
 			const bundled = resolveBundledPlaywright();
 			const detected = detectInstalledBrowsers(bundled.pw);
-			const states = ENGINES.map(
-				(e) => `${e} ${detected[e] ? "✓" : "✗"}`,
-			).join(" ");
+			const states = ENGINES.map((e) => `${e} ${detected[e] ? "✓" : "✗"}`).join(
+				" ",
+			);
 			const anyMissing = ENGINES.some((e) => !detected[e]);
 			msg += `\nBrowsers: ${states}${anyMissing ? " (run /web install)" : ""}`;
 		} catch {

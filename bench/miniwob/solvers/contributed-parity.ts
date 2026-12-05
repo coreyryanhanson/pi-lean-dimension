@@ -177,9 +177,8 @@ export function registerContributedParitySuite(
 		name,
 		available,
 		initPlugin: async (): Promise<BrowserPlugin> => {
-			const { PythonPluginAdapter } = await import(
-				"../../../packages/pi-lean-portal/backends/python-adapter.js"
-			);
+			const { PythonPluginAdapter } =
+				await import("../../../packages/pi-lean-portal/backends/python-adapter.js");
 			const plugin = new PythonPluginAdapter(name, {
 				bridgeScript: probe.bridgePath,
 				pythonPath: probe.venvPython,

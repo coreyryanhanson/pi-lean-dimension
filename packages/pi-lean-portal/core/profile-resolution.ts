@@ -197,4 +197,3 @@ export function formatProfileRefusal(name: string, names: string[]): string {
 		`To browse now without it, retry with profile="session" or profile="none" — cookies will NOT be saved to '${name}'.`,
 	].join("\n");
 }
-

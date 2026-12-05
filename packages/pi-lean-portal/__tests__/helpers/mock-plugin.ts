@@ -69,7 +69,8 @@ export class MockPlugin implements BrowserPlugin {
 
 	async cleanupAll(): Promise<void> {
 		this.record("cleanupAll", []);
-		if (this.shouldThrow.has("cleanupAll")) throw new Error("cleanupAll failed");
+		if (this.shouldThrow.has("cleanupAll"))
+			throw new Error("cleanupAll failed");
 		this.liveTaskIds.clear();
 	}
 
@@ -181,7 +182,8 @@ export class MockPlugin implements BrowserPlugin {
 		options?: { fullPage?: boolean },
 	): Promise<ScreenshotResult> {
 		this.record("screenshot", [taskId, options]);
-		if (this.shouldThrow.has("screenshot")) throw new Error("screenshot failed");
+		if (this.shouldThrow.has("screenshot"))
+			throw new Error("screenshot failed");
 		return {
 			success: true,
 			dataUri: "data:image/jpeg;base64,mockdata",
@@ -235,7 +237,8 @@ export class MockPlugin implements BrowserPlugin {
 
 	async getCookies(taskId: string, urls?: string[]): Promise<CookieResult> {
 		this.record("getCookies", [taskId, urls]);
-		if (this.shouldThrow.has("getCookies")) throw new Error("getCookies failed");
+		if (this.shouldThrow.has("getCookies"))
+			throw new Error("getCookies failed");
 		return {
 			success: true,
 			cookies: [
@@ -255,7 +258,8 @@ export class MockPlugin implements BrowserPlugin {
 		cookies: import("../../core/plugin-api.js").Cookie[],
 	): Promise<ResultBase> {
 		this.record("addCookies", [taskId, cookies]);
-		if (this.shouldThrow.has("addCookies")) throw new Error("addCookies failed");
+		if (this.shouldThrow.has("addCookies"))
+			throw new Error("addCookies failed");
 		return {
 			success: true,
 			...this.addCookieResult,

@@ -298,7 +298,10 @@ org guide.
 		try {
 			// A subdir without guide.md — skipped
 			mkdirSync(join(dir, "no-guide"), { recursive: true });
-			writeFileSync(join(dir, "no-guide", "helper.ts"), "export default p => p;");
+			writeFileSync(
+				join(dir, "no-guide", "helper.ts"),
+				"export default p => p;",
+			);
 
 			// A valid subdir with guide.md — loaded
 			mkdirSync(join(dir, "boe"), { recursive: true });

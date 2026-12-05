@@ -60,7 +60,9 @@ const wsPath = process.env.WS_PATH || "/firefox";
 		// non-zero so start.sh's wait -n tears the container down with it,
 		// as the chromium sidecar does via context.on("close").
 		server.on("close", (code, signal) => {
-			console.error(`[sidecar] browser exited (${code ?? signal}) — shutting down`);
+			console.error(
+				`[sidecar] browser exited (${code ?? signal}) — shutting down`,
+			);
 			process.exit(1);
 		});
 		// Boot notice on the sidecar's own connection: it survives every
@@ -72,7 +74,8 @@ const wsPath = process.env.WS_PATH || "/firefox";
 		// Explicit loopback URL rather than server.wsEndpoint(): the latter
 		// embeds the bind address (ws://0.0.0.0:…), which only connects as
 		// loopback thanks to a Linux quirk; 127.0.0.1 says what we mean.
-		const boot = await firefox.connect(`ws://127.0.0.1:${wsPort}${wsPath}`)
+		const boot = await firefox
+			.connect(`ws://127.0.0.1:${wsPort}${wsPath}`)
 			.catch(() => null);
 		if (boot) {
 			// Consume the fresh profile's first window before opening the
@@ -82,8 +85,12 @@ const wsPath = process.env.WS_PATH || "/firefox";
 			// size — and the agent's first task window would inherit the
 			// same offset. The throwaway closes immediately — at most a
 			// brief flash at container boot, before anyone is watching.
-			await boot.newPage().then((warm) => warm.close()).catch(() => {});
-			await boot.newPage()
+			await boot
+				.newPage()
+				.then((warm) => warm.close())
+				.catch(() => {});
+			await boot
+				.newPage()
 				.then((page) => page.goto("file:///opt/sidecar/boot.html"))
 				.catch(() => {});
 		}

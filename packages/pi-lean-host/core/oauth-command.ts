@@ -369,7 +369,9 @@ export async function handleOauthSubcommand(
 		);
 		return;
 	}
-	const matches = allMatches.filter(({ guide }) => guide.auth.kind === "oauth2");
+	const matches = allMatches.filter(
+		({ guide }) => guide.auth.kind === "oauth2",
+	);
 	if (matches.length === 0) {
 		ctx.ui.notify(
 			`No OAuth2 guide for '${domain}' (${allMatches.length} guide(s) found, none with auth.kind: oauth2). ` +
@@ -442,7 +444,9 @@ export async function handleOauthSubcommand(
 			await mintAuthCodeToken(auth, storeDomain, ctx, {
 				...(codeArg === undefined ? {} : { code: codeArg }),
 				...(refreshFlag ? { refresh: true } : {}),
-				...(redirectUriArg === undefined ? {} : { redirectUri: redirectUriArg }),
+				...(redirectUriArg === undefined
+					? {}
+					: { redirectUri: redirectUriArg }),
 			});
 		} else {
 			// Cached token resolves as-is; the delete is conditional on --refresh
@@ -714,7 +718,10 @@ async function handleOauthInit(
 		synthetic.grant !== "authorization_code" &&
 		(codeArg !== undefined || flags["--redirect-uri"] !== undefined)
 	) {
-		ctx.ui.notify(authCodeOnlyFlagsNote(storeDomain, synthetic.grant), "warning");
+		ctx.ui.notify(
+			authCodeOnlyFlagsNote(storeDomain, synthetic.grant),
+			"warning",
+		);
 		return;
 	}
 
@@ -791,7 +798,8 @@ const GRANT_ITEMS: SelectItem[] = [
 	{
 		value: "client_credentials",
 		label: "client_credentials",
-		description: "Server-to-server — no browser; one POST to the token endpoint.",
+		description:
+			"Server-to-server — no browser; one POST to the token endpoint.",
 	},
 	{
 		value: "authorization_code",

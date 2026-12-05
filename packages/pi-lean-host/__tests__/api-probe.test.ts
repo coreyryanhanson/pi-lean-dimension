@@ -312,7 +312,9 @@ describe("#4 probe draft carries the verified version", () => {
 			const result = await probe(base, "/cryptocurrency/listings/latest");
 			expect(result.status).toBe(200);
 			expect(result.url).toBe(`${base}/cryptocurrency/listings/latest`);
-			expect(result.draft).toContain("path: /v3/cryptocurrency/listings/latest");
+			expect(result.draft).toContain(
+				"path: /v3/cryptocurrency/listings/latest",
+			);
 		} finally {
 			closeProbeServer(server);
 		}
@@ -851,7 +853,8 @@ describe("probe redirect handling (live localhost)", () => {
 				expect(result.note ?? "").toContain("authorization_code");
 				// No cc slot was stamped behind the caller's back.
 				expect(
-					readToken("example.com", "client_credentials", `${base}/token`) ?? null,
+					readToken("example.com", "client_credentials", `${base}/token`) ??
+						null,
 				).toBeNull();
 			} finally {
 				closeProbeServer(server);
@@ -997,7 +1000,9 @@ describe("probe redirect handling (live localhost)", () => {
 			);
 			writeSecret("example.dev", "api_key", "K");
 			try {
-				expect(resolveProbeStoreDomain("pro-api.example.dev")).toBe("example.dev");
+				expect(resolveProbeStoreDomain("pro-api.example.dev")).toBe(
+					"example.dev",
+				);
 			} finally {
 				cleanupStore();
 			}
@@ -1012,7 +1017,9 @@ describe("probe redirect handling (live localhost)", () => {
 			writeSecret("api.example.com", "api_key", "EXACT");
 			writeSecret("example.com", "api_key", "PARENT");
 			try {
-				expect(resolveProbeStoreDomain("api.example.com")).toBe("api.example.com");
+				expect(resolveProbeStoreDomain("api.example.com")).toBe(
+					"api.example.com",
+				);
 			} finally {
 				cleanupStore();
 			}
@@ -1108,8 +1115,8 @@ describe("probe redirect handling (live localhost)", () => {
 					apiHost: "https://api.example.com",
 					path: "/items",
 					auth: {
-										secretRefs: { "x-api-key": "k" },
-										authorizeParams: { access_type: "offline" },
+						secretRefs: { "x-api-key": "k" },
+						authorizeParams: { access_type: "offline" },
 					},
 				}),
 			).toBe(false);
@@ -1342,7 +1349,9 @@ describe("api-probe 401/403 wording", () => {
 				},
 			);
 			const note = result.note ?? "";
-			expect(note).toContain("Your plan does not include access to this endpoint");
+			expect(note).toContain(
+				"Your plan does not include access to this endpoint",
+			);
 			expect(note).not.toContain("verify header name");
 		} finally {
 			closeProbeServer(server);
@@ -1371,7 +1380,9 @@ describe("api-probe 401/403 wording", () => {
 				},
 			);
 			const note = result.note ?? "";
-			expect(note).toContain("You do not have permission to perform this action.");
+			expect(note).toContain(
+				"You do not have permission to perform this action.",
+			);
 			expect(note).not.toContain("verify header name");
 		} finally {
 			closeProbeServer(server);
@@ -1466,7 +1477,9 @@ describe("api-probe headerPrefixes without secretRefs", () => {
 				{ auth: { headerPrefixes: { "x-api-key": "Bearer " } } },
 			);
 			const note = result.note ?? "";
-			expect(note).toContain("endpoint requires auth; configure auth injection");
+			expect(note).toContain(
+				"endpoint requires auth; configure auth injection",
+			);
 			expect(note).toContain(ROOT_CAUSE);
 		} finally {
 			closeProbeServer(server);

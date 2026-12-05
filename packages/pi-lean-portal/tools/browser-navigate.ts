@@ -14,11 +14,7 @@ import { sessionManager } from "../core/shared/session-manager.js";
 import { removeSnapshotFiles } from "../core/shared/snapshot-cache.js";
 import { taskId } from "../core/shared/task-id.js";
 import { updateFooterStatus } from "../core/footer-status.js";
-import {
-	profileLine,
-	renderExpandedText,
-	contentText,
-} from "./utils.js";
+import { profileLine, renderExpandedText, contentText } from "./utils.js";
 
 /**
  * Builder for the browser-navigate `strategy` parameter description, listing
@@ -131,9 +127,7 @@ export const browserNavigateTool = defineTool({
 			// return the router's agent-actionable text as its own message.
 			if (result.errorKind === "profile-refusal") {
 				return {
-					content: [
-						{ type: "text", text: result.error ?? "unknown error" },
-					],
+					content: [{ type: "text", text: result.error ?? "unknown error" }],
 					details: {
 						error: true,
 						errorKind: "profile-refusal",

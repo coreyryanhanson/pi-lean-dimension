@@ -18,16 +18,22 @@ describe("CookiePickerComponent", () => {
 	const theme = { fg: (_c: string, t: string) => t };
 
 	/** Three-row fixture; ids/matches stand in for cookie triples. */
-	function makeComponent(
-		opts: { initialFilter?: string } = {},
-	): {
+	function makeComponent(opts: { initialFilter?: string } = {}): {
 		comp: CookiePickerComponent;
 		committed: string[][];
 		cancelled: () => number;
 	} {
 		const rows = [
-			{ id: "a", cols: ["alpha", "example.com", "/"], match: "alpha example.com" },
-			{ id: "b", cols: ["beta", "api.example.com", "/"], match: "beta api.example.com" },
+			{
+				id: "a",
+				cols: ["alpha", "example.com", "/"],
+				match: "alpha example.com",
+			},
+			{
+				id: "b",
+				cols: ["beta", "api.example.com", "/"],
+				match: "beta api.example.com",
+			},
 			{ id: "c", cols: ["gamma", "other.com", "/"], match: "gamma other.com" },
 		];
 		const committed: string[][] = [];

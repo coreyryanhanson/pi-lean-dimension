@@ -112,7 +112,9 @@ function mergeVerifySentinels(
 	// Path tokens owned by secretPathRefs are store-filled — no sentinel.
 	const secretPathTokens = secretPathTokenNames(guide.auth);
 	for (const op of guide.operations) {
-		const sentinels = renderForSentinels(unsatisfiable(op, {}, secretPathTokens));
+		const sentinels = renderForSentinels(
+			unsatisfiable(op, {}, secretPathTokens),
+		);
 		if (sentinels.length === 0) continue; // runnable op → no entry
 		const entry = merged[op.name] ?? {};
 		for (const p of sentinels) {
@@ -197,7 +199,10 @@ export const apiScaffoldTool = defineTool({
 				content: [
 					{
 						type: "text",
-						text: err instanceof Error ? err.message : `Invalid domain '${domain}'.`,
+						text:
+							err instanceof Error
+								? err.message
+								: `Invalid domain '${domain}'.`,
 					},
 				],
 				details: { error: "invalid_domain", domain },
@@ -268,7 +273,12 @@ export const apiScaffoldTool = defineTool({
 							`  api-scaffold never overwrites a staged sibling. Delete the file from /tmp first, then re-call for a fresh scaffold.`,
 					},
 				],
-				details: { error: "refuse_overwrite", domain, dirName, file: "helper.ts" },
+				details: {
+					error: "refuse_overwrite",
+					domain,
+					dirName,
+					file: "helper.ts",
+				},
 			};
 		}
 		if (verify && existsSync(join(stagedDir, "verify.json"))) {
@@ -324,7 +334,11 @@ export const apiScaffoldTool = defineTool({
 		if (verify) {
 			verifyPath = join(stagedDir, "verify.json");
 			const merged = mergeVerifySentinels(guide, existingVerify);
-			writeFileSync(verifyPath, `${JSON.stringify(merged, null, 2)}\n`, "utf-8");
+			writeFileSync(
+				verifyPath,
+				`${JSON.stringify(merged, null, 2)}\n`,
+				"utf-8",
+			);
 			written.push(verifyPath);
 		}
 
@@ -358,7 +372,9 @@ export const apiScaffoldTool = defineTool({
 	},
 
 	renderCall(args, theme, _context) {
-		const parts: string[] = [theme.fg("toolTitle", theme.bold("api-scaffold "))];
+		const parts: string[] = [
+			theme.fg("toolTitle", theme.bold("api-scaffold ")),
+		];
 		parts.push(theme.fg("accent", `"${args.domain}"`));
 		if (args.verify && args.helper) parts.push(theme.fg("dim", "🛠"));
 		else if (args.verify) parts.push(theme.fg("dim", "🔑"));

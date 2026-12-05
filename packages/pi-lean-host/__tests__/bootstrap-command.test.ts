@@ -167,7 +167,9 @@ describe("bootstrap — usage errors", () => {
 	});
 
 	it("missing spec → usage error (F2: both required)", async () => {
-		const { ctx, sendUserMessage } = await runBootstrap("oauth api.example.org");
+		const { ctx, sendUserMessage } = await runBootstrap(
+			"oauth api.example.org",
+		);
 		expect(out.call(null, ctx)).toContain("both required, domain first");
 		expect(sendUserMessage).not.toHaveBeenCalled();
 	});
@@ -251,14 +253,19 @@ describe("bootstrap — inject-and-exit", () => {
 		const enabled = (setActiveTools as ReturnType<typeof vi.fn>).mock.calls.at(
 			-1,
 		)![0] as string[];
-		expect(enabled).toEqual(expect.arrayContaining(["api-learn", "oauth-mint"]));
+		expect(enabled).toEqual(
+			expect.arrayContaining(["api-learn", "oauth-mint"]),
+		);
 	});
 
 	it("focus-mode holding + learn off → loud fail, no injection, no toolset write", async () => {
 		const { pi, sendUserMessage, setActiveTools } = mockPi([]);
 		initApiToggle(pi);
 		const ctx = focusAllowlistCtx(["pi-lean-dimension.api"]);
-		await captureApiHandler(pi)("bootstrap oauth osm.invalid https://docs", ctx);
+		await captureApiHandler(pi)(
+			"bootstrap oauth osm.invalid https://docs",
+			ctx,
+		);
 		expect(out.call(null, ctx)).toContain("Focus mode (allowlist)");
 		// Refusal must not be followed by the flip notify.
 		expect(ctx.ui.notify).toHaveBeenCalledTimes(1);
@@ -270,7 +277,10 @@ describe("bootstrap — inject-and-exit", () => {
 		const { pi, sendUserMessage, setActiveTools } = mockPi(); // learn on
 		initApiToggle(pi);
 		const ctx = focusAllowlistCtx(["pi-lean-dimension.api"]);
-		await captureApiHandler(pi)("bootstrap oauth osm.invalid https://docs", ctx);
+		await captureApiHandler(pi)(
+			"bootstrap oauth osm.invalid https://docs",
+			ctx,
+		);
 		expect(sendUserMessage).toHaveBeenCalledTimes(1);
 		expect(setActiveTools).not.toHaveBeenCalled();
 	});

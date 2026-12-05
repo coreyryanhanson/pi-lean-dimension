@@ -30,24 +30,41 @@ describe("playwright pin", () => {
 	// major.minor drift where CDP forgave it.
 	it("the Dockerfile ARG equals the dependency's major.minor and stays patch-exact", () => {
 		const pkgVersion = readPlaywrightVersion(join(pkgRoot, "package.json"));
-		const text = readFileSync(join(pkgRoot, "..", "..", "docker", "remote-browser", "Dockerfile"), "utf8");
+		const text = readFileSync(
+			join(pkgRoot, "..", "..", "docker", "remote-browser", "Dockerfile"),
+			"utf8",
+		);
 		// The version is carried as ARG (feeding FROM), so it is always present.
 		// The ARG is patch-exact for reproducible builds; the dependency range
 		// must still resolve into the same major.minor the gate enforces.
-		const argVersion = /^ARG PLAYWRIGHT_VERSION=(\d+\.\d+\.\d+)$/m.exec(text)?.[1];
-		expect(argVersion, "Dockerfile must pin PLAYWRIGHT_VERSION as ARG").toBeDefined();
-		expect(majorMinor(pkgVersion), "package.json range must resolve into the image's major.minor").toBe(
-			majorMinor(argVersion),
-		);
+		const argVersion = /^ARG PLAYWRIGHT_VERSION=(\d+\.\d+\.\d+)$/m.exec(
+			text,
+		)?.[1];
+		expect(
+			argVersion,
+			"Dockerfile must pin PLAYWRIGHT_VERSION as ARG",
+		).toBeDefined();
+		expect(
+			majorMinor(pkgVersion),
+			"package.json range must resolve into the image's major.minor",
+		).toBe(majorMinor(argVersion));
 	});
 
 	it("the base-image FROM tag resolves to the same pinned version", () => {
-		const text = readFileSync(join(pkgRoot, "..", "..", "docker", "remote-browser", "Dockerfile"), "utf8");
+		const text = readFileSync(
+			join(pkgRoot, "..", "..", "docker", "remote-browser", "Dockerfile"),
+			"utf8",
+		);
 		// The version must be interpolated into FROM, so the image tag and the
 		// grepped PLAYWRIGHT_VERSION string are the same number by construction —
 		// a literal tag beside a stale ARG would drift.
-		const fromTag = /^FROM mcr\.microsoft\.com\/playwright:(\S+)$/m.exec(text)?.[1];
-		expect(fromTag, "Dockerfile must FROM the mcr playwright image").toBeDefined();
+		const fromTag = /^FROM mcr\.microsoft\.com\/playwright:(\S+)$/m.exec(
+			text,
+		)?.[1];
+		expect(
+			fromTag,
+			"Dockerfile must FROM the mcr playwright image",
+		).toBeDefined();
 		expect(fromTag).toBe("v${PLAYWRIGHT_VERSION}-noble");
 	});
 });

@@ -17,10 +17,7 @@
 
 import type { ExtensionContext } from "@earendil-works/pi-coding-agent";
 import { writeFileSync } from "node:fs";
-import type {
-	BrowserPlugin,
-	Cookie,
-} from "./core/plugin-api.js";
+import type { BrowserPlugin, Cookie } from "./core/plugin-api.js";
 import {
 	cappedList,
 	curateGate,
@@ -229,8 +226,20 @@ async function readLiveJar(
  * one classification. The none-mode live jar is served (with nothing
  * persisted); without one, none mode refuses. */
 type CookieView =
-	| { kind: "live"; cookies: Cookie[]; label: string | undefined; prefix: string; degraded: boolean }
-	| { kind: "saved"; profileName: string; cookies: Cookie[]; label: string; crashedMatch: boolean }
+	| {
+			kind: "live";
+			cookies: Cookie[];
+			label: string | undefined;
+			prefix: string;
+			degraded: boolean;
+	  }
+	| {
+			kind: "saved";
+			profileName: string;
+			cookies: Cookie[];
+			label: string;
+			crashedMatch: boolean;
+	  }
 	| { kind: "saved-corrupt"; label: string }
 	| { kind: "none-refusal"; prefix: string }
 	| { kind: "live-failure"; message: string }
@@ -239,7 +248,8 @@ type CookieView =
 async function readCookieView(ctx: ExtensionContext): Promise<CookieView> {
 	const tid = taskId(ctx);
 	const target = resolveCookieTarget(ctx, "fallback-none");
-	if (target.kind === "refusal") return { kind: "refusal", error: target.error };
+	if (target.kind === "refusal")
+		return { kind: "refusal", error: target.error };
 	if (target.kind === "none") {
 		// None target — degraded or deliberate. A live none-mode session's
 		// ephemeral jar is served (with nothing persisted); a failed read
@@ -250,7 +260,13 @@ async function readCookieView(ctx: ExtensionContext): Promise<CookieView> {
 		if (dispatch.live) {
 			const read = await readLiveJar(dispatch.plugin, tid);
 			if (read.ok)
-				return { kind: "live", cookies: read.cookies, label: undefined, prefix, degraded: target.degraded };
+				return {
+					kind: "live",
+					cookies: read.cookies,
+					label: undefined,
+					prefix,
+					degraded: target.degraded,
+				};
 			if (read.outcome === "verified-alive")
 				return {
 					kind: "live-failure",
@@ -266,7 +282,13 @@ async function readCookieView(ctx: ExtensionContext): Promise<CookieView> {
 	if (dispatch.live) {
 		const read = await readLiveJar(dispatch.plugin, tid);
 		if (read.ok)
-			return { kind: "live", cookies: read.cookies, label, prefix: "", degraded: false };
+			return {
+				kind: "live",
+				cookies: read.cookies,
+				label,
+				prefix: "",
+				degraded: false,
+			};
 		// A read cannot create the write hazard, so the failure
 		// classification is not consulted — degrade to the saved state.
 	}
@@ -320,7 +342,13 @@ async function listCookies(ctx: ExtensionContext): Promise<void> {
 	const view = await readCookieView(ctx);
 	if (renderHeadOutcome(ctx, view, "list")) return;
 	if (view.kind === "saved") {
-		renderSavedCookies(ctx, view.profileName, view.cookies, view.label, view.crashedMatch);
+		renderSavedCookies(
+			ctx,
+			view.profileName,
+			view.cookies,
+			view.label,
+			view.crashedMatch,
+		);
 		return;
 	}
 	if (view.kind === "saved-corrupt") {
@@ -342,7 +370,10 @@ async function listCookies(ctx: ExtensionContext): Promise<void> {
  * no field in the format and is dropped. Nothing is persisted to the
  * profile — export only reads.
  */
-async function exportCookies(arg: string, ctx: ExtensionContext): Promise<void> {
+async function exportCookies(
+	arg: string,
+	ctx: ExtensionContext,
+): Promise<void> {
 	const view = await readCookieView(ctx);
 	if (renderHeadOutcome(ctx, view, "export from")) return;
 	if (view.kind === "saved-corrupt") {
@@ -374,7 +405,11 @@ async function exportCookies(arg: string, ctx: ExtensionContext): Promise<void> 
 			: "";
 	if (arg === "") {
 		// No file argument — render the cookies.txt text for copy-out.
-		ctx.ui.notify(prefix + `Netscape cookies.txt export of ${subject}:${omitted}\n\n${text}`, severity);
+		ctx.ui.notify(
+			prefix +
+				`Netscape cookies.txt export of ${subject}:${omitted}\n\n${text}`,
+			severity,
+		);
 		return;
 	}
 	const filePath = resolveInputPath(arg, ctx.cwd);
@@ -402,7 +437,9 @@ async function exportCookies(arg: string, ctx: ExtensionContext): Promise<void> 
 	}
 	const count = cookies.length - unrepresentable;
 	ctx.ui.notify(
-		prefix + `Exported ${count} cookie(s) from ${subject} to '${arg}'.${omitted}`, severity,
+		prefix +
+			`Exported ${count} cookie(s) from ${subject} to '${arg}'.${omitted}`,
+		severity,
 	);
 }
 
@@ -537,7 +574,9 @@ async function clearSavedCookies(ctx: ExtensionContext): Promise<void> {
 			"   The saved state on disk was corrupt — replaced with a valid empty state.",
 		);
 	} else if (write.removedCookies > 0) {
-		detail.push(`   ${write.removedCookies} saved cookie(s) removed from disk.`);
+		detail.push(
+			`   ${write.removedCookies} saved cookie(s) removed from disk.`,
+		);
 	} else {
 		detail.push("   No saved cookies on disk.");
 	}
@@ -672,12 +711,19 @@ async function curateNone(
 	}
 	const cookies = read.cookies;
 	// Resolve what gets removed — shared with the named-profile flow.
-	const choice = await resolveRemovalChoice(ctx, verb, arg, confirm, cookies, {
-		gate: "the live session's jar",
-		picker: "the live session's jar (nothing is persisted)",
-		empty:
-			`No cookies in the live session's jar (${NONE_MODE_PERSISTENCE}).`,
-	}, prefix);
+	const choice = await resolveRemovalChoice(
+		ctx,
+		verb,
+		arg,
+		confirm,
+		cookies,
+		{
+			gate: "the live session's jar",
+			picker: "the live session's jar (nothing is persisted)",
+			empty: `No cookies in the live session's jar (${NONE_MODE_PERSISTENCE}).`,
+		},
+		prefix,
+	);
 	if (!choice) return;
 	const removal = choice.predicate;
 	const subject = choice.subject;
@@ -810,11 +856,7 @@ async function curateCookies(
 			// An unreadable jar's matches must not be treated as absent —
 			// its next save would contradict the removal.
 			ctx.ui.notify(
-				liveFailureNotice(
-					"read",
-					`cookies for profile '${label}'`,
-					read.error,
-				),
+				liveFailureNotice("read", `cookies for profile '${label}'`, read.error),
 				"warning",
 			);
 			return;
@@ -873,9 +915,9 @@ async function curateCookies(
 							`cookies for profile '${label}'`,
 							"the jar could not be enumerated",
 						)
-						: `Removed ${outcome.removed} of ${outcome.total} matched cookie(s) from the live jar for profile '${label}' before the removal failed. ` +
-								"Nothing was written to disk — the surviving matches are still in the jar and the removed ones are still in the saved state, so the next save or reload may restore them. " +
-								"Re-navigate to recover the session and try again.",
+					: `Removed ${outcome.removed} of ${outcome.total} matched cookie(s) from the live jar for profile '${label}' before the removal failed. ` +
+							"Nothing was written to disk — the surviving matches are still in the jar and the removed ones are still in the saved state, so the next save or reload may restore them. " +
+							"Re-navigate to recover the session and try again.",
 				"warning",
 			);
 			return;
@@ -939,9 +981,7 @@ async function curateCookies(
 		ctx.ui.notify(
 			[
 				`The saved state for profile '${label}' is corrupt — the removal could not be persisted.`,
-				jarTouched
-					? `   ${CURATED_REVIVAL_HAZARD}`
-					: "   Nothing was removed.",
+				jarTouched ? `   ${CURATED_REVIVAL_HAZARD}` : "   Nothing was removed.",
 				"   Repair the saved state first: /web cookies clear --confirm.",
 				...detail,
 			].join("\n"),
@@ -953,9 +993,7 @@ async function curateCookies(
 		ctx.ui.notify(
 			[
 				`Failed to remove saved cookies for profile '${label}': ${write.error}.`,
-				jarTouched
-					? `   ${CURATED_REVIVAL_HAZARD}`
-					: "   Nothing was removed.",
+				jarTouched ? `   ${CURATED_REVIVAL_HAZARD}` : "   Nothing was removed.",
 				...detail,
 			].join("\n"),
 			"warning",
@@ -993,7 +1031,10 @@ async function curateCookies(
  * counts-only notify. Cookie values never appear in any notify — counts and
  * reason codes only.
  */
-async function importCookies(arg: string, ctx: ExtensionContext): Promise<void> {
+async function importCookies(
+	arg: string,
+	ctx: ExtensionContext,
+): Promise<void> {
 	// Preflight refusals share one contract: nothing happened. Post-sync
 	// failures (unreadable state, save failure) deliberately never use this —
 	// synced live contexts may already hold the imported cookies.

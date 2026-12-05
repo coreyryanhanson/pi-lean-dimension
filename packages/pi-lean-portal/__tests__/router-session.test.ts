@@ -149,29 +149,35 @@ describe("Router session / profile dispatch", () => {
 
 		// Switching to none tears down the old context for any persistent
 		// starting profile (named or session-scoped).
-		it.each(['work', 'session'] as const)('profile="none" destroys an existing %s session', async (start) => {
-			await router.navigate("https://example.com", {
-				tiers: { explicit: start, piSessionId: start === "session" ? TEST_PI_SESSION_ID : undefined },
-			});
-			expect(sessionManager.getSession("default")?.persistState).toBe(true);
-			mock.calls.delete("navigate");
+		it.each(["work", "session"] as const)(
+			'profile="none" destroys an existing %s session',
+			async (start) => {
+				await router.navigate("https://example.com", {
+					tiers: {
+						explicit: start,
+						piSessionId: start === "session" ? TEST_PI_SESSION_ID : undefined,
+					},
+				});
+				expect(sessionManager.getSession("default")?.persistState).toBe(true);
+				mock.calls.delete("navigate");
 
-			const result = await router.navigate("https://example.com/other", {
-				tiers: { explicit: "none" },
-			});
+				const result = await router.navigate("https://example.com/other", {
+					tiers: { explicit: "none" },
+				});
 
-			expect(result.success).toBe(true);
-			expect(result.profileMode).toBe("none");
-			expect(result.profileName).toBeUndefined();
+				expect(result.success).toBe(true);
+				expect(result.profileMode).toBe("none");
+				expect(result.profileName).toBeUndefined();
 
-			// Switching to none retires the old context: cleanup runs (with its
-			// state save under the old profile) before the session is flipped.
-			expect(mock.calls.get("cleanup")?.length).toBe(1);
+				// Switching to none retires the old context: cleanup runs (with its
+				// state save under the old profile) before the session is flipped.
+				expect(mock.calls.get("cleanup")?.length).toBe(1);
 
-			const session = sessionManager.getSession("default");
-			expect(session?.persistState).toBe(false);
-			expect(session?.profileName).toBeUndefined();
-		});
+				const session = sessionManager.getSession("default");
+				expect(session?.persistState).toBe(false);
+				expect(session?.profileName).toBeUndefined();
+			},
+		);
 	});
 
 	// ─── profile="session" ───────────────────────────────────────
@@ -370,16 +376,18 @@ describe("non-agent default profile materialization", () => {
 
 	// How each source delivers the nonexistent profile name to navigate().
 	const sources: Array<
-		[label: string, opts: (name: string) => { tiers: { settingsDefault?: string; conversationDefault?: string } }]
+		[
+			label: string,
+			opts: (name: string) => {
+				tiers: { settingsDefault?: string; conversationDefault?: string };
+			},
+		]
 	> = [
 		[
 			"conversation default",
 			(name) => ({ tiers: { conversationDefault: name } }),
 		],
-		[
-			"settings default",
-			(name) => ({ tiers: { settingsDefault: name } }),
-		],
+		["settings default", (name) => ({ tiers: { settingsDefault: name } })],
 	];
 
 	beforeEach(() => {
@@ -397,38 +405,44 @@ describe("non-agent default profile materialization", () => {
 		pluginRegistry.clear();
 	});
 
-	it.each(sources)("materializes a nonexistent %s named profile", async (_label, opts) => {
-		const name = uniqueName("default-materialize");
-		try {
-			const result = await router.navigate("https://example.com", opts(name));
+	it.each(sources)(
+		"materializes a nonexistent %s named profile",
+		async (_label, opts) => {
+			const name = uniqueName("default-materialize");
+			try {
+				const result = await router.navigate("https://example.com", opts(name));
 
+				expect(result.success).toBe(true);
+				expect(result.profileMode).toBe("named");
+				expect(result.profileName).toBe(name);
+				// The user decision stands — the dir is created, not refused.
+				expect(existsSync(profileDir(name))).toBe(true);
+			} finally {
+				rmSync(profileDir(name), { recursive: true, force: true });
+			}
+		},
+	);
+
+	it.each(sources)(
+		"falls back to session with a warning when the %s cannot be created",
+		async (_label, opts) => {
+			const name = uniqueName("default-uncreatable");
+			vi.mocked(ensureProfileDir).mockImplementation(() => {
+				throw new Error("EACCES: permission denied");
+			});
+
+			const result = await router.navigate("https://example.com", {
+				tiers: { ...opts(name).tiers, piSessionId: TEST_PI_SESSION_ID },
+			});
+
+			// The fallback mirrors the one used when profile='session' can't
+			// resolve — the request never lands on a different named profile.
 			expect(result.success).toBe(true);
-			expect(result.profileMode).toBe("named");
-			expect(result.profileName).toBe(name);
-			// The user decision stands — the dir is created, not refused.
-			expect(existsSync(profileDir(name))).toBe(true);
-		} finally {
-			rmSync(profileDir(name), { recursive: true, force: true });
-		}
-	});
-
-	it.each(sources)("falls back to session with a warning when the %s cannot be created", async (_label, opts) => {
-		const name = uniqueName("default-uncreatable");
-		vi.mocked(ensureProfileDir).mockImplementation(() => {
-			throw new Error("EACCES: permission denied");
-		});
-
-		const result = await router.navigate("https://example.com", {
-			tiers: { ...opts(name).tiers, piSessionId: TEST_PI_SESSION_ID },
-		});
-
-		// The fallback mirrors the one used when profile='session' can't
-		// resolve — the request never lands on a different named profile.
-		expect(result.success).toBe(true);
-		expect(result.profileMode).toBe("session");
-		expect(result.profileName).toContain(TEST_PI_SESSION_ID);
-		expect(warnSpy).toHaveBeenCalled();
-	});
+			expect(result.profileMode).toBe("session");
+			expect(result.profileName).toContain(TEST_PI_SESSION_ID);
+			expect(warnSpy).toHaveBeenCalled();
+		},
+	);
 });
 
 // ─── Router profile-tier routing ────────────────────────
@@ -600,7 +614,10 @@ describe("profile storage state load from disk", () => {
 	it.each([
 		{ label: 'profile="none"', tiers: { explicit: "none" } },
 		{ label: "empty profile dir", tiers: { explicit: FRESH_PROFILE } },
-		{ label: "corrupt storage-state file", tiers: { explicit: CORRUPT_PROFILE } },
+		{
+			label: "corrupt storage-state file",
+			tiers: { explicit: CORRUPT_PROFILE },
+		},
 	])("does not pass storageState for $label", async ({ tiers }) => {
 		const result = await router.navigate("https://example.com", { tiers });
 		expect(result.success).toBe(true);

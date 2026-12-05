@@ -20,14 +20,8 @@ import type {
 	ExtensionContext,
 	ThemeColor,
 } from "@earendil-works/pi-coding-agent";
-import {
-	defineToolset,
-	TOOLSET_EVENTS,
-} from "pi-tool-masking";
-import type {
-	ToolsetSpec,
-	ToolsetChangedEvent,
-} from "pi-tool-masking";
+import { defineToolset, TOOLSET_EVENTS } from "pi-tool-masking";
+import type { ToolsetSpec, ToolsetChangedEvent } from "pi-tool-masking";
 import { readSearxngUrl } from "./search-config.js";
 import { webSearchTool, normalizeBaseUrl } from "./web-search-tool.js";
 

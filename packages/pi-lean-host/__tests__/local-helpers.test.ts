@@ -578,9 +578,8 @@ describe("/api helpers command", () => {
 			},
 		} as any;
 
-		const { handleHelpersSubcommand } = await import(
-			"../core/helpers-command.js"
-		);
+		const { handleHelpersSubcommand } =
+			await import("../core/helpers-command.js");
 		await handleHelpersSubcommand("", mockCtx);
 
 		const joined = notifications.join("\n");
@@ -603,9 +602,8 @@ describe("/api helpers command", () => {
 			},
 		} as any;
 
-		const { handleHelpersSubcommand } = await import(
-			"../core/helpers-command.js"
-		);
+		const { handleHelpersSubcommand } =
+			await import("../core/helpers-command.js");
 		await handleHelpersSubcommand("show-source", mockCtx);
 
 		const joined = notifications.join("\n");
@@ -623,9 +621,8 @@ describe("/api helpers command", () => {
 			},
 		} as any;
 
-		const { handleHelpersSubcommand } = await import(
-			"../core/helpers-command.js"
-		);
+		const { handleHelpersSubcommand } =
+			await import("../core/helpers-command.js");
 		await handleHelpersSubcommand("does-not-exist", mockCtx);
 
 		const joined = notifications.join("\n");
@@ -648,9 +645,8 @@ describe("/api helpers command", () => {
 			},
 		} as any;
 
-		const { handleHelpersSubcommand } = await import(
-			"../core/helpers-command.js"
-		);
+		const { handleHelpersSubcommand } =
+			await import("../core/helpers-command.js");
 		await handleHelpersSubcommand("", mockCtx);
 
 		const joined = notifications.join("\n");

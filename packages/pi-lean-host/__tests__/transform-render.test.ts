@@ -256,7 +256,9 @@ describe("api-fetch paginate transform rendering", () => {
 		);
 
 		// The ⠂ section header names the count.
-		expect(text).toContain("⠂ 1 item(s) failed transform (raw, untransformed):");
+		expect(text).toContain(
+			"⠂ 1 item(s) failed transform (raw, untransformed):",
+		);
 		// The raw failed item appears in the section.
 		expect(text).toContain('"id": 3');
 		// Transformed items carry the shaped flag.

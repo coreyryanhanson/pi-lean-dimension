@@ -44,7 +44,7 @@ function run(cmd, options = {}) {
 			stdio: options.silent ? "pipe" : "inherit",
 			...options,
 		});
-	} catch (_e) {
+	} catch {
 		if (!options.ignoreError) {
 			console.error(`Command failed: ${cmd}`);
 			process.exit(1);
@@ -165,9 +165,6 @@ try {
 		run("npm publish --access public", { cwd: TMP });
 		console.log(`\n✅ Published ${PKG.name}@${VERSION} to npm`);
 	}
-} catch (_e) {
-	// Re-throw to let the release script catch it
-	throw _e;
 } finally {
 	cleanup();
 }

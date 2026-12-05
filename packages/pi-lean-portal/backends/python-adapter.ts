@@ -209,7 +209,9 @@ export class PythonPluginAdapter implements BrowserPlugin {
 
 		// Validate bridge script exists
 		if (!config.bridgeScript) {
-			throw new Error(`PythonPluginAdapter('${name}'): bridgeScript is required`);
+			throw new Error(
+				`PythonPluginAdapter('${name}'): bridgeScript is required`,
+			);
 		}
 		if (!existsSync(config.bridgeScript)) {
 			throw new Error(
@@ -263,6 +265,7 @@ export class PythonPluginAdapter implements BrowserPlugin {
 	 * Clean up ALL resources.  Closes all pages, then sends ``shutdown`` to the bridge.
 	 */
 	async cleanupAll(): Promise<void> {
+		// eslint-disable-next-line unicorn/no-useless-spread -- snapshot: cleanup(taskId) deletes from _pages during iteration
 		for (const taskId of [...this._pages.keys()]) {
 			await this.cleanup(taskId).catch(() => {});
 		}
@@ -423,7 +426,7 @@ export class PythonPluginAdapter implements BrowserPlugin {
 						"browser.init",
 						{
 							config: {
-								...(this._pluginInitConfig ?? {}),
+								...this._pluginInitConfig,
 								// Plumbing for the CSP-safe read-only eval path (see
 								// PlaywrightBridge._csp_safe_readonly_via_init_script).
 								// Backends that don't opt into the quirk ignore this key;
@@ -716,9 +719,7 @@ export class PythonPluginAdapter implements BrowserPlugin {
 			// process restarts (crash, reload, resume).
 			const existing = this._pages.get(taskId);
 			if (existing) {
-				await this._persistState(taskId, existing.profileName).catch(
-					() => {},
-				);
+				await this._persistState(taskId, existing.profileName).catch(() => {});
 			}
 
 			// Give the bridge slightly more time so navigation timeouts
@@ -868,7 +869,8 @@ export class PythonPluginAdapter implements BrowserPlugin {
 	): Promise<ScreenshotResult> {
 		// If capabilities don't support fullPage, never pass it
 		const fullPage =
-			this.capabilities.supportsFullPageScreenshot && options?.fullPage === true;
+			this.capabilities.supportsFullPageScreenshot &&
+			options?.fullPage === true;
 
 		return this._rpcCallTyped(
 			"browser.screenshot",

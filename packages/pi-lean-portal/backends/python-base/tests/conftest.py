@@ -18,15 +18,10 @@ def _load_bridge_class(backend_name: str):
     """Load a bridge class by backend name (chromium-py, firefox-py)."""
     dir_name = backend_name.replace("-", "_")
     bridge_path = (
-        Path(__file__).resolve().parents[3]
-        / "backends"
-        / backend_name
-        / "bridge.py"
+        Path(__file__).resolve().parents[3] / "backends" / backend_name / "bridge.py"
     )
     assert bridge_path.exists(), f"bridge.py not found at {bridge_path}"
-    spec = importlib.util.spec_from_file_location(
-        f"{dir_name}_bridge", bridge_path
-    )
+    spec = importlib.util.spec_from_file_location(f"{dir_name}_bridge", bridge_path)
     assert spec is not None, f"Could not create spec for {bridge_path}"
     module = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(module)  # type: ignore[union-attr]

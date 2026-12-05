@@ -97,8 +97,10 @@ async function registerConfiguredPlugins(
 			// Merge any user-provided config overrides
 			if (config.config) {
 				const userConfig = config.config as Partial<PythonBridgeConfig>;
-				if (userConfig.pythonPath) bridgeConfig.pythonPath = userConfig.pythonPath;
-				if (userConfig.pythonArgs) bridgeConfig.pythonArgs = userConfig.pythonArgs;
+				if (userConfig.pythonPath)
+					bridgeConfig.pythonPath = userConfig.pythonPath;
+				if (userConfig.pythonArgs)
+					bridgeConfig.pythonArgs = userConfig.pythonArgs;
 				if (userConfig.capabilities)
 					bridgeConfig.capabilities = userConfig.capabilities;
 				if (userConfig.transportTimeoutMs)

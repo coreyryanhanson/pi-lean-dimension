@@ -25,7 +25,10 @@ import { uniqueName } from "./helpers/setup-temp-dir.js";
 // footer-status.test.ts).
 vi.mock("../core/plugin-config.js", () => ({
 	loadFullConfig: () => ({
-		browser: { defaultProfile: "session", maxStorageStateSize: 10 * 1024 * 1024 },
+		browser: {
+			defaultProfile: "session",
+			maxStorageStateSize: 10 * 1024 * 1024,
+		},
 		plugins: { plugins: [], errors: [] },
 	}),
 	invalidateConfigCache: vi.fn(),
@@ -35,7 +38,8 @@ const PI_SESSION = "test-session-1234";
 
 /** Narrow a resolution to its refusal branch (throws on success). */
 function refusalOf(r: ReturnType<typeof resolveNavigateProfile>) {
-	if (r.kind !== "refusal") throw new Error(`expected refusal, got ${JSON.stringify(r)}`);
+	if (r.kind !== "refusal")
+		throw new Error(`expected refusal, got ${JSON.stringify(r)}`);
 	return r;
 }
 
@@ -43,25 +47,40 @@ describe("resolveNavigateProfile", () => {
 	const created: string[] = [];
 
 	afterEach(() => {
-		for (const name of created) rmSync(profileDir(name), { recursive: true, force: true });
+		for (const name of created)
+			rmSync(profileDir(name), { recursive: true, force: true });
 		created.length = 0;
 	});
 
 	it("resolves an explicit 'none' to no profile", () => {
-		expect(resolveNavigateProfile({ explicit: "none", piSessionId: PI_SESSION }, "agent")).toEqual({
+		expect(
+			resolveNavigateProfile(
+				{ explicit: "none", piSessionId: PI_SESSION },
+				"agent",
+			),
+		).toEqual({
 			kind: "none",
 			degraded: false,
 		});
 	});
 
 	it("resolves 'session' to the conversation's own _session-* name", () => {
-		const r = resolveNavigateProfile({ explicit: "session", piSessionId: PI_SESSION }, "agent");
-		expect(r).toEqual({ kind: "session", profileName: sessionProfileName(PI_SESSION) });
+		const r = resolveNavigateProfile(
+			{ explicit: "session", piSessionId: PI_SESSION },
+			"agent",
+		);
+		expect(r).toEqual({
+			kind: "session",
+			profileName: sessionProfileName(PI_SESSION),
+		});
 	});
 
 	it("accepts the conversation's own _session-* name even when the dir is missing", () => {
 		const own = sessionProfileName(PI_SESSION);
-		const r = resolveNavigateProfile({ explicit: own, piSessionId: PI_SESSION }, "agent");
+		const r = resolveNavigateProfile(
+			{ explicit: own, piSessionId: PI_SESSION },
+			"agent",
+		);
 		expect(r).toEqual({ kind: "session", profileName: own });
 	});
 
@@ -78,19 +97,32 @@ describe("resolveNavigateProfile", () => {
 		const name = uniqueName("existing");
 		mkdirSync(profileDir(name), { recursive: true });
 		created.push(name);
-		const r = resolveNavigateProfile({ explicit: name, piSessionId: PI_SESSION }, "agent");
+		const r = resolveNavigateProfile(
+			{ explicit: name, piSessionId: PI_SESSION },
+			"agent",
+		);
 		expect(r).toEqual({ kind: "named", profileName: name });
 	});
 });
 
 describe("resolveProfileTarget", () => {
 	it("applies explicit > conversation default > settings default", () => {
-		const t = (tiers: ProfileTiers) => resolveProfileTarget(tiers, "fallback-none");
-		expect(t({ explicit: "a", conversationDefault: "c" })).toEqual({ kind: "named", profileName: "a" });
-		expect(t({ conversationDefault: "c" })).toEqual({ kind: "named", profileName: "c" });
+		const t = (tiers: ProfileTiers) =>
+			resolveProfileTarget(tiers, "fallback-none");
+		expect(t({ explicit: "a", conversationDefault: "c" })).toEqual({
+			kind: "named",
+			profileName: "a",
+		});
+		expect(t({ conversationDefault: "c" })).toEqual({
+			kind: "named",
+			profileName: "c",
+		});
 		// the settings default rides in tiers; parseBrowserConfig defaults it
 		// to "session" — unresolvable without a session id, resolved with one.
-		expect(t({ settingsDefault: "session" })).toEqual({ kind: "none", degraded: true });
+		expect(t({ settingsDefault: "session" })).toEqual({
+			kind: "none",
+			degraded: true,
+		});
 		expect(t({ settingsDefault: "session", piSessionId: PI_SESSION })).toEqual({
 			kind: "session",
 			profileName: sessionProfileName(PI_SESSION),
@@ -98,10 +130,12 @@ describe("resolveProfileTarget", () => {
 	});
 
 	it("a deliberate 'none' is not degraded", () => {
-		expect(resolveProfileTarget({ explicit: "none" }, "fallback-none")).toEqual({
-			kind: "none",
-			degraded: false,
-		});
+		expect(resolveProfileTarget({ explicit: "none" }, "fallback-none")).toEqual(
+			{
+				kind: "none",
+				degraded: false,
+			},
+		);
 	});
 
 	it("an unresolvable session target degrades under fallback-none and refuses under refuse", () => {
@@ -112,7 +146,8 @@ describe("resolveProfileTarget", () => {
 		});
 		const refused = resolveProfileTarget(tiers, "refuse");
 		expect(refused.kind).toBe("refusal");
-		if (refused.kind === "refusal") expect(refused.error).toContain("Cannot resolve the session profile");
+		if (refused.kind === "refusal")
+			expect(refused.error).toContain("Cannot resolve the session profile");
 	});
 
 	it("refuses an invalid named profile", () => {

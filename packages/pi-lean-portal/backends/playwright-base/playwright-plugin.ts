@@ -186,6 +186,7 @@ export abstract class PlaywrightPluginBase implements BrowserPlugin {
 
 	async cleanupAll(): Promise<void> {
 		// Close all pages — each cleanup() handles page + context lifecycle
+		// eslint-disable-next-line unicorn/no-useless-spread -- snapshot: cleanup(taskId) deletes from _pages during iteration
 		for (const taskId of [...this._pages.keys()]) {
 			await this.cleanup(taskId).catch(() => {});
 		}
@@ -310,7 +311,9 @@ export abstract class PlaywrightPluginBase implements BrowserPlugin {
 		let page: Page | undefined;
 		try {
 			page = await browser.newPage();
-			this._cachedUA = (await page.evaluate(() => navigator.userAgent)) as string;
+			this._cachedUA = (await page.evaluate(
+				() => navigator.userAgent,
+			)) as string;
 		} catch {
 			// Swallow — fallback to this.userAgent
 		} finally {
@@ -532,14 +535,10 @@ export abstract class PlaywrightPluginBase implements BrowserPlugin {
 		profileName: string | undefined,
 	): Promise<{ cookies: unknown[]; origins: unknown[] } | undefined> {
 		const session = sessionManager.getSession(taskId);
-		return persistSessionState(
-			session,
-			() => context.storageState(),
-			{
-				profileName,
-				maxSizeBytes: loadFullConfig().browser.maxStorageStateSize,
-			},
-		);
+		return persistSessionState(session, () => context.storageState(), {
+			profileName,
+			maxSizeBytes: loadFullConfig().browser.maxStorageStateSize,
+		});
 	}
 
 	private async takeSnapshot(
@@ -618,7 +617,8 @@ export abstract class PlaywrightPluginBase implements BrowserPlugin {
 		options?: PluginNavigateOptions,
 	): Promise<NavigateResult> {
 		try {
-			const ctxOpts: Pick<PluginNavigateOptions, "storageState" | "profile"> = {};
+			const ctxOpts: Pick<PluginNavigateOptions, "storageState" | "profile"> =
+				{};
 			if (options?.storageState !== undefined)
 				ctxOpts.storageState = options.storageState;
 			if (options?.profile !== undefined) ctxOpts.profile = options.profile;
@@ -797,7 +797,9 @@ export abstract class PlaywrightPluginBase implements BrowserPlugin {
 		taskId: string,
 		ref: string,
 		op: string,
-	): { page: Page; locator: Locator; node: AriaCachedNode } | InteractionResult {
+	):
+		| { page: Page; locator: Locator; node: AriaCachedNode }
+		| InteractionResult {
 		const page = this.requirePage(taskId, op);
 		if (!page) {
 			return { success: false, error: "No active session" };

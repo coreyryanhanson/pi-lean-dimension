@@ -34,7 +34,9 @@ import type { StoredCookie } from "./storage-state.js";
 export const MAX_COOKIE_IMPORT_BYTES = 10 * 1024 * 1024;
 
 /** The same cap in whole MB, for user-facing copy. */
-export const MAX_COOKIE_IMPORT_MB = Math.round(MAX_COOKIE_IMPORT_BYTES / (1024 * 1024));
+export const MAX_COOKIE_IMPORT_MB = Math.round(
+	MAX_COOKIE_IMPORT_BYTES / (1024 * 1024),
+);
 
 /** Chromium's per-cookie cap (RFC 6265 §6.1) — name+value bytes, exclusive. */
 const MAX_COOKIE_BYTES = 4096;
@@ -51,6 +53,7 @@ const IPV4_RE = /^\d{1,3}(\.\d{1,3}){3}$/;
 const MAX_DOMAIN_LENGTH = 253;
 
 /** C0 and C1 control characters — engine-invalid in cookie names and values. */
+// eslint-disable-next-line no-control-regex -- matching control characters is the entire purpose of this pattern
 const CONTROL_CHARS_RE = /[\u0000-\u001f\u007f-\u009f]/;
 
 // ─── Parsing ──────────────────────────────────────────────────────────
@@ -142,7 +145,10 @@ export function parseCookiesTxt(
 		// other token is garbage and must not coerce to false.
 		const subTok = subRaw.toUpperCase();
 		const secTok = secureRaw.toUpperCase();
-		if ((subTok !== "TRUE" && subTok !== "FALSE") || (secTok !== "TRUE" && secTok !== "FALSE")) {
+		if (
+			(subTok !== "TRUE" && subTok !== "FALSE") ||
+			(secTok !== "TRUE" && secTok !== "FALSE")
+		) {
 			skipped.push({ line: lineNo, reason: "bool" });
 			continue;
 		}
@@ -181,7 +187,10 @@ export function parseCookiesTxt(
 			// __Host- with a non-/ path (an empty path field stores as /), a dotted
 			// domain, or includeSubdomains=TRUE (the rewrite would add the dot) —
 			// all engine-rejected shapes.
-			(name.startsWith("__Host-") && ((pathRaw || "/") !== "/" || domainRaw.startsWith(".") || includeSubdomains))
+			(name.startsWith("__Host-") &&
+				((pathRaw || "/") !== "/" ||
+					domainRaw.startsWith(".") ||
+					includeSubdomains))
 		) {
 			skipped.push({ line: lineNo, reason: "engine-shape" });
 			continue;

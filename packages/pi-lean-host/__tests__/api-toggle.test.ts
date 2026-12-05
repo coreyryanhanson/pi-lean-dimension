@@ -113,7 +113,8 @@ function mockPi(initialTools?: string[]): MockPi {
 		),
 		get events() {
 			return {
-				emit: (channel: string, data: unknown) => eventEmitter.emit(channel, data),
+				emit: (channel: string, data: unknown) =>
+					eventEmitter.emit(channel, data),
 				on: (channel: string, handler: (data: unknown) => void) => {
 					eventEmitter.on(channel, handler);
 					return () => eventEmitter.off(channel, handler);
@@ -333,7 +334,8 @@ describe("/api verify dispatch", () => {
 		const ctx = mockCtx();
 		await captureApiHandler(pi)("verify verify.test", ctx);
 
-		const { handleVerifySubcommand } = await import("../core/verify-command.js");
+		const { handleVerifySubcommand } =
+			await import("../core/verify-command.js");
 		expect(handleVerifySubcommand).toHaveBeenCalledWith("verify.test", ctx);
 		expect(pi.setActiveTools).not.toHaveBeenCalled();
 	});
@@ -346,7 +348,8 @@ describe("/api delete dispatch", () => {
 		const ctx = mockCtx();
 		await captureApiHandler(pi)("delete delete.test", ctx);
 
-		const { handleDeleteSubcommand } = await import("../core/delete-command.js");
+		const { handleDeleteSubcommand } =
+			await import("../core/delete-command.js");
 		expect(handleDeleteSubcommand).toHaveBeenCalledWith("delete.test", ctx);
 		expect(pi.setActiveTools).not.toHaveBeenCalled();
 	});
@@ -381,7 +384,13 @@ describe("/api focus-mode guard", () => {
 
 		// verify/delete never actuate a toolset, so they stay unguarded —
 		// pinned here since their dedicated focus tests are gone.
-		for (const sub of ["status", "helpers", "verify verify.test", "delete delete.test", ""]) {
+		for (const sub of [
+			"status",
+			"helpers",
+			"verify verify.test",
+			"delete delete.test",
+			"",
+		]) {
 			const ctx = focusAllowlistCtx(["pi-lean-dimension.api"]);
 			await captureApiHandler(pi)(sub, ctx);
 

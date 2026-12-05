@@ -45,6 +45,15 @@ entrypoint: `packages/pi-lean-host/index.ts`. Search entrypoint:
 ```bash
 npm test                                 # vitest run — all workspace tests (may hang if browser binaries missing)
 npm run test:ci                          # Structural + contributed-backend contract tests; 2-3 min with backends installed
+npm run lint                             # oxlint over the whole tree (warnings denied)
+npm run fmt:check                        # oxfmt format check over the whole tree
+npm run lint:md                          # prettier + markdownlint over **/*.md
+npm run lint:json                        # prettier over **/*.{json,yml,yaml}
+npm run lint:py                          # ruff lint over Python (via uv)
+npm run fmt:py:check                     # ruff format check over Python (via uv)
+npm run fmt:md                           # prettier --write over markdown
+npm run fmt:json                         # prettier --write over JSON/YAML
+npm run typecheck                        # tsc --noEmit per workspace package
 npm run test:py-bridge                   # Python bridge unit tests (pytest, no browser)
 npm run test:miniwob                     # MiniWoB++ cross-engine suite (auto-skips without browsers) — see bench/AGENTS.md
 npm run setup:miniwob                    # one-time clone of MiniWoB++ content
@@ -56,10 +65,9 @@ npx vitest run <path/to/test.ts>         # single test file
 
 There is no build step (`noEmit: true` in tsconfig). The extension is loaded
 directly by pi from the source TypeScript files. Markdown is formatted with
-prettier and linted with markdownlint-cli2 (`npm run lint:md`, scoped to the
-per-package CHANGELOGs; enforced by a `lint-staged` pre-commit hook). Lockstep
-versioning via `scripts/sync-versions.js`; release pipeline in
-`scripts/release.mjs`.
+prettier and linted with markdownlint-cli2 (`npm run lint:md`; enforced by a
+`lint-staged` pre-commit hook). Lockstep versioning via
+`scripts/sync-versions.js`; release pipeline in `scripts/release.mjs`.
 
 ## Directory Layout
 
@@ -71,7 +79,7 @@ pi-lean-dimension/                       (monorepo root)
 ├── package.json                         (name: pi-lean-portal-workspace, private, workspaces: ["packages/*"])
 ├── tsconfig.base.json
 ├── vitest.config.ts
-├── scripts/                             sync-versions.js, release.mjs, publish-dimension.mjs, run-py-bridge-tests.mjs, normalize-changelog.mjs, __tests__/
+├── scripts/                             sync-versions.js, release.mjs, publish-dimension.mjs, normalize-changelog.mjs, __tests__/
 ├── AGENTS.md                            (this file — monorepo-level truth)
 ├── README.md                            (install matrix), CHANGELOG.md, LICENSE
 ├── bench/                               MiniWoB++ harness — see bench/AGENTS.md (not a workspace pkg; excluded from test:ci)
@@ -204,12 +212,15 @@ and the coverage ceiling. Decision record:
 truth for the step lists.
 
 - **`structural`** — every PR/push and manual dispatch. Fast, no browser: md
-  lint, `npm run test:ci`, Python bridge unit tests (Python 3.12 + `pytest`).
+  lint, oxfmt/oxlint format+lint gates, ruff lint/format gates (Python tooling
+  runs via `uv`), `npm run test:ci`, Python bridge unit tests (Python 3.12 via
+  uv).
 - **`miniwob`** — always on push/PR, opt-in on `workflow_dispatch`. Depends on
-  `structural`; installs Chromium + Firefox + a Python `playwright` venv, then
-  runs the remote-attach contract suites and `npm run test:miniwob` over
-  `bench/miniwob/suites/`. Each suite auto-skips without its browser prereqs,
-  which keeps bare CI green without path filtering.
+  `structural`; installs Chromium + Firefox (Node) and uv-syncs the Python
+  bridge environment from the committed `uv.lock`, then runs the remote-attach
+  contract suites and `npm run test:miniwob` over `bench/miniwob/suites/`. Each
+  suite auto-skips without its browser prereqs, which keeps bare CI green
+  without path filtering.
 - **`contributed`** — opt-in only, depends on `structural`. Installs the pinned
   Camoufox stack from `packages/pi-lean-portal/contributed/camoufox-py/pin.json`
   and runs its contract + user-backends suites. The pinned stack and its upgrade
@@ -222,9 +233,31 @@ preflight gate — see [`bench/AGENTS.md`](bench/AGENTS.md).
 
 ## Formatting
 
-Tabs everywhere prettier/oxformat governs (`useTabs: true` already covers
-markdown + JSON; set `indentStyle: "tab"` when oxformat is added for TS).
-Exception: Python stays 4 spaces (PEP 8 / ruff-format default).
+Tabs everywhere prettier/oxfmt governs (`useTabs: true` covers markdown + JSON
+via prettier, and TS/JS via oxfmt). Exception: Python stays 4 spaces (PEP 8 /
+ruff-format default).
+
+- **TS/JS** is formatted by **oxfmt** and linted by **oxlint** (both pinned in
+  root `package.json`; configs live in `.oxfmtrc.json` / `.oxlintrc.json`). The
+  husky pre-commit hook runs lint-staged: `oxfmt` then
+  `oxlint --fix --deny-warnings` on staged TS/JS files, prettier and
+  markdownlint on staged markdown, prettier on staged JSON, and ruff
+  format/check on staged Python files. `npm run fmt` / `npm run fmt:check` /
+  `npm run lint` cover the whole tree.
+- **markdown, JSON, and YAML** stay on prettier (`.prettierrc.json`, `lint:md`,
+  `lint:json` (also covers yml/yaml), lint-staged).
+- **Python** is formatted and linted by **ruff** (pinned as an official dev
+  dependency in `packages/pi-lean-portal/backends/python-base/pyproject.toml`
+  `[dependency-groups]`; invoked everywhere via
+  `uv run --project packages/pi-lean-portal/backends/python-base`; config in
+  `ruff.toml` — E712 is ignored under `**/tests/**` where `== True/False` pytest
+  assertions are deliberate). Requires `uv` on PATH. The same venv carries ruff
+  and pytest so pi-lens finds them in `.venv/bin`.
+- **pi-lens auto-format is disabled** (`.pi-lens.json` `format.enabled: false`):
+  its formatter detection would pick prettier for `.ts` (prettier's config file
+  sorts ahead of oxfmt's in pi-lens selection), fighting oxfmt at the pre-commit
+  hook. Formatting authority lives in the hook; pi-lens still dispatches oxlint
+  for TS lint diagnostics.
 
 ## TypeScript Quirks
 

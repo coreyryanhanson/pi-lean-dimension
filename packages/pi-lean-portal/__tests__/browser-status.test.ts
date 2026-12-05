@@ -215,9 +215,9 @@ describe("handleStatusSubcommand", () => {
 	// ── Status line ────────────────────────────────────────────
 
 	it("includes the status string from sessionManager", () => {
-		vi
-			.mocked(sessionManager.getStatus)
-			.mockReturnValue("🍊 chromium: example.com");
+		vi.mocked(sessionManager.getStatus).mockReturnValue(
+			"🍊 chromium: example.com",
+		);
 		handleStatusSubcommand(ctx, true, true);
 
 		const msg = notifySpy.mock.lastCall?.[0] as string;
@@ -237,9 +237,9 @@ describe("handleStatusSubcommand", () => {
 				profileName: "shopping",
 			},
 		];
-		vi
-			.mocked(sessionManager.getActiveSessions)
-			.mockReturnValue(sessions as unknown as BrowserSession[]);
+		vi.mocked(sessionManager.getActiveSessions).mockReturnValue(
+			sessions as unknown as BrowserSession[],
+		);
 		vi.mocked(sessionManager.pluginSymbol).mockReturnValue("🍊");
 
 		handleStatusSubcommand(ctx, true, true);
@@ -268,9 +268,9 @@ describe("handleStatusSubcommand", () => {
 				profileName: "work",
 			},
 		];
-		vi
-			.mocked(sessionManager.getActiveSessions)
-			.mockReturnValue(sessions as unknown as BrowserSession[]);
+		vi.mocked(sessionManager.getActiveSessions).mockReturnValue(
+			sessions as unknown as BrowserSession[],
+		);
 		vi.mocked(sessionManager.pluginSymbol).mockReturnValue("🍊");
 
 		handleStatusSubcommand(ctx, true, true);
@@ -288,9 +288,9 @@ describe("handleStatusSubcommand", () => {
 				crashed: false,
 			},
 		];
-		vi
-			.mocked(sessionManager.getActiveSessions)
-			.mockReturnValue(sessions as unknown as BrowserSession[]);
+		vi.mocked(sessionManager.getActiveSessions).mockReturnValue(
+			sessions as unknown as BrowserSession[],
+		);
 		vi.mocked(sessionManager.pluginSymbol).mockReturnValue("🍊");
 
 		handleStatusSubcommand(ctx, true, true);
@@ -355,9 +355,9 @@ describe("handleStatusSubcommand", () => {
 				profileName: "work",
 			},
 		];
-		vi
-			.mocked(sessionManager.getActiveSessions)
-			.mockReturnValue(sessions as unknown as BrowserSession[]);
+		vi.mocked(sessionManager.getActiveSessions).mockReturnValue(
+			sessions as unknown as BrowserSession[],
+		);
 
 		handleStatusSubcommand(ctx, true, true);
 
@@ -391,9 +391,9 @@ describe("handleStatusSubcommand", () => {
 				profileName: "shopping",
 			},
 		];
-		vi
-			.mocked(sessionManager.getActiveSessions)
-			.mockReturnValue(sessions as unknown as BrowserSession[]);
+		vi.mocked(sessionManager.getActiveSessions).mockReturnValue(
+			sessions as unknown as BrowserSession[],
+		);
 
 		handleStatusSubcommand(ctx, true, true);
 
@@ -472,9 +472,9 @@ describe("handleStatusSubcommand", () => {
 				profileName: "_session-abc123",
 			},
 		];
-		vi
-			.mocked(sessionManager.getActiveSessions)
-			.mockReturnValue(sessions as unknown as BrowserSession[]);
+		vi.mocked(sessionManager.getActiveSessions).mockReturnValue(
+			sessions as unknown as BrowserSession[],
+		);
 
 		handleStatusSubcommand(ctx, true, true);
 
@@ -526,9 +526,9 @@ describe("handleStatusSubcommand", () => {
 				profileName: "_session-abc123",
 			},
 		];
-		vi
-			.mocked(sessionManager.getActiveSessions)
-			.mockReturnValue(sessions as unknown as BrowserSession[]);
+		vi.mocked(sessionManager.getActiveSessions).mockReturnValue(
+			sessions as unknown as BrowserSession[],
+		);
 
 		handleStatusSubcommand(ctx, true, true);
 

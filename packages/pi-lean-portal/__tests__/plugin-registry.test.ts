@@ -99,9 +99,9 @@ describe("PluginRegistry.register", () => {
 		const p1 = new MockPlugin("chromium");
 		const p2 = new MockPlugin("chromium");
 		registry.register(p1, makeConfig({ name: "chromium" }));
-		expect(() => registry.register(p2, makeConfig({ name: "chromium" }))).toThrow(
-			/already registered/,
-		);
+		expect(() =>
+			registry.register(p2, makeConfig({ name: "chromium" })),
+		).toThrow(/already registered/);
 	});
 
 	it("throws on plugin missing required operations", () => {

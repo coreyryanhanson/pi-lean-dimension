@@ -11,14 +11,7 @@
  *   - cached state (getToggleState / getLearnState) reflects library state
  */
 
-import {
-	describe,
-	it,
-	expect,
-	vi,
-	beforeEach,
-	afterEach,
-} from "vitest";
+import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
 import { EventEmitter } from "node:events";
 import { existsSync, mkdirSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
@@ -26,7 +19,10 @@ import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
 import { TOOLSET_EVENTS, defineToolset } from "pi-tool-masking";
 import { mockCtx, captureWebHandler } from "./helpers/mock-pi.js";
 import { uniqueName } from "./helpers/setup-temp-dir.js";
-import { listNamedProfiles, profileFilePath } from "../core/shared/storage-state.js";
+import {
+	listNamedProfiles,
+	profileFilePath,
+} from "../core/shared/storage-state.js";
 import { BROWSER_TEMP_DIR } from "../core/shared/paths.js";
 import browserToggle, { resetToggleModuleState } from "../browser-toggle.js";
 import {
@@ -112,7 +108,8 @@ function mockPi(
 		}),
 		get events() {
 			return {
-				emit: (channel: string, data: unknown) => eventEmitter.emit(channel, data),
+				emit: (channel: string, data: unknown) =>
+					eventEmitter.emit(channel, data),
 				on: (channel: string, handler: (data: unknown) => void) => {
 					eventEmitter.on(channel, handler);
 					return () => eventEmitter.off(channel, handler);
@@ -210,9 +207,10 @@ async function dispatch(args: string): Promise<ReturnType<typeof mockCtx>> {
 	return ctx;
 }
 
-async function dispatchWithPi(
-	args: string,
-): Promise<{ ctx: ReturnType<typeof mockCtx>; entryCalls: Array<{ customType: string; data: unknown }> }> {
+async function dispatchWithPi(args: string): Promise<{
+	ctx: ReturnType<typeof mockCtx>;
+	entryCalls: Array<{ customType: string; data: unknown }>;
+}> {
 	const { pi, entryCalls } = mockPi();
 	browserToggle(pi);
 	const ctx = mockCtx();
@@ -276,9 +274,8 @@ describe("/web cookies dispatch", () => {
 	// bare `import` prefix (`/web cookies imported.txt` must never import
 	// a file named ed.txt).
 	it("case-preserved payload survives dispatch and unknown verbs still warn", async () => {
-		const { getCookies, clearCookies } = (await import(
-			"../core/router.js"
-		)) as any;
+		const { getCookies, clearCookies } =
+			(await import("../core/router.js")) as any;
 		const ctx = await dispatch("cookies IMPORTED.TXT");
 		expect(ctx.ui.notify).toHaveBeenCalledWith(
 			expect.stringContaining('Unknown cookies sub-command: "IMPORTED.TXT"'),
@@ -315,7 +312,10 @@ describe("/web profile dispatch", () => {
 		vi.clearAllMocks();
 		// Tests in one file share the per-worker temp profile tree; start the
 		// profile pins from an empty store so counts are deterministic.
-		rmSync(process.env.PI_PORTAL_PROFILE_DIR!, { recursive: true, force: true });
+		rmSync(process.env.PI_PORTAL_PROFILE_DIR!, {
+			recursive: true,
+			force: true,
+		});
 	});
 
 	it("/web profile <Name> selects a mixed-case profile by its exact name", async () => {
@@ -374,7 +374,10 @@ describe("/web profile status-bar repaint", () => {
 	beforeEach(() => {
 		vi.clearAllMocks();
 		process.env.PI_CODING_AGENT_DIR = "/nonexistent-test-agent-dir";
-		rmSync(process.env.PI_PORTAL_PROFILE_DIR!, { recursive: true, force: true });
+		rmSync(process.env.PI_PORTAL_PROFILE_DIR!, {
+			recursive: true,
+			force: true,
+		});
 	});
 
 	afterEach(() => {
@@ -383,10 +386,9 @@ describe("/web profile status-bar repaint", () => {
 
 	/** Last label the bar rendered for the browser slot. */
 	function lastStatus(ctx: ReturnType<typeof mockCtx>): string {
-		const calls = ctx.ui.setStatus.mock.calls as unknown as Array<[
-			string,
-			string,
-		]>;
+		const calls = ctx.ui.setStatus.mock.calls as unknown as Array<
+			[string, string]
+		>;
 		const last = calls[calls.length - 1];
 		expect(last?.[0]).toBe("browser");
 		return last![1];
@@ -486,9 +488,10 @@ describe("/web co-activation batches", () => {
 	}
 
 	it("on — one batch turns web and search on, learn off", async () => {
-		const { pi, events } = mockPi([], [
-			{ name: "web-search", description: "search" },
-		]);
+		const { pi, events } = mockPi(
+			[],
+			[{ name: "web-search", description: "search" }],
+		);
 		browserToggle(pi);
 		defineToolset(pi, SEARCH_STUB_SPEC);
 		const seen = captureChanged(events);
@@ -529,7 +532,10 @@ describe("/web co-activation batches", () => {
 	});
 
 	it("off — web off, learn cascaded off, search off", async () => {
-		const { pi, events } = mockPi([], [{ name: "web-search", description: "search" }]);
+		const { pi, events } = mockPi(
+			[],
+			[{ name: "web-search", description: "search" }],
+		);
 		browserToggle(pi);
 		defineToolset(pi, SEARCH_STUB_SPEC);
 		const handler = captureWebHandler(pi);
@@ -540,11 +546,7 @@ describe("/web co-activation batches", () => {
 		await handler("off", searchInstalledCtx());
 
 		const finalActive = pi.getActiveTools();
-		for (const name of [
-			...BROWSER_TOOL_NAMES,
-			"web-learn",
-			"web-search",
-		]) {
+		for (const name of [...BROWSER_TOOL_NAMES, "web-learn", "web-search"]) {
 			expect(finalActive).not.toContain(name);
 		}
 		// The search off delta is the event search's glyph re-render rides on.
@@ -685,7 +687,10 @@ describe("session_start integration", () => {
 			await h(eventObj, ctx);
 		}
 
-		expect(ctx.ui.setStatus).toHaveBeenCalledWith("browser", expect.any(String));
+		expect(ctx.ui.setStatus).toHaveBeenCalledWith(
+			"browser",
+			expect.any(String),
+		);
 	});
 });
 

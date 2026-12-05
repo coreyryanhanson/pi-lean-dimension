@@ -325,9 +325,13 @@ async function runInstall(
 	const manual = manualCommand(bundled, engines);
 	await new Promise<void>((resolve) => {
 		let out = "";
-		const child = spawn(bundled.nodeExe, [bundled.cliJs, "install", ...engines], {
-			stdio: "pipe",
-		});
+		const child = spawn(
+			bundled.nodeExe,
+			[bundled.cliJs, "install", ...engines],
+			{
+				stdio: "pipe",
+			},
+		);
 		// Bound the accumulated output: a long install must not grow memory
 		// without limit or re-split the whole buffer per chunk. The tail is
 		// enough — the host-validation warning is emitted near the end.
@@ -378,7 +382,10 @@ async function runInstall(
 				}
 				finish(msg, "info");
 			} else {
-				finish(`Browser install failed (exit code ${code}).\n${manual}`, "warning");
+				finish(
+					`Browser install failed (exit code ${code}).\n${manual}`,
+					"warning",
+				);
 			}
 		});
 	});

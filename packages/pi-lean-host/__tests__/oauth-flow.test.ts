@@ -129,7 +129,13 @@ describe("PKCE pair + authorize URL", () => {
 		for (const key of ["scope", "state", "redirect_uri"]) {
 			const auth = makeAuthCodeAuth({ authorizeParams: { [key]: "override" } });
 			expect(() =>
-				buildAuthorizeUrl(auth, REDIRECT_URI, "CHALLENGE", "STATE", "MY_CLIENT"),
+				buildAuthorizeUrl(
+					auth,
+					REDIRECT_URI,
+					"CHALLENGE",
+					"STATE",
+					"MY_CLIENT",
+				),
 			).toThrow(new RegExp(`'${key}' collides with a built-in`));
 		}
 	});
@@ -162,7 +168,9 @@ describe("parsePastedRedirect", () => {
 	});
 
 	it("accepts a bare code (state check skipped — pi never sees it)", () => {
-		expect(parsePastedRedirect("CB-RAW-VALUE")).toEqual({ code: "CB-RAW-VALUE" });
+		expect(parsePastedRedirect("CB-RAW-VALUE")).toEqual({
+			code: "CB-RAW-VALUE",
+		});
 	});
 
 	it("tolerates surrounding whitespace and other params", () => {
@@ -211,7 +219,9 @@ describe("exchangeAuthCode", () => {
 			expect(body).toContain("grant_type=authorization_code");
 			expect(body).toContain("code=THE-CODE");
 			expect(body).toContain("code_verifier=VERIFIER");
-			expect(body).toContain("redirect_uri=" + encodeURIComponent(REDIRECT_URI));
+			expect(body).toContain(
+				"redirect_uri=" + encodeURIComponent(REDIRECT_URI),
+			);
 			expect(body).toContain("client_secret=S3CRET");
 			return tokenResponse({
 				access_token: "EXCHANGED",
@@ -265,7 +275,9 @@ describe("mintAuthCodeToken", () => {
 		);
 		expect(pending).not.toBeNull();
 		expect(pending?.redirectUri).toBe(REDIRECT_URI);
-		const text = ctx.ui.notify.mock.calls.map((c: unknown[]) => c[0]).join("\n");
+		const text = ctx.ui.notify.mock.calls
+			.map((c: unknown[]) => c[0])
+			.join("\n");
 		expect(text).toContain("127.0.0.1/callback"); // registration convention
 		const url = text.match(/https?:\/\/\S*code_challenge=\S+/)?.[0];
 		expect(url).toContain("code_challenge=");
@@ -311,7 +323,9 @@ describe("mintAuthCodeToken", () => {
 			TOKEN_URL,
 		);
 		expect(pending?.redirectUri).toBe(CUSTOM);
-		const text = ctx.ui.notify.mock.calls.map((c: unknown[]) => c[0]).join("\n");
+		const text = ctx.ui.notify.mock.calls
+			.map((c: unknown[]) => c[0])
+			.join("\n");
 		const url = text.match(/https?:\/\/\S*code_challenge=\S+/)?.[0];
 		expect(url).toContain("redirect_uri=" + encodeURIComponent(CUSTOM));
 		expect(url).not.toContain(encodeURIComponent(REDIRECT_URI));
@@ -322,7 +336,9 @@ describe("mintAuthCodeToken", () => {
 			code: "PASTED",
 		});
 		expect(token.accessToken).toBe("CUSTOM");
-		expect(seenBodies[0]).toContain("redirect_uri=" + encodeURIComponent(CUSTOM));
+		expect(seenBodies[0]).toContain(
+			"redirect_uri=" + encodeURIComponent(CUSTOM),
+		);
 		// The registration hint echoes the actual URI, not the const.
 		expect(text).toContain(`'${CUSTOM}'`);
 	});
@@ -374,8 +390,7 @@ describe("mintAuthCodeToken", () => {
 		).rejects.toBeInstanceOf(OAuthTokenMissingError);
 		await expect(
 			mintAuthCodeToken(auth, "oauth.denied", headlessCtx(), {
-				code:
-					"http://127.0.0.1/callback?error=access_denied&error_description=Nope",
+				code: "http://127.0.0.1/callback?error=access_denied&error_description=Nope",
 			}),
 		).rejects.toThrow("access_denied — Nope");
 		// The pending flow survives a failed paste — the user can retry.
@@ -450,9 +465,14 @@ describe("mintAuthCodeToken", () => {
 			tokenResponse({ access_token: "FRESH", expires_in: 3600 }),
 		);
 
-		const token = await mintAuthCodeToken(auth, "oauth.keep_rt", headlessCtx(), {
-			refresh: true,
-		});
+		const token = await mintAuthCodeToken(
+			auth,
+			"oauth.keep_rt",
+			headlessCtx(),
+			{
+				refresh: true,
+			},
+		);
 		expect(token.accessToken).toBe("FRESH");
 		expect(
 			readToken("oauth.keep_rt", "authorization_code", TOKEN_URL)?.refreshToken,
@@ -486,7 +506,11 @@ describe("mintAuthCodeToken", () => {
 				input: async () => {
 					// The pending flow is written BEFORE the prompt so the paste
 					// can be validated against the generated state.
-					pending = readPendingFlow("oauth.prompt", "authorization_code", TOKEN_URL);
+					pending = readPendingFlow(
+						"oauth.prompt",
+						"authorization_code",
+						TOKEN_URL,
+					);
 					return `http://127.0.0.1/callback?code=CB&state=${pending?.state}`;
 				},
 			},
@@ -518,7 +542,11 @@ describe("mintAuthCodeToken", () => {
 				input: async () => {
 					input();
 					if (!pending) {
-						pending = readPendingFlow("oauth.retry", "authorization_code", TOKEN_URL);
+						pending = readPendingFlow(
+							"oauth.retry",
+							"authorization_code",
+							TOKEN_URL,
+						);
 						pastes = [
 							// 1st: wrong state → rejected, re-prompt
 							`http://127.0.0.1/callback?code=BAD&state=WRONG`,
@@ -648,7 +676,9 @@ describe("mintAuthCodeToken", () => {
 			),
 		).toHaveLength(2);
 		// The exchange used the edited URI (RFC 6749 §4.1.3).
-		expect(seenBodies[0]).toContain("redirect_uri=" + encodeURIComponent(CUSTOM));
+		expect(seenBodies[0]).toContain(
+			"redirect_uri=" + encodeURIComponent(CUSTOM),
+		);
 	});
 
 	it("recovery input: Esc there falls through to the existing cancel path; the pending flow survives", async () => {

@@ -91,7 +91,9 @@ function makePlugin(row: EngineRow, config: Record<string, unknown>) {
 }
 
 function launchBrowser(plugin: RemoteAttachPluginBase): Promise<Browser> {
-	return (plugin as unknown as { launchBrowser(): Promise<Browser> }).launchBrowser();
+	return (
+		plugin as unknown as { launchBrowser(): Promise<Browser> }
+	).launchBrowser();
 }
 
 beforeEach(() => {
@@ -136,7 +138,9 @@ describe.each(rows)("$id endpoint handling", (row) => {
 
 	it("non-string endpoint values are treated as absent", async () => {
 		const plugin = makePlugin(row, { endpoint: 9222 });
-		await expect(launchBrowser(plugin)).rejects.toThrow("no endpoint configured");
+		await expect(launchBrowser(plugin)).rejects.toThrow(
+			"no endpoint configured",
+		);
 	});
 });
 
@@ -167,7 +171,9 @@ describe("firefox-remote version-mismatch refusal", () => {
 
 	it("does not absorb the connect version-mismatch refusal — it propagates raw", async () => {
 		row.connect.mockRejectedValue(
-			new Error("Playwright version mismatch\n+---------------------------+\n…keep your local Playwright version in sync with the remote service version…\n+---------------------------+"),
+			new Error(
+				"Playwright version mismatch\n+---------------------------+\n…keep your local Playwright version in sync with the remote service version…\n+---------------------------+",
+			),
 		);
 		const plugin = makePlugin(row, { endpoint: row.endpoint });
 		const err = (await launchBrowser(plugin).catch((e: unknown) => e)) as Error;
@@ -181,16 +187,12 @@ describe.each(rows)("$id attach log", (row) => {
 		row.connect.mockResolvedValue({
 			version: () => row.version,
 		} as unknown as Browser);
-		const stderr = vi
-			.spyOn(process.stderr, "write")
-			.mockReturnValue(true);
+		const stderr = vi.spyOn(process.stderr, "write").mockReturnValue(true);
 		vi.stubEnv("BROWSER_DEBUG", "1");
 		try {
 			const plugin = makePlugin(row, { endpoint: row.endpoint });
 			await launchBrowser(plugin);
-			const logged = stderr.mock.calls
-				.map((c) => String(c[0]))
-				.join("");
+			const logged = stderr.mock.calls.map((c) => String(c[0])).join("");
 			expect(logged).toContain(
 				`[${row.id}] attached to ${row.version} at ${row.endpoint}`,
 			);
@@ -207,15 +209,11 @@ describe.each(rows)("$id attach log", (row) => {
 		row.connect.mockResolvedValue({
 			version: () => row.version,
 		} as unknown as Browser);
-		const stderr = vi
-			.spyOn(process.stderr, "write")
-			.mockReturnValue(true);
+		const stderr = vi.spyOn(process.stderr, "write").mockReturnValue(true);
 		try {
 			const plugin = makePlugin(row, { endpoint: row.endpoint });
 			await launchBrowser(plugin);
-			const logged = stderr.mock.calls
-				.map((c) => String(c[0]))
-				.join("");
+			const logged = stderr.mock.calls.map((c) => String(c[0])).join("");
 			expect(logged).not.toContain(`[${row.id}]`);
 		} finally {
 			stderr.mockRestore();

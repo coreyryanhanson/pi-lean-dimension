@@ -121,6 +121,7 @@ class CamoufoxPyBridge(PlaywrightBridge):
             # camoufox not importable yet — check is advisory only
             with contextlib.suppress(Exception):
                 import camoufox  # type: ignore[import-unresolved]
+
                 _binary_version = None
                 for _attr in (
                     "__binary_version__",

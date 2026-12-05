@@ -119,7 +119,10 @@ export function spillResponse(
 		// Evict oldest if over limit
 		if (entries.length > MAX_FILES_PER_SESSION) {
 			entries.sort((a, b) => a.timestamp - b.timestamp);
-			const toRemove = entries.splice(0, entries.length - MAX_FILES_PER_SESSION);
+			const toRemove = entries.splice(
+				0,
+				entries.length - MAX_FILES_PER_SESSION,
+			);
 			for (const entry of toRemove) {
 				try {
 					rmSync(entry.path, { force: true });

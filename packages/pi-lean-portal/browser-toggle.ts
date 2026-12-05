@@ -21,7 +21,10 @@ import {
 // Catch AllowlistModeError by name, never `instanceof` — the handle may come
 // from a different library copy via the shared registry. Returns true when
 // the toggle ran, false when it was refused (nothing changed).
-function refuseOnAllowlist(ctx: ExtensionContext, toggle: () => unknown): boolean {
+function refuseOnAllowlist(
+	ctx: ExtensionContext,
+	toggle: () => unknown,
+): boolean {
 	try {
 		toggle();
 		return true;
@@ -236,28 +239,27 @@ export default function initBrowserToggle(pi: ExtensionAPI) {
 				);
 			} else if (cmd === "profile" || cmd.startsWith("profile ")) {
 				const sub = raw.slice("profile".length).trim();
-				const { handleProfileSubcommand } = await import("./browser-profile.js");
-				await handleProfileSubcommand(
-					sub,
-					ctx,
-					(profile: string) => {
-						// "none" round-trips as a value so a settings default can't
-						// silently override an explicit /web profile none.
-						setConversationDefaultProfile(profile);
-						persistProfile(pi, profile);
-						// Repaint the status bar's profile component with this
-						// handler's live ctx — not getLastCtx(), which can hold a
-						// stale prior session's ctx across teardown / /resume.
-						updateFooterStatus(ctx);
-					},
-				);
+				const { handleProfileSubcommand } =
+					await import("./browser-profile.js");
+				await handleProfileSubcommand(sub, ctx, (profile: string) => {
+					// "none" round-trips as a value so a settings default can't
+					// silently override an explicit /web profile none.
+					setConversationDefaultProfile(profile);
+					persistProfile(pi, profile);
+					// Repaint the status bar's profile component with this
+					// handler's live ctx — not getLastCtx(), which can hold a
+					// stale prior session's ctx across teardown / /resume.
+					updateFooterStatus(ctx);
+				});
 			} else if (cmd === "cookies" || cmd.startsWith("cookies ")) {
 				const sub = raw.slice("cookies".length).trim();
-				const { handleCookiesSubcommand } = await import("./browser-cookies.js");
+				const { handleCookiesSubcommand } =
+					await import("./browser-cookies.js");
 				await handleCookiesSubcommand(sub, ctx);
 			} else if (cmd === "install" || cmd.startsWith("install ")) {
 				const sub = cmd.slice("install".length).trim();
-				const { handleInstallSubcommand } = await import("./browser-install.js");
+				const { handleInstallSubcommand } =
+					await import("./browser-install.js");
 				await handleInstallSubcommand(sub, ctx);
 			} else if (cmd === "status") {
 				const { handleStatusSubcommand } = await import("./browser-status.js");

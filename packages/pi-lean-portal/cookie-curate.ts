@@ -12,10 +12,7 @@
  */
 
 import type { Cookie } from "./core/plugin-api.js";
-import {
-	normalizeDomain,
-	type CookieFilter,
-} from "./core/shared/cookie.js";
+import { normalizeDomain, type CookieFilter } from "./core/shared/cookie.js";
 import type { SweepSessionOutcome } from "./core/live-jars.js";
 
 /** Split a curated subcommand's payload into its argument and the
@@ -67,8 +64,7 @@ export function curateGate(opts: {
 	matched: Cookie[];
 }): { msg: string; severity: "info" | "warning" } | null {
 	const { verb, arg, phrase, confirm, matched } = opts;
-	const subject =
-		verb === "remove" ? `named '${arg}'` : `with domain '${arg}'`;
+	const subject = verb === "remove" ? `named '${arg}'` : `with domain '${arg}'`;
 	if (verb === "remove" && matched.length > 1) {
 		const domains = [...new Set(matched.map((c) => c.domain ?? "?"))];
 		return {

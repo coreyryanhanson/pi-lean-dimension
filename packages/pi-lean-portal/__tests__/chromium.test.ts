@@ -34,7 +34,11 @@ describeIfAvailable(
 
 		beforeAll(async () => {
 			plugin = new ChromiumPlugin();
-			const nav = await plugin.navigate("https://example.com/", TASK_ID, 30_000);
+			const nav = await plugin.navigate(
+				"https://example.com/",
+				TASK_ID,
+				30_000,
+			);
 			if (!nav.success) throw new Error(nav.error ?? "navigate failed");
 		});
 		afterAll(async () => {
@@ -67,7 +71,11 @@ describeIfAvailable(
 
 		beforeAll(async () => {
 			plugin = new ChromiumPlugin();
-			const nav = await plugin.navigate("https://example.com/", TASK_ID, 30_000);
+			const nav = await plugin.navigate(
+				"https://example.com/",
+				TASK_ID,
+				30_000,
+			);
 			if (!nav.success) throw new Error(nav.error ?? "navigate failed");
 		});
 		afterAll(async () => {
@@ -77,7 +85,12 @@ describeIfAvailable(
 		it("accepts a cookie of exactly 4096 name+value bytes", async () => {
 			// 1-byte name + 4095-byte value = exactly the cap.
 			const result = await plugin.addCookies(TASK_ID, [
-				{ name: "c", value: "x".repeat(4095), domain: "example.com", path: "/" },
+				{
+					name: "c",
+					value: "x".repeat(4095),
+					domain: "example.com",
+					path: "/",
+				},
 			]);
 			expect(result.success).toBe(true);
 			const got = await plugin.getCookies(TASK_ID);
@@ -86,18 +99,35 @@ describeIfAvailable(
 
 		it("rejects a cookie of 4097 name+value bytes", async () => {
 			const result = await plugin.addCookies(TASK_ID, [
-				{ name: "c", value: "x".repeat(4096), domain: "example.com", path: "/" },
+				{
+					name: "c",
+					value: "x".repeat(4096),
+					domain: "example.com",
+					path: "/",
+				},
 			]);
 			expect(result.success).toBe(false);
 		});
 
 		it("accepts the year-9999 expires cap and rejects above it", async () => {
 			const atCap = await plugin.addCookies(TASK_ID, [
-				{ name: "exp", value: "v", domain: "example.com", path: "/", expires: 253402300799 },
+				{
+					name: "exp",
+					value: "v",
+					domain: "example.com",
+					path: "/",
+					expires: 253402300799,
+				},
 			]);
 			expect(atCap.success).toBe(true);
 			const overCap = await plugin.addCookies(TASK_ID, [
-				{ name: "exp", value: "v", domain: "example.com", path: "/", expires: 253402300800 },
+				{
+					name: "exp",
+					value: "v",
+					domain: "example.com",
+					path: "/",
+					expires: 253402300800,
+				},
 			]);
 			expect(overCap.success).toBe(false);
 		});

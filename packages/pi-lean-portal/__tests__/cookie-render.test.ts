@@ -28,10 +28,19 @@ describe("columnWidths / padColumns", () => {
 		expect(widths).toEqual([4, 11]);
 	});
 	it("the last column is left unpadded and rows join with two-space gaps", () => {
-		const widths = columnWidths([["a", "bb"], ["ccc", "d"]], ["H1", "H2"]);
+		const widths = columnWidths(
+			[
+				["a", "bb"],
+				["ccc", "d"],
+			],
+			["H1", "H2"],
+		);
 		// Widths are [3, 2] (max of headers + cells); the last column is
 		// unpadded, the gap is two spaces.
-		const padded = [padColumns(["a", "bb"], widths), padColumns(["ccc", "d"], widths)];
+		const padded = [
+			padColumns(["a", "bb"], widths),
+			padColumns(["ccc", "d"], widths),
+		];
 		expect(padded[0]).toBe("a    bb");
 		expect(padded[1]).toBe("ccc  d");
 	});
@@ -49,7 +58,14 @@ describe("formatCookieExpiry", () => {
 
 describe("formatLiveList", () => {
 	const cookies: Cookie[] = [
-		{ name: "sid", value: "v".repeat(45), domain: ".example.com", path: "/", expires: 1_700_000_000, httpOnly: true },
+		{
+			name: "sid",
+			value: "v".repeat(45),
+			domain: ".example.com",
+			path: "/",
+			expires: 1_700_000_000,
+			httpOnly: true,
+		},
 	];
 
 	it("announces the count and aligns the table", () => {
@@ -115,7 +131,11 @@ describe("noneModeRefusal / degradeNotice / unreachableJarNotice", () => {
 		expect(CURATED_REVIVAL_HAZARD).toContain("still holds them");
 		expect(ALL_MODE_WRITE_HAZARD).toContain("cookies and localStorage");
 		// No leading indent — callers indent to their own detail depth.
-		for (const h of [ALL_MODE_WRITE_HAZARD, CLEAR_REVIVAL_HAZARD, CURATED_REVIVAL_HAZARD]) {
+		for (const h of [
+			ALL_MODE_WRITE_HAZARD,
+			CLEAR_REVIVAL_HAZARD,
+			CURATED_REVIVAL_HAZARD,
+		]) {
 			expect(h.startsWith(" ")).toBe(false);
 		}
 	});

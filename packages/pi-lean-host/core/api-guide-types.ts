@@ -165,8 +165,7 @@ export function oauth2GrantIssue(fields: {
 	if (grant === "client_credentials") {
 		if (!hasClientSecret) return { code: "ccRequiresSecret" };
 		if (authorizeUrl !== undefined) return { code: "ccRejectsAuthorizeUrl" };
-		if (authorizeParams !== undefined)
-			return { code: "authorizeParamsOnCc" };
+		if (authorizeParams !== undefined) return { code: "authorizeParamsOnCc" };
 	} else if (authorizeUrl === undefined) {
 		return { code: "acRequiresAuthorizeUrl" };
 	}

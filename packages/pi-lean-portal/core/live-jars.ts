@@ -397,11 +397,7 @@ export async function clearProfileState(
 		}
 		return { sweep, write };
 	}
-	const removed = removeSavedCookies(
-		profileName,
-		opts.maxSizeBytes,
-		filter,
-	);
+	const removed = removeSavedCookies(profileName, opts.maxSizeBytes, filter);
 	if (removed.status === "error") {
 		return { sweep, write: { status: "error", error: removed.error } };
 	}

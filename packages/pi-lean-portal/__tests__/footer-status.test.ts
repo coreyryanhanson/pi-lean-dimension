@@ -138,7 +138,9 @@ describe("updateFooterStatus — idle", () => {
 	// 'session' target refuses, and the bar shows no target — the same
 	// resolution the cookie commands apply.
 	it("a 'session' default with no session id available renders none", () => {
-		expect(renderedStatus({ sessionManager: undefined })).toBe("● none 👻 idle");
+		expect(renderedStatus({ sessionManager: undefined })).toBe(
+			"● none 👻 idle",
+		);
 	});
 });
 

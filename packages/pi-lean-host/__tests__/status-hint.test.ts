@@ -74,7 +74,9 @@ describe("isPlanGated", () => {
 
 	it("does not flag ordinary 403s", () => {
 		expect(isPlanGated(JSON.stringify({ error: "forbidden" }))).toBe(false);
-		expect(isPlanGated(JSON.stringify({ message: "access denied" }))).toBe(false);
+		expect(isPlanGated(JSON.stringify({ message: "access denied" }))).toBe(
+			false,
+		);
 	});
 
 	it("returns false for non-JSON bodies", () => {

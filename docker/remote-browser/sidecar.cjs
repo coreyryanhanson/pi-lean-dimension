@@ -35,7 +35,10 @@ const screenH = process.env.SCREEN_H || "1000";
 		});
 		// Replace the blank startup page with the boot notice (non-fatal if it
 		// is missing — a custom sidecar without the file still boots).
-		await context.pages()[0]?.goto("file:///opt/sidecar/boot.html").catch(() => {});
+		await context
+			.pages()[0]
+			?.goto("file:///opt/sidecar/boot.html")
+			.catch(() => {});
 	} catch (err) {
 		console.error(`[sidecar] launch failed: ${err?.stack || err}`);
 		process.exit(1);

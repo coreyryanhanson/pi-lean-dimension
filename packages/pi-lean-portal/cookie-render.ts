@@ -15,10 +15,7 @@ import { isSessionProfile } from "./core/shared/storage-state.js";
 /** Column widths over the full row pool (headers included) — computed
  * once over the whole pool so alignment holds while a filtered window
  * moves. */
-export function columnWidths(
-	rows: string[][],
-	headers?: string[],
-): number[] {
+export function columnWidths(rows: string[][], headers?: string[]): number[] {
 	const widths: number[] = [];
 	const widen = (s: string, i: number) => {
 		widths[i] = Math.max(widths[i] ?? 0, s.length);

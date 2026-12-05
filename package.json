@@ -9,8 +9,17 @@
 	"scripts": {
 		"test": "vitest run",
 		"test:watch": "vitest",
+		"lint": "oxlint --deny-warnings",
 		"lint:md": "prettier --check \"**/*.md\" && markdownlint-cli2",
-		"lint:json": "prettier --check \"**/*.json\"",
+		"lint:json": "prettier --check \"**/*.{json,yml,yaml}\"",
+		"fmt": "oxfmt",
+		"fmt:check": "oxfmt --check",
+		"lint:py": "uv run --project packages/pi-lean-portal/backends/python-base ruff check .",
+		"fmt:py": "uv run --project packages/pi-lean-portal/backends/python-base ruff format .",
+		"fmt:py:check": "uv run --project packages/pi-lean-portal/backends/python-base ruff format --check .",
+		"typecheck": "tsc --noEmit -p packages/pi-lean-portal && tsc --noEmit -p packages/pi-lean-host && tsc --noEmit -p packages/pi-lean-search",
+		"fmt:md": "prettier --write \"**/*.md\"",
+		"fmt:json": "prettier --write \"**/*.{json,yml,yaml}\"",
 		"version:patch": "npm version patch -ws --no-git-tag-version && node scripts/sync-versions.js && shx rm -rf node_modules packages/*/node_modules package-lock.json && npm install",
 		"version:minor": "npm version minor -ws --no-git-tag-version && node scripts/sync-versions.js && shx rm -rf node_modules packages/*/node_modules package-lock.json && npm install",
 		"version:major": "npm version major -ws --no-git-tag-version && node scripts/sync-versions.js && shx rm -rf node_modules packages/*/node_modules package-lock.json && npm install",
@@ -18,7 +27,7 @@
 		"publish": "npm run prepublishOnly && npm publish -w packages/pi-lean-portal -w packages/pi-lean-search -w packages/pi-lean-host --access public && node scripts/publish-dimension.mjs",
 		"publish:dry": "npm run prepublishOnly && npm publish -w packages/pi-lean-portal -w packages/pi-lean-search -w packages/pi-lean-host --access public --dry-run && node scripts/publish-dimension.mjs --dry-run",
 		"test:ci": "vitest run --exclude='**/chromium*.test.ts' --exclude='**/firefox*.test.ts' --exclude='**/bench/**'",
-		"test:py-bridge": "node scripts/run-py-bridge-tests.mjs",
+		"test:py-bridge": "uv run --project packages/pi-lean-portal/backends/python-base pytest packages/pi-lean-portal/backends/python-base/tests/ -q",
 		"setup:miniwob": "node bench/miniwob/scripts/setup-miniwob.mjs",
 		"test:miniwob": "node bench/miniwob/scripts/miniwob-preflight.mjs && vitest run bench/miniwob/suites/",
 		"release:patch": "node scripts/release.mjs patch",
@@ -35,6 +44,8 @@
 		"husky": "^9.1.7",
 		"lint-staged": "^17.6.3",
 		"markdownlint-cli2": "^0.24.2",
+		"oxfmt": "0.66.0",
+		"oxlint": "1.81.0",
 		"prettier": "^3.10.2",
 		"shx": "^0.4.0",
 		"typebox": "^1.1.34",
@@ -42,6 +53,14 @@
 		"vitest": "^4.1.8"
 	},
 	"lint-staged": {
+		"*.{ts,mts,cts,js,mjs,cjs}": [
+			"oxfmt",
+			"oxlint --fix --deny-warnings"
+		],
+		"*.py": [
+			"uv run --project packages/pi-lean-portal/backends/python-base ruff format",
+			"uv run --project packages/pi-lean-portal/backends/python-base ruff check --fix"
+		],
 		"**/*.json": [
 			"prettier --write"
 		],
@@ -51,7 +70,7 @@
 		]
 	},
 	"engines": {
-		"node": ">=22.0.0",
+		"node": ">=22.12.0",
 		"npm": ">=11.0.0"
 	}
 }

@@ -97,9 +97,10 @@ describe("axis-coverage — kept synthetic axis set", () => {
 			"tokenBag",
 		];
 		for (const style of allStyles) {
-			expect(foundStyles.has(style), `pagination style ${style} is missing`).toBe(
-				true,
-			);
+			expect(
+				foundStyles.has(style),
+				`pagination style ${style} is missing`,
+			).toBe(true);
 		}
 	});
 
@@ -154,9 +155,9 @@ describe("axis-coverage — every guide-driven axis is covered by ≥1 guide", (
 				g.auth.kind === "static-key" &&
 				Object.keys(g.auth.secretPathRefs ?? {}).length > 0,
 		);
-		expect(Object.values(GUIDES).some((g) => g.auth.kind === "static-key")).toBe(
-			true,
-		);
+		expect(
+			Object.values(GUIDES).some((g) => g.auth.kind === "static-key"),
+		).toBe(true);
 		expect(pathSecret).toBe(true);
 	});
 
@@ -205,7 +206,8 @@ describe("axis-coverage — every guide-driven axis is covered by ≥1 guide", (
 	it("dotted-key (a quoted-bracket nextLinkPath targeting a literal dot key)", () => {
 		const quotedDot = (
 			p: { style?: string; nextLinkPath?: string } | undefined,
-		) => p?.style === "nextLink" && p.nextLinkPath?.includes("['@iot.") === true;
+		) =>
+			p?.style === "nextLink" && p.nextLinkPath?.includes("['@iot.") === true;
 		expect(
 			paginateOps.some((o) => quotedDot(o.pagination)) ||
 				Object.values(GUIDES).some((g) => quotedDot(g.pagination)),
@@ -216,7 +218,8 @@ describe("axis-coverage — every guide-driven axis is covered by ≥1 guide", (
 		expect(
 			paginateOps.some(
 				(o) =>
-					o.pagination?.style === "cursor" && o.pagination.cursorParam !== undefined,
+					o.pagination?.style === "cursor" &&
+					o.pagination.cursorParam !== undefined,
 			),
 		).toBe(true);
 	});
@@ -234,7 +237,9 @@ describe("axis-coverage — every guide-driven axis is covered by ≥1 guide", (
 	it("boolean hasMorePath (a hasMorePath done-flag on a paginate op)", () => {
 		expect(
 			paginateOps.some((o) => o.pagination?.hasMorePath !== undefined) ||
-				Object.values(GUIDES).some((g) => g.pagination?.hasMorePath !== undefined),
+				Object.values(GUIDES).some(
+					(g) => g.pagination?.hasMorePath !== undefined,
+				),
 		).toBe(true);
 	});
 
@@ -293,7 +298,9 @@ describe("axis-coverage — single-coverage guide ownership", () => {
 
 	it("resumptionToken is owned by dnb", () => {
 		expect(
-			opOf(GUIDES["dnb"]).some((o) => o.pagination?.style === "resumptionToken"),
+			opOf(GUIDES["dnb"]).some(
+				(o) => o.pagination?.style === "resumptionToken",
+			),
 		).toBe(true);
 	});
 
@@ -375,7 +382,10 @@ describe("axis-coverage — single-coverage guide ownership", () => {
 		const g = GUIDES["google-drive"];
 		expect(g?.auth.kind).toBe("oauth2");
 		const downloadOps = opOf(g).filter((o) => o.download === true);
-		expect(downloadOps.map((o) => o.name)).toEqual(["filesDownload", "filesExport"]);
+		expect(downloadOps.map((o) => o.name)).toEqual([
+			"filesDownload",
+			"filesExport",
+		]);
 		// All download coverage in the set lives here — single-coverage axis.
 		expect(
 			allOps.filter((o) => o.download === true && !downloadOps.includes(o)),

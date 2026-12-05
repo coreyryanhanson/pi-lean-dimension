@@ -119,8 +119,9 @@ export const apiFetchTool = defineTool({
 			| Record<string, unknown>
 			| undefined;
 		const gatherAll =
-			((params as Record<string, unknown>)["gatherAll"] as boolean | undefined) ??
-			(rawParams?.gatherAll as boolean | undefined);
+			((params as Record<string, unknown>)["gatherAll"] as
+				| boolean
+				| undefined) ?? (rawParams?.gatherAll as boolean | undefined);
 		const fresh =
 			((params as Record<string, unknown>)["fresh"] as boolean | undefined) ??
 			(rawParams?.fresh as boolean | undefined);
@@ -428,7 +429,9 @@ export const apiFetchTool = defineTool({
 
 		// TypeScript guard — all ExecutorVia values handled above.
 		return {
-			content: [{ type: "text", text: `Unhandled executor '${via as string}'.` }],
+			content: [
+				{ type: "text", text: `Unhandled executor '${via as string}'.` },
+			],
 			details: { error: "unhandled_via", via },
 		};
 	},
@@ -468,7 +471,8 @@ export const apiFetchTool = defineTool({
 
 		const shortName = (d?.shortName as string) || (d?.domain as string) || "?";
 		const operation = (d?.operation as string) || "?";
-		const reqUrl = ((d?.request as Record<string, unknown>)?.url as string) || "";
+		const reqUrl =
+			((d?.request as Record<string, unknown>)?.url as string) || "";
 		const totalFetched = d?.totalFetched as number | undefined;
 
 		let text = theme.fg("accent", theme.bold(`📡 ${shortName}`));
@@ -617,7 +621,9 @@ function formatAmbiguousOperation(
 	lines.push(
 		`then re-author one guide via api-learn({dir: …}) with the colliding operation renamed so the names no longer clash.`,
 	);
-	lines.push(`Note: api-learn rewrites a whole recipe, not a single operation.`);
+	lines.push(
+		`Note: api-learn rewrites a whole recipe, not a single operation.`,
+	);
 	return lines.join("\n");
 }
 

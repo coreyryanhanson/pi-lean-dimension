@@ -79,7 +79,9 @@ export async function handleHelpersSubcommand(
 	if (source === null) {
 		const all = getAllHelpers();
 		const known =
-			all.length > 0 ? ` Known helpers: ${all.join(", ")}.` : " No helpers found.";
+			all.length > 0
+				? ` Known helpers: ${all.join(", ")}.`
+				: " No helpers found.";
 		ctx.ui.notify(
 			`No helper for '${domain}'.${known}\n\n` +
 				`Helpers live alongside guides at api-guides/<dirName>/helper.ts.\n` +

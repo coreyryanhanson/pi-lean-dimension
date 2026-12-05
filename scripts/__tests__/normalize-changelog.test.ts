@@ -15,11 +15,11 @@ import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import {
 	normalizeSections,
 	splitBlocks,
-	tightenSpacing
+	tightenSpacing,
 } from "../normalize-changelog.mjs";
 
 const SCRIPT = fileURLToPath(
-	new URL("../normalize-changelog.mjs", import.meta.url)
+	new URL("../normalize-changelog.mjs", import.meta.url),
 );
 const REPO_ROOT = fileURLToPath(new URL("../..", import.meta.url));
 
@@ -32,7 +32,7 @@ describe("splitBlocks", () => {
 			"",
 			"```md",
 			"## [9.9.9] - fake version heading in a fence",
-			"```"
+			"```",
 		];
 		const blocks = splitBlocks(src);
 		expect(blocks).toHaveLength(2); // preamble + the one real version
@@ -51,7 +51,7 @@ describe("normalizeSections", () => {
 			"### Added",
 			"",
 			"- added bullet",
-			""
+			"",
 		];
 		const result = normalizeSections(src);
 		expect(result).not.toBeNull();
@@ -71,13 +71,13 @@ describe("normalizeSections", () => {
 			"### Added",
 			"",
 			"- second add",
-			""
+			"",
 		];
 		const result = normalizeSections(src);
 		const text = result?.lines.join("\n") ?? "";
 		expect(text.match(/### Added/g)).toHaveLength(1);
 		expect(text.indexOf("- first add")).toBeLessThan(
-			text.indexOf("- second add")
+			text.indexOf("- second add"),
 		);
 	});
 
@@ -100,7 +100,7 @@ describe("normalizeSections", () => {
 			"### Initial release — something custom",
 			"",
 			"- stays put",
-			""
+			"",
 		];
 		const result = normalizeSections(src);
 		const text = result?.lines.join("\n") ?? "";
@@ -118,7 +118,7 @@ describe("normalizeSections", () => {
 			"### Added",
 			"",
 			"- bullet",
-			""
+			"",
 		];
 		expect(normalizeSections(src)).toBeNull();
 		expect(normalizeSections(["just", "a", "doc"])).toBeNull();
@@ -134,7 +134,7 @@ describe("tightenSpacing", () => {
 			"- first",
 			"- second",
 			"- third",
-			""
+			"",
 		]);
 	});
 
@@ -150,7 +150,7 @@ describe("tightenSpacing", () => {
 			"- not a bullet",
 			"```",
 			"",
-			"- next bullet"
+			"- next bullet",
 		];
 		expect(tightenSpacing(src)).toBeNull();
 	});
@@ -160,12 +160,12 @@ describe("tightenSpacing", () => {
 			"- **first bullet** — wraps over",
 			"  several continuation lines here.",
 			"",
-			"- **second bullet** — starts fresh."
+			"- **second bullet** — starts fresh.",
 		];
 		expect(tightenSpacing(src)).toEqual([
 			"- **first bullet** — wraps over",
 			"  several continuation lines here.",
-			"- **second bullet** — starts fresh."
+			"- **second bullet** — starts fresh.",
 		]);
 	});
 
@@ -175,12 +175,12 @@ describe("tightenSpacing", () => {
 			"",
 			"  - nested item",
 			"",
-			"  - nested sibling"
+			"  - nested sibling",
 		];
 		expect(tightenSpacing(src)).toEqual([
 			"- parent bullet",
 			"  - nested item",
-			"  - nested sibling"
+			"  - nested sibling",
 		]);
 	});
 
@@ -195,7 +195,7 @@ describe("tightenSpacing", () => {
 			"- fix",
 			"",
 			"- more",
-			""
+			"",
 		];
 		const once = tightenSpacing(src);
 		expect(once).not.toBeNull();
@@ -240,8 +240,8 @@ describe("CLI", () => {
 				"### Added",
 				"",
 				"- added bullet",
-				""
-			].join("\n")
+				"",
+			].join("\n"),
 		);
 		execFileSync("node", [SCRIPT, "--sections", file], { stdio: "pipe" });
 		const once = readFileSync(file, "utf-8");

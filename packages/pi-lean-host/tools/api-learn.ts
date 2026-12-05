@@ -492,7 +492,10 @@ export const apiLearnTool = defineTool({
 				content: [
 					{
 						type: "text",
-						text: err instanceof Error ? err.message : `Invalid domain '${domain}'.`,
+						text:
+							err instanceof Error
+								? err.message
+								: `Invalid domain '${domain}'.`,
 					},
 				],
 				details: { error: "invalid_domain", domain },
@@ -926,7 +929,8 @@ export const apiLearnTool = defineTool({
 		const opCount = parsed.guide.operations.length;
 		const opNames = parsed.guide.operations.map((o) => o.name).join(", ");
 
-		const warningBlock = warnings.length > 0 ? warnings.join("\n") + "\n\n" : "";
+		const warningBlock =
+			warnings.length > 0 ? warnings.join("\n") + "\n\n" : "";
 
 		return {
 			content: [

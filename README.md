@@ -165,6 +165,11 @@ npm install
 npm test                    # vitest run — all workspace tests
 ```
 
+Python tooling (lint, format, bridge tests) runs via `uv run` against the
+committed lockfile in `packages/pi-lean-portal/backends/python-base/` —
+[install `uv`](https://docs.astral.sh/uv/getting-started/installation/) if you
+plan to touch Python code or run the pre-commit hook on `.py` files.
+
 ## License
 
 AGPL-3.0-only

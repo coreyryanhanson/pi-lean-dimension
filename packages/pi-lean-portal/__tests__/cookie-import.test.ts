@@ -16,7 +16,12 @@
  */
 
 import { describe, it, expect } from "vitest";
-import { parseCookiesTxt, liftSecurityAttributes, restorePastedTabs, serializeCookiesTxt } from "../core/shared/cookie-import.js";
+import {
+	parseCookiesTxt,
+	liftSecurityAttributes,
+	restorePastedTabs,
+	serializeCookiesTxt,
+} from "../core/shared/cookie-import.js";
 import type { Cookie } from "../core/plugin-api.js";
 import type { StoredCookie } from "../core/shared/storage-state.js";
 
@@ -35,18 +40,46 @@ function line(
 	name: string,
 	value: string,
 ): string {
-	return [domain, subdomains, path, secure, String(expires), name, value].join("\t");
+	return [domain, subdomains, path, secure, String(expires), name, value].join(
+		"\t",
+	);
 }
 
-const HEADER = ["# Netscape HTTP Cookie File", "# This is a generated file! Do not edit.", ""];
+const HEADER = [
+	"# Netscape HTTP Cookie File",
+	"# This is a generated file! Do not edit.",
+	"",
+];
 
 describe("parseCookiesTxt", () => {
 	it("parses a realistic export with header comments", () => {
-		const text = [...HEADER, line(".example.com", "TRUE", "/", "TRUE", FUTURE, "sessionid", "abc123"), line("example.org", "FALSE", "/login", "FALSE", FUTURE, "theme", "dark")].join("\n");
+		const text = [
+			...HEADER,
+			line(".example.com", "TRUE", "/", "TRUE", FUTURE, "sessionid", "abc123"),
+			line("example.org", "FALSE", "/login", "FALSE", FUTURE, "theme", "dark"),
+		].join("\n");
 		const result = parseCookiesTxt(text, NOW);
 		expect(result.cookies).toEqual([
-			{ name: "sessionid", value: "abc123", domain: ".example.com", path: "/", expires: FUTURE, httpOnly: false, secure: true, sameSite: "Lax" },
-			{ name: "theme", value: "dark", domain: "example.org", path: "/login", expires: FUTURE, httpOnly: false, secure: false, sameSite: "Lax" },
+			{
+				name: "sessionid",
+				value: "abc123",
+				domain: ".example.com",
+				path: "/",
+				expires: FUTURE,
+				httpOnly: false,
+				secure: true,
+				sameSite: "Lax",
+			},
+			{
+				name: "theme",
+				value: "dark",
+				domain: "example.org",
+				path: "/login",
+				expires: FUTURE,
+				httpOnly: false,
+				secure: false,
+				sameSite: "Lax",
+			},
 		]);
 		expect(result.skipped).toEqual([]);
 		expect(result.expired).toBe(0);
@@ -54,7 +87,15 @@ describe("parseCookiesTxt", () => {
 	});
 
 	it("parses #HttpOnly_ lines with the marker stripped", () => {
-		const text = line("#HttpOnly_.example.com", "TRUE", "/", "TRUE", FUTURE, "sid", "v");
+		const text = line(
+			"#HttpOnly_.example.com",
+			"TRUE",
+			"/",
+			"TRUE",
+			FUTURE,
+			"sid",
+			"v",
+		);
 		const result = parseCookiesTxt(text, NOW);
 		expect(result.cookies).toHaveLength(1);
 		expect(result.cookies[0]?.httpOnly).toBe(true);
@@ -78,7 +119,15 @@ describe("parseCookiesTxt", () => {
 	});
 
 	it("survives a far-future expires when nowSec is omitted (seconds default)", () => {
-		const text = line("example.com", "FALSE", "/", "FALSE", Math.floor(Date.now() / 1000) + 86_400, "a", "1");
+		const text = line(
+			"example.com",
+			"FALSE",
+			"/",
+			"FALSE",
+			Math.floor(Date.now() / 1000) + 86_400,
+			"a",
+			"1",
+		);
 		const result = parseCookiesTxt(text);
 		expect(result.cookies).toHaveLength(1);
 		expect(result.expired).toBe(0);
@@ -125,7 +174,15 @@ describe("parseCookiesTxt", () => {
 			// beyond Chromium's max accepted expires
 			line("example.com", "FALSE", "/", "FALSE", 253_402_300_800, "b", "1"),
 			// domain over 253 bytes
-			line(`a${".abcdefghij".repeat(25)}`, "FALSE", "/", "FALSE", FUTURE, "c", "1"),
+			line(
+				`a${".abcdefghij".repeat(25)}`,
+				"FALSE",
+				"/",
+				"FALSE",
+				FUTURE,
+				"c",
+				"1",
+			),
 			// non-hostname characters
 			line("exa mple.com", "FALSE", "/", "FALSE", FUTURE, "d", "1"),
 			// control char in name / in value
@@ -146,7 +203,15 @@ describe("parseCookiesTxt", () => {
 	});
 
 	it("accepts a __Host- cookie with a / path and dotless domain", () => {
-		const text = line("example.com", "FALSE", "/", "TRUE", FUTURE, "__Host-a", "1");
+		const text = line(
+			"example.com",
+			"FALSE",
+			"/",
+			"TRUE",
+			FUTURE,
+			"__Host-a",
+			"1",
+		);
 		const result = parseCookiesTxt(text, NOW);
 		expect(result.cookies).toHaveLength(1);
 	});
@@ -154,7 +219,15 @@ describe("parseCookiesTxt", () => {
 	// An empty path field stores as "/" (pathRaw || "/"), so it must pass the
 	// same __Host- gate the explicit "/" line passes.
 	it("accepts a __Host- cookie with an empty path field (stored as /)", () => {
-		const text = line("example.com", "FALSE", "", "TRUE", FUTURE, "__Host-a", "1");
+		const text = line(
+			"example.com",
+			"FALSE",
+			"",
+			"TRUE",
+			FUTURE,
+			"__Host-a",
+			"1",
+		);
 		const result = parseCookiesTxt(text, NOW);
 		expect(result.cookies).toHaveLength(1);
 		expect(result.cookies[0]?.path).toBe("/");
@@ -162,10 +235,26 @@ describe("parseCookiesTxt", () => {
 
 	it("skips name+value pairs over 4096 bytes, measuring bytes not UTF-16 units", () => {
 		// 2048 é chars = 4096 UTF-8 bytes; UTF-16 length is only 2048.
-		const overCap = line("example.com", "FALSE", "/", "FALSE", FUTURE, "c", "é".repeat(2048));
+		const overCap = line(
+			"example.com",
+			"FALSE",
+			"/",
+			"FALSE",
+			FUTURE,
+			"c",
+			"é".repeat(2048),
+		);
 		// Exactly 4096 bytes is accepted (the cap is exclusive; pinned by the
 		// chromium contract case at addCookies).
-		const atCap = line("example.com", "FALSE", "/", "FALSE", FUTURE, "c", "x".repeat(4095));
+		const atCap = line(
+			"example.com",
+			"FALSE",
+			"/",
+			"FALSE",
+			FUTURE,
+			"c",
+			"x".repeat(4095),
+		);
 		const result = parseCookiesTxt([overCap, atCap].join("\n"), NOW);
 		expect(result.skipped).toEqual([{ line: 1, reason: "value-length" }]);
 		expect(result.cookies).toHaveLength(1);
@@ -176,7 +265,15 @@ describe("parseCookiesTxt", () => {
 			line("example.com", "FALSE", "/", "FALSE", "abc", "a", "1"),
 			line("example.com", "FALSE", "/", "FALSE", -5, "b", "1"),
 			line("example.com", "FALSE", "/", "FALSE", "9999999999junk", "c", "1"),
-			line("example.com", "FALSE", "/", "FALSE", "99999999999999999999", "d", "1"),
+			line(
+				"example.com",
+				"FALSE",
+				"/",
+				"FALSE",
+				"99999999999999999999",
+				"d",
+				"1",
+			),
 		].join("\n");
 		const result = parseCookiesTxt(text, NOW);
 		expect(result.cookies).toEqual([]);
@@ -196,9 +293,15 @@ describe("parseCookiesTxt", () => {
 	});
 
 	it("handles CRLF, bare-CR, and a UTF-8 BOM prefix", () => {
-		const body = [line("example.com", "FALSE", "/", "FALSE", FUTURE, "a", "1"), line("example.com", "FALSE", "/", "FALSE", FUTURE, "b", "2")];
+		const body = [
+			line("example.com", "FALSE", "/", "FALSE", FUTURE, "a", "1"),
+			line("example.com", "FALSE", "/", "FALSE", FUTURE, "b", "2"),
+		];
 		for (const sep of ["\r\n", "\r", "\n"]) {
-			const result = parseCookiesTxt(`\uFEFF${HEADER.join(sep)}${sep}${body.join(sep)}`, NOW);
+			const result = parseCookiesTxt(
+				`\uFEFF${HEADER.join(sep)}${sep}${body.join(sep)}`,
+				NOW,
+			);
 			expect(result.cookies.map((c) => c.name)).toEqual(["a", "b"]);
 			expect(result.skipped).toEqual([]);
 		}
@@ -227,7 +330,10 @@ describe("parseCookiesTxt", () => {
 	});
 
 	it("lowercases the parsed domain", () => {
-		const result = parseCookiesTxt(line("Example.COM", "FALSE", "/", "FALSE", FUTURE, "a", "1"), NOW);
+		const result = parseCookiesTxt(
+			line("Example.COM", "FALSE", "/", "FALSE", FUTURE, "a", "1"),
+			NOW,
+		);
 		expect(result.cookies[0]?.domain).toBe("example.com");
 	});
 
@@ -237,7 +343,9 @@ describe("parseCookiesTxt", () => {
 			line("example.com", "FALSE", "/", "FALSE", FUTURE, "sid", "second"),
 		].join("\n");
 		const result = parseCookiesTxt(text, NOW);
-		expect(result.cookies).toEqual([expect.objectContaining({ name: "sid", value: "second" })]);
+		expect(result.cookies).toEqual([
+			expect.objectContaining({ name: "sid", value: "second" }),
+		]);
 		expect(result.duplicates).toBe(1);
 	});
 
@@ -248,8 +356,13 @@ describe("parseCookiesTxt", () => {
 			line(".example.com", "TRUE", "/", "FALSE", FUTURE, "sid", "c"),
 		].join("\n");
 		const result = parseCookiesTxt(text, NOW);
-		expect(result.cookies.map((c) => c.domain).sort()).toEqual([".example.com", "example.com"]);
-		expect(result.cookies.find((c) => c.domain === "example.com")?.value).toBe("b");
+		expect(result.cookies.map((c) => c.domain).sort()).toEqual([
+			".example.com",
+			"example.com",
+		]);
+		expect(result.cookies.find((c) => c.domain === "example.com")?.value).toBe(
+			"b",
+		);
 		expect(result.duplicates).toBe(1);
 	});
 
@@ -259,7 +372,9 @@ describe("parseCookiesTxt", () => {
 			line("example.com", "FALSE", "/", "FALSE", PAST, "sid", "expired-dup"),
 		].join("\n");
 		const result = parseCookiesTxt(text, NOW);
-		expect(result.cookies).toEqual([expect.objectContaining({ value: "good" })]);
+		expect(result.cookies).toEqual([
+			expect.objectContaining({ value: "good" }),
+		]);
 		expect(result.expired).toBe(1);
 		expect(result.duplicates).toBe(0);
 	});
@@ -295,19 +410,37 @@ describe("restorePastedTabs", () => {
 		for (const run of [1, 2, 3]) {
 			const result = restorePastedTabs(pasted("a" + " ".repeat(run) + "b"));
 			// Separators become tabs; the value's short runs survive intact.
-			expect(result).toEqual({ ok: true, text: `example.com\tFALSE\t/\tFALSE\t${FUTURE}\tsid\ta${" ".repeat(run)}b` });
+			expect(result).toEqual({
+				ok: true,
+				text: `example.com\tFALSE\t/\tFALSE\t${FUTURE}\tsid\ta${" ".repeat(run)}b`,
+			});
 		}
 	});
 
 	it("restores runs of 4, 8 and 12 spaces to one, two and three tabs", () => {
-		for (const [run, tabs] of [[4, 1], [8, 2], [12, 3]] as const) {
+		for (const [run, tabs] of [
+			[4, 1],
+			[8, 2],
+			[12, 3],
+		] as const) {
 			const result = restorePastedTabs(pasted("a" + " ".repeat(run) + "b"));
-			expect(result).toEqual({ ok: true, text: `example.com\tFALSE\t/\tFALSE\t${FUTURE}\tsid\ta${"\t".repeat(tabs)}b` });
+			expect(result).toEqual({
+				ok: true,
+				text: `example.com\tFALSE\t/\tFALSE\t${FUTURE}\tsid\ta${"\t".repeat(tabs)}b`,
+			});
 		}
 	});
 
 	it("returns real-tab text unchanged — no guard, no replace — even with 4-space and 5+ runs", () => {
-		const text = line("example.com", "FALSE", "/", "FALSE", FUTURE, "sid", "a    b     c");
+		const text = line(
+			"example.com",
+			"FALSE",
+			"/",
+			"FALSE",
+			FUTURE,
+			"sid",
+			"a    b     c",
+		);
 		expect(restorePastedTabs(text)).toEqual({ ok: true, text });
 	});
 });
@@ -327,20 +460,52 @@ describe("liftSecurityAttributes", () => {
 
 	it("lifts httpOnly/secure from the existing cookie on collision, values stay file-wins", () => {
 		const existing = [
-			{ name: "sid", value: "old", domain: "example.com", path: "/", expires: PAST, httpOnly: true, secure: true, sameSite: "None" as const },
+			{
+				name: "sid",
+				value: "old",
+				domain: "example.com",
+				path: "/",
+				expires: PAST,
+				httpOnly: true,
+				secure: true,
+				sameSite: "None" as const,
+			},
 		];
-		const incoming = [base({ value: "new", expires: FUTURE, httpOnly: false, secure: false, sameSite: "Lax" })];
+		const incoming = [
+			base({
+				value: "new",
+				expires: FUTURE,
+				httpOnly: false,
+				secure: false,
+				sameSite: "Lax",
+			}),
+		];
 		const result = liftSecurityAttributes(existing, incoming);
 		expect(result.collidedKeys).toHaveLength(1);
 		expect(result.rejectedKeys).toHaveLength(0);
 		expect(result.cookies).toEqual([
-			expect.objectContaining({ value: "new", expires: FUTURE, httpOnly: true, secure: true, sameSite: "None" }),
+			expect.objectContaining({
+				value: "new",
+				expires: FUTURE,
+				httpOnly: true,
+				secure: true,
+				sameSite: "None",
+			}),
 		]);
 	});
 
 	it("matches across case-differing domains", () => {
 		const existing = [
-			{ name: "sid", value: "old", domain: "Example.com", path: "/", expires: PAST, httpOnly: true, secure: false, sameSite: "Lax" as const },
+			{
+				name: "sid",
+				value: "old",
+				domain: "Example.com",
+				path: "/",
+				expires: PAST,
+				httpOnly: true,
+				secure: false,
+				sameSite: "Lax" as const,
+			},
 		];
 		const result = liftSecurityAttributes(existing, [base()]);
 		expect(result.collidedKeys).toHaveLength(1);
@@ -349,31 +514,74 @@ describe("liftSecurityAttributes", () => {
 
 	it("lifts upward-only in both directions (incoming true stays true)", () => {
 		const existing = [
-			{ name: "sid", value: "old", domain: "example.com", path: "/", expires: PAST, httpOnly: false, secure: false, sameSite: "Lax" as const },
+			{
+				name: "sid",
+				value: "old",
+				domain: "example.com",
+				path: "/",
+				expires: PAST,
+				httpOnly: false,
+				secure: false,
+				sameSite: "Lax" as const,
+			},
 		];
-		const result = liftSecurityAttributes(existing, [base({ httpOnly: true, secure: true })]);
+		const result = liftSecurityAttributes(existing, [
+			base({ httpOnly: true, secure: true }),
+		]);
 		expect(result.cookies[0]?.httpOnly).toBe(true);
 		expect(result.cookies[0]?.secure).toBe(true);
 	});
 
 	it("keeps the existing sameSite and falls back to the parsed value when absent", () => {
 		const withSameSite = [
-			{ name: "sid", value: "old", domain: "example.com", path: "/", expires: PAST, httpOnly: false, secure: false, sameSite: "Strict" as const },
+			{
+				name: "sid",
+				value: "old",
+				domain: "example.com",
+				path: "/",
+				expires: PAST,
+				httpOnly: false,
+				secure: false,
+				sameSite: "Strict" as const,
+			},
 		];
 		const withoutSameSite = [
-			{ name: "sid", value: "old", domain: "example.com", path: "/", expires: PAST, httpOnly: false, secure: false },
+			{
+				name: "sid",
+				value: "old",
+				domain: "example.com",
+				path: "/",
+				expires: PAST,
+				httpOnly: false,
+				secure: false,
+			},
 		];
-		const liftedKept = liftSecurityAttributes(withSameSite, [base({ sameSite: "Lax" })]);
+		const liftedKept = liftSecurityAttributes(withSameSite, [
+			base({ sameSite: "Lax" }),
+		]);
 		expect(liftedKept.cookies[0]?.sameSite).toBe("Strict");
-		const liftedFallback = liftSecurityAttributes(withoutSameSite, [base({ sameSite: "Lax" })]);
+		const liftedFallback = liftSecurityAttributes(withoutSameSite, [
+			base({ sameSite: "Lax" }),
+		]);
 		expect(liftedFallback.cookies[0]?.sameSite).toBe("Lax");
 	});
 
 	it("passes fresh keys through unchanged", () => {
 		const existing = [
-			{ name: "other", value: "old", domain: "example.com", path: "/", expires: PAST, httpOnly: true, secure: true, sameSite: "None" as const },
+			{
+				name: "other",
+				value: "old",
+				domain: "example.com",
+				path: "/",
+				expires: PAST,
+				httpOnly: true,
+				secure: true,
+				sameSite: "None" as const,
+			},
 		];
-		const incoming = [base({ httpOnly: false, secure: false, sameSite: "Lax" })];
+		const incoming = [
+			base({ httpOnly: false, secure: false, sameSite: "Lax" }),
+		];
 		const result = liftSecurityAttributes(existing, incoming);
 		expect(result.collidedKeys).toHaveLength(0);
 		expect(result.cookies).toEqual(incoming);
@@ -381,10 +589,31 @@ describe("liftSecurityAttributes", () => {
 
 	it("keeps dot-variant identity but lifts across the dot", () => {
 		const existing = [
-			{ name: "sid", value: "old", domain: "example.com", path: "/", expires: PAST, httpOnly: true, secure: true, sameSite: "Strict" as const },
-			{ name: "sid", value: "old2", domain: ".example.com", path: "/", expires: PAST, httpOnly: false, secure: false, sameSite: "Lax" as const },
+			{
+				name: "sid",
+				value: "old",
+				domain: "example.com",
+				path: "/",
+				expires: PAST,
+				httpOnly: true,
+				secure: true,
+				sameSite: "Strict" as const,
+			},
+			{
+				name: "sid",
+				value: "old2",
+				domain: ".example.com",
+				path: "/",
+				expires: PAST,
+				httpOnly: false,
+				secure: false,
+				sameSite: "Lax" as const,
+			},
 		];
-		const incoming = [base({ domain: "example.com" }), base({ domain: ".example.com" })];
+		const incoming = [
+			base({ domain: "example.com" }),
+			base({ domain: ".example.com" }),
+		];
 		const result = liftSecurityAttributes(existing, incoming);
 		expect(result.cookies).toHaveLength(2);
 		expect(result.collidedKeys).toHaveLength(2);
@@ -398,37 +627,91 @@ describe("liftSecurityAttributes", () => {
 
 	it("ORs booleans and takes sameSite from the first match carrying the field", () => {
 		const existing = [
-			{ name: "sid", value: "old", domain: "example.com", path: "/", expires: PAST, httpOnly: true, secure: false },
-			{ name: "sid", value: "old2", domain: ".example.com", path: "/", expires: PAST, httpOnly: false, secure: true, sameSite: "Strict" as const },
+			{
+				name: "sid",
+				value: "old",
+				domain: "example.com",
+				path: "/",
+				expires: PAST,
+				httpOnly: true,
+				secure: false,
+			},
+			{
+				name: "sid",
+				value: "old2",
+				domain: ".example.com",
+				path: "/",
+				expires: PAST,
+				httpOnly: false,
+				secure: true,
+				sameSite: "Strict" as const,
+			},
 		];
-		const result = liftSecurityAttributes(existing, [base({ sameSite: "Lax" })]);
+		const result = liftSecurityAttributes(existing, [
+			base({ sameSite: "Lax" }),
+		]);
 		expect(result.cookies[0]?.httpOnly).toBe(true);
 		expect(result.cookies[0]?.secure).toBe(true);
 		expect(result.cookies[0]?.sameSite).toBe("Strict");
 
 		// Order pin: the first match carrying the field wins.
 		const ordered = [
-			{ name: "sid", value: "old", domain: "example.com", path: "/", expires: PAST, httpOnly: false, secure: false, sameSite: "Lax" as const },
-			{ name: "sid", value: "old2", domain: ".example.com", path: "/", expires: PAST, httpOnly: false, secure: false, sameSite: "Strict" as const },
+			{
+				name: "sid",
+				value: "old",
+				domain: "example.com",
+				path: "/",
+				expires: PAST,
+				httpOnly: false,
+				secure: false,
+				sameSite: "Lax" as const,
+			},
+			{
+				name: "sid",
+				value: "old2",
+				domain: ".example.com",
+				path: "/",
+				expires: PAST,
+				httpOnly: false,
+				secure: false,
+				sameSite: "Strict" as const,
+			},
 		];
 		const result2 = liftSecurityAttributes(ordered, [base()]);
 		expect(result2.cookies[0]?.sameSite).toBe("Lax");
 	});
 
 	it("rejects a still-insecure __Secure-/__Host- cookie after the lift", () => {
-		const fresh = liftSecurityAttributes([], [base({ name: "__Host-a", secure: false })]);
+		const fresh = liftSecurityAttributes(
+			[],
+			[base({ name: "__Host-a", secure: false })],
+		);
 		expect(fresh.cookies).toEqual([]);
 		expect(fresh.rejectedKeys).toHaveLength(1);
 
-		const freshSecurePrefix = liftSecurityAttributes([], [base({ name: "__Secure-x", secure: false })]);
+		const freshSecurePrefix = liftSecurityAttributes(
+			[],
+			[base({ name: "__Secure-x", secure: false })],
+		);
 		expect(freshSecurePrefix.rejectedKeys).toHaveLength(1);
 
 		// Repair case: the existing state holds the __Host- cookie secure, so
 		// the marker-less import is lifted to secure:true and survives.
 		const existing = [
-			{ name: "__Host-a", value: "old", domain: "example.com", path: "/", expires: PAST, httpOnly: false, secure: true, sameSite: "Lax" as const },
+			{
+				name: "__Host-a",
+				value: "old",
+				domain: "example.com",
+				path: "/",
+				expires: PAST,
+				httpOnly: false,
+				secure: true,
+				sameSite: "Lax" as const,
+			},
 		];
-		const repaired = liftSecurityAttributes(existing, [base({ name: "__Host-a", secure: false })]);
+		const repaired = liftSecurityAttributes(existing, [
+			base({ name: "__Host-a", secure: false }),
+		]);
 		expect(repaired.rejectedKeys).toHaveLength(0);
 		expect(repaired.collidedKeys).toHaveLength(1);
 		expect(repaired.cookies[0]?.secure).toBe(true);
@@ -438,19 +721,52 @@ describe("liftSecurityAttributes", () => {
 describe("serializeCookiesTxt", () => {
 	it("round-trips through parseCookiesTxt field-for-field", () => {
 		const cookies: Cookie[] = [
-			{ name: "sessionid", value: "abc123", domain: ".example.com", path: "/", expires: FUTURE, httpOnly: true, secure: true },
-			{ name: "host-only", value: "plain", domain: "example.org", path: "/login", expires: -1, secure: false },
+			{
+				name: "sessionid",
+				value: "abc123",
+				domain: ".example.com",
+				path: "/",
+				expires: FUTURE,
+				httpOnly: true,
+				secure: true,
+			},
+			{
+				name: "host-only",
+				value: "plain",
+				domain: "example.org",
+				path: "/login",
+				expires: -1,
+				secure: false,
+			},
 		];
 		const { text, unrepresentable } = serializeCookiesTxt(cookies);
 		expect(unrepresentable).toBe(0);
-		expect(text).toContain("#HttpOnly_.example.com\tTRUE\t/\tTRUE\t" + FUTURE + "\tsessionid\tabc123");
+		expect(text).toContain(
+			"#HttpOnly_.example.com\tTRUE\t/\tTRUE\t" +
+				FUTURE +
+				"\tsessionid\tabc123",
+		);
 		const parsed = parseCookiesTxt(text, NOW);
 		expect(parsed.skipped).toEqual([]);
 		expect(parsed.cookies).toHaveLength(2);
 		const byName = Object.fromEntries(parsed.cookies.map((c) => [c.name, c]));
 		// Dot variant, booleans, expiry and the session marker all survive.
-		expect(byName["sessionid"]).toMatchObject({ domain: ".example.com", path: "/", expires: FUTURE, httpOnly: true, secure: true, value: "abc123" });
-		expect(byName["host-only"]).toMatchObject({ domain: "example.org", path: "/login", expires: -1, httpOnly: false, secure: false, value: "plain" });
+		expect(byName["sessionid"]).toMatchObject({
+			domain: ".example.com",
+			path: "/",
+			expires: FUTURE,
+			httpOnly: true,
+			secure: true,
+			value: "abc123",
+		});
+		expect(byName["host-only"]).toMatchObject({
+			domain: "example.org",
+			path: "/login",
+			expires: -1,
+			httpOnly: false,
+			secure: false,
+			value: "plain",
+		});
 	});
 
 	it("emits lines in the shared display order and no trailing blank-data lines", () => {
@@ -474,7 +790,13 @@ describe("serializeCookiesTxt", () => {
 		const cookies: Cookie[] = [
 			{ name: "no-domain", value: "v" },
 			{ name: "tab\tname", value: "v", domain: "example.com", path: "/" },
-			{ name: "ok", value: "v", domain: "example.com", path: "/", expires: 253402300800 },
+			{
+				name: "ok",
+				value: "v",
+				domain: "example.com",
+				path: "/",
+				expires: 253402300800,
+			},
 			{ name: "kept", value: "v", domain: "example.com", path: "/" },
 		];
 		const { text, unrepresentable } = serializeCookiesTxt(cookies);

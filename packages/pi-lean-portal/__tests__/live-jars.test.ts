@@ -9,7 +9,10 @@
 
 import { describe, it, expect, beforeEach, afterEach, vi } from "vitest";
 import { rmSync, writeFileSync, readFileSync } from "node:fs";
-import { profileFilePath, saveStorageState } from "../core/shared/storage-state.js";
+import {
+	profileFilePath,
+	saveStorageState,
+} from "../core/shared/storage-state.js";
 import { clearProfileState } from "../core/live-jars.js";
 import { sessionManager } from "../core/shared/session-manager.js";
 import { pluginRegistry } from "../core/plugin-registry.js";
@@ -25,7 +28,10 @@ import type { ResultBase } from "../core/plugin-api.js";
 describe("clearProfileState with a filter", () => {
 	beforeEach(() => {
 		vi.clearAllMocks();
-		rmSync(process.env.PI_PORTAL_PROFILE_DIR!, { recursive: true, force: true });
+		rmSync(process.env.PI_PORTAL_PROFILE_DIR!, {
+			recursive: true,
+			force: true,
+		});
 		sessionManager.removeAll();
 		pluginRegistry.clear();
 	});
@@ -40,7 +46,10 @@ describe("clearProfileState with a filter", () => {
 		saveStorageState(profile, {
 			cookies: [jarCookie("sid"), jarCookie("other")],
 			origins: [
-				{ origin: "https://example.com", localStorage: [{ name: "k", value: "v" }] },
+				{
+					origin: "https://example.com",
+					localStorage: [{ name: "k", value: "v" }],
+				},
 			],
 		});
 		const foreign = addLiveSession(profile, "browser-foreign");
@@ -51,7 +60,11 @@ describe("clearProfileState with a filter", () => {
 			filter: (c) => c.name === "sid",
 		});
 
-		expect(write).toEqual({ status: "ok", removedCookies: 1, repairedCorrupt: false });
+		expect(write).toEqual({
+			status: "ok",
+			removedCookies: 1,
+			repairedCorrupt: false,
+		});
 		expect(sweep.sessions).toEqual([
 			{ taskId: "browser-foreign", status: "removed", total: 1, removed: 1 },
 		]);
@@ -95,9 +108,9 @@ describe("clearProfileState with a filter", () => {
 			jarCookie("c"),
 		];
 		let clearCalls = 0;
-		foreign.clearCookies = vi.fn(
-			async (): Promise<ResultBase> => ({ success: ++clearCalls !== 2 }),
-		);
+		foreign.clearCookies = vi.fn(async (): Promise<ResultBase> => ({
+			success: ++clearCalls !== 2,
+		}));
 
 		const { sweep } = await clearProfileState(profile, {
 			mode: "cookies",

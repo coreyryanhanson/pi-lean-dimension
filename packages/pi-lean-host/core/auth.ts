@@ -245,7 +245,11 @@ export function authStatusLine(
 			const headerRes = resolveSecretHeaders(auth, domain);
 			const queryRes = resolveSecretQueryParams(auth, domain);
 			const pathRes = resolveSecretPathParams(auth, domain);
-			const absentRequired = missingRequiredSecrets(headerRes, queryRes, pathRes);
+			const absentRequired = missingRequiredSecrets(
+				headerRes,
+				queryRes,
+				pathRes,
+			);
 			if (absentRequired.length > 0) {
 				return (
 					`🔑 auth: requires ${absentRequired.join(", ")} — not provisioned. ` +

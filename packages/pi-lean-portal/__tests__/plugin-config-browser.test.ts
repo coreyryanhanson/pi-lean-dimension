@@ -317,9 +317,7 @@ describe("loadPluginConfigFromFile()", () => {
 	});
 
 	it("is one-shot with no caching (consecutive calls read the file each time)", () => {
-		const spy = vi.fn(() =>
-			JSON.stringify({ browser: { plugins: [] } }),
-		);
+		const spy = vi.fn(() => JSON.stringify({ browser: { plugins: [] } }));
 		mockFs.existsSync.mockReturnValue(true);
 		mockFs.readFileSync.mockImplementation(spy);
 

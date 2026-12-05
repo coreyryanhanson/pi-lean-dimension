@@ -31,8 +31,7 @@ function makeBrowser(): FakeBrowser {
 	const browser = new EventEmitter() as unknown as FakeBrowser;
 	browser.newContext = async () => {
 		const context = new EventEmitter() as unknown as BrowserContext;
-		context.newPage = async () =>
-			new EventEmitter() as unknown as Page;
+		context.newPage = async () => new EventEmitter() as unknown as Page;
 		return context;
 	};
 	return browser;
@@ -110,7 +109,10 @@ describe("stale-disconnect identity guard", () => {
 	it("a cleanup during an in-flight launch disposes the stale browser instead of publishing it", async () => {
 		let releaseLaunch!: (b: FakeBrowser) => void;
 		const { plugin } = makePlugin(
-			() => new Promise<FakeBrowser>((resolve) => { releaseLaunch = resolve; }),
+			() =>
+				new Promise<FakeBrowser>((resolve) => {
+					releaseLaunch = resolve;
+				}),
 		);
 		const p = plugin as unknown as PluginInternals;
 		sessionManager.createSession("t1", "test-guard");
@@ -138,10 +140,7 @@ describe("stale-disconnect identity guard", () => {
 		const p = plugin as unknown as PluginInternals;
 		sessionManager.createSession("t1", "test-guard");
 		sessionManager.createSession("t2", "test-guard");
-		await Promise.all([
-			p.getOrCreateContext("t1"),
-			p.getOrCreateContext("t2"),
-		]);
+		await Promise.all([p.getOrCreateContext("t1"), p.getOrCreateContext("t2")]);
 
 		expect(browsers).toHaveLength(1);
 		expect(p._browser).toBe(browsers[0]!);

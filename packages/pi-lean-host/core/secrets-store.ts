@@ -143,5 +143,7 @@ export function listNames(domain: string): string[] {
  */
 export function provisionedDomainsSuffix(domain: string): string {
 	const others = listDomains().filter((d) => d !== domain);
-	return others.length > 0 ? ` — provisioned domains: ${others.join(", ")}` : "";
+	return others.length > 0
+		? ` — provisioned domains: ${others.join(", ")}`
+		: "";
 }

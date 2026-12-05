@@ -422,10 +422,7 @@ function decompressBody(buf: Buffer, encoding: string | undefined): Buffer {
  */
 export class TransportRefusalError extends Error {
 	code: "contentEncoding" | "lengthOverCap";
-	constructor(
-		code: "contentEncoding" | "lengthOverCap",
-		message: string,
-	) {
+	constructor(code: "contentEncoding" | "lengthOverCap", message: string) {
 		super(message);
 		this.name = "TransportRefusalError";
 		this.code = code;
@@ -449,9 +446,7 @@ class BudgetReachedError extends Error {
 
 class ByteCountingTransform extends Transform {
 	bytes = 0;
-	constructor(
-		private readonly stop?: StopBound,
-	) {
+	constructor(private readonly stop?: StopBound) {
 		super();
 	}
 	_transform(
@@ -1289,12 +1284,7 @@ async function fetchToSink(
 				`Content-Length ${clRaw} exceeds the effective download cap of ${stop.bytes} bytes`,
 			);
 		}
-		await pipeBodyToSink(
-			final.bodyStream,
-			final.headers,
-			sink,
-			stop,
-		);
+		await pipeBodyToSink(final.bodyStream, final.headers, sink, stop);
 		return {
 			status: final.status,
 			headers: final.headers,

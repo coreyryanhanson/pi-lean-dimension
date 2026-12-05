@@ -31,8 +31,7 @@ import { captureWebHandler, mockCtx, mockPi } from "./helpers/mock-pi.js";
 // plugins/sessions; mock it here — its own behavior is pinned in
 // cookies-command.test.ts through browser-cookies.
 vi.mock("../core/live-jars.js", async (importOriginal) => {
-	const actual =
-		await importOriginal<typeof import("../core/live-jars.js")>();
+	const actual = await importOriginal<typeof import("../core/live-jars.js")>();
 	return {
 		...actual,
 		sweepLiveJarsOnProfile: vi.fn(async () => ({
@@ -46,7 +45,10 @@ vi.mock("../core/live-jars.js", async (importOriginal) => {
 		})),
 	};
 });
-import { clearProfileState, sweepLiveJarsOnProfile } from "../core/live-jars.js";
+import {
+	clearProfileState,
+	sweepLiveJarsOnProfile,
+} from "../core/live-jars.js";
 
 // ─── Helpers ─────────────────────────────────────────────────────
 
@@ -127,10 +129,9 @@ describe("listProfiles()", () => {
 		]);
 
 		const profiles = listProfiles();
-		expect(profiles.map((p: { name: string; stateSize: string }) => p.stateSize)).toEqual([
-			"?",
-			"?",
-		]);
+		expect(
+			profiles.map((p: { name: string; stateSize: string }) => p.stateSize),
+		).toEqual(["?", "?"]);
 	});
 });
 
@@ -517,10 +518,7 @@ describe("/web profile command handler", () => {
 		await handler("profile shopping", ctx);
 		await handler("profile delete work", ctx);
 
-		expect(notify).toHaveBeenCalledWith(
-			"Deleted profile 'work'.",
-			"info",
-		);
+		expect(notify).toHaveBeenCalledWith("Deleted profile 'work'.", "info");
 		// Only the switch persisted once; no 'session' reset entry.
 		const entries = (pi.appendEntry as unknown as Mock).mock.calls.map(
 			(call) => (call[1] as { defaultProfile?: string }).defaultProfile,
@@ -593,9 +591,7 @@ describe("sweep before destructive profile writes", () => {
 		await handler("profile clear shopping", ctx);
 
 		expect(notify).toHaveBeenCalledWith(
-			expect.stringContaining(
-				"2 live session jar(s) could not be swept",
-			),
+			expect.stringContaining("2 live session jar(s) could not be swept"),
 			"warning",
 		);
 	});
@@ -676,9 +672,6 @@ describe("sweep before destructive profile writes", () => {
 
 		await handler("profile delete shopping", ctx);
 
-		expect(notify).toHaveBeenCalledWith(
-			"Deleted profile 'shopping'.",
-			"info",
-		);
+		expect(notify).toHaveBeenCalledWith("Deleted profile 'shopping'.", "info");
 	});
 });
