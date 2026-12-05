@@ -34,7 +34,8 @@ export const browserInspectTool = defineTool({
 		),
 		name: Type.Optional(
 			Type.String({
-				description: "Filter by accessible name (case-insensitive substring match)",
+				description:
+					"Filter by accessible name (case-insensitive substring match)",
 			}),
 		),
 		// ponytail: ref+text=true subtree scoping is not implemented (text=true always

@@ -4,7 +4,8 @@ import { describe, expect, it } from "vitest";
 describe("publish manifest", () => {
 	it("`package.json` `files` array covers every production .ts module across the tree", () => {
 		expect(
-			verifyShipManifest(import.meta.url, { skipDirs: ["contributed"] }).missing,
+			verifyShipManifest(import.meta.url, { skipDirs: ["contributed"] })
+				.missing,
 		).toEqual([]);
 	});
 

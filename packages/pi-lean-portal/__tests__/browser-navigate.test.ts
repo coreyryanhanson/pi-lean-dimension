@@ -5,14 +5,7 @@
  * The router is mocked; tests assert the navigate options the tool forwards.
  */
 
-import {
-	describe,
-	it,
-	expect,
-	vi,
-	beforeEach,
-	afterEach,
-} from "vitest";
+import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
 import { browserNavigateTool } from "../tools/browser-navigate.js";
 import { getConversationDefaultProfile } from "../core/shared/portal-state.js";
 import { formatProfileRefusal } from "../core/profile-resolution.js";
@@ -47,8 +40,11 @@ vi.mock("../tools/utils.js", () => ({
 	contentText: (
 		result: { content?: Array<{ type: string; text?: string }> } | undefined,
 		fallback = "",
-	) => (result?.content?.[0]?.type === "text" ? result.content[0].text : fallback),
-	renderExpandedText: vi.fn((_base: string, _theme: unknown, content: string) => content),
+	) =>
+		result?.content?.[0]?.type === "text" ? result.content[0].text : fallback,
+	renderExpandedText: vi.fn(
+		(_base: string, _theme: unknown, content: string) => content,
+	),
 }));
 
 // ─── Mock portal-state for getConversationDefaultProfile ────────
@@ -66,7 +62,10 @@ vi.mock("../core/shared/portal-state.js", () => ({
 
 vi.mock("../core/plugin-config.js", () => ({
 	loadFullConfig: () => ({
-		browser: { defaultProfile: "session", maxStorageStateSize: 10 * 1024 * 1024 },
+		browser: {
+			defaultProfile: "session",
+			maxStorageStateSize: 10 * 1024 * 1024,
+		},
 		plugins: { plugins: [], errors: [] },
 	}),
 	invalidateConfigCache: vi.fn(),
@@ -165,32 +164,29 @@ describe("browser-navigate notify path", () => {
 				"ERROR: Playwright chromium is not installed.\n  pip install playwright",
 			backendUsed: "chromium-py",
 		},
-	])(
-		"does not emit notify for $label",
-		async ({ error, backendUsed }) => {
-			const { navigate } = await import("../core/router.js");
-			(navigate as ReturnType<typeof vi.fn>).mockResolvedValueOnce({
-				success: false,
-				url: "https://example.com/",
-				title: "",
-				snapshot: "",
-				elementCount: 0,
-				error,
-				backendUsed,
-			});
+	])("does not emit notify for $label", async ({ error, backendUsed }) => {
+		const { navigate } = await import("../core/router.js");
+		(navigate as ReturnType<typeof vi.fn>).mockResolvedValueOnce({
+			success: false,
+			url: "https://example.com/",
+			title: "",
+			snapshot: "",
+			elementCount: 0,
+			error,
+			backendUsed,
+		});
 
-			await browserNavigateTool.execute(
-				"call-2",
-				{ url: "https://example.com/" },
-				undefined,
-				undefined,
-				mockCtx as any,
-			);
+		await browserNavigateTool.execute(
+			"call-2",
+			{ url: "https://example.com/" },
+			undefined,
+			undefined,
+			mockCtx as any,
+		);
 
-			// notify should NOT have been called
-			expect(notifySpy).not.toHaveBeenCalled();
-		},
-	);
+		// notify should NOT have been called
+		expect(notifySpy).not.toHaveBeenCalled();
+	});
 });
 
 // ─── Profile-resolution passthrough ───────────────────────────
@@ -202,7 +198,9 @@ describe("profile-resolution passthrough", () => {
 	let mockCtx: Record<string, unknown>;
 
 	beforeEach(async () => {
-		navigate = (await import("../core/router.js")).navigate as ReturnType<typeof vi.fn>;
+		navigate = (await import("../core/router.js")).navigate as ReturnType<
+			typeof vi.fn
+		>;
 		mockCtx = {
 			sessionManager: { getSessionId: vi.fn(() => "test-session") },
 			ui: {
@@ -219,29 +217,45 @@ describe("profile-resolution passthrough", () => {
 	});
 
 	it.each([
-		["an explicit param over the conversation default", CONV_PROFILE, CONV_PROFILE, "explicit"],
-		["a named conversation default", undefined, CONV_PROFILE, "conversationDefault"],
-	] as const)("forwards %s to the router", async (_desc, param, expected, field) => {
-		vi.mocked(getConversationDefaultProfile).mockReturnValue(
-			param === undefined ? expected : "work",
-		);
-
-		await browserNavigateTool.execute(
-			`call-prof-${field}-${expected}`,
-			{ url: "https://example.com/", ...(param ? { profile: param } : {}) },
+		[
+			"an explicit param over the conversation default",
+			CONV_PROFILE,
+			CONV_PROFILE,
+			"explicit",
+		],
+		[
+			"a named conversation default",
 			undefined,
-			undefined,
-			mockCtx as any,
-		);
+			CONV_PROFILE,
+			"conversationDefault",
+		],
+	] as const)(
+		"forwards %s to the router",
+		async (_desc, param, expected, field) => {
+			vi.mocked(getConversationDefaultProfile).mockReturnValue(
+				param === undefined ? expected : "work",
+			);
 
-		// The tool forwards the gathered tier snapshot; the router derives the
-		// missing-name policy from tiers.explicit.
-		const navOpts = navigate.mock.calls.at(-1)?.[1] as Record<string, unknown>;
-		const tiers = navOpts.tiers as Record<string, unknown>;
-		expect(tiers[field]).toBe(expected);
-		expect(navOpts).not.toHaveProperty("profile");
-		expect(navOpts).not.toHaveProperty("profileSource");
-	});
+			await browserNavigateTool.execute(
+				`call-prof-${field}-${expected}`,
+				{ url: "https://example.com/", ...(param ? { profile: param } : {}) },
+				undefined,
+				undefined,
+				mockCtx as any,
+			);
+
+			// The tool forwards the gathered tier snapshot; the router derives the
+			// missing-name policy from tiers.explicit.
+			const navOpts = navigate.mock.calls.at(-1)?.[1] as Record<
+				string,
+				unknown
+			>;
+			const tiers = navOpts.tiers as Record<string, unknown>;
+			expect(tiers[field]).toBe(expected);
+			expect(navOpts).not.toHaveProperty("profile");
+			expect(navOpts).not.toHaveProperty("profileSource");
+		},
+	);
 
 	it("sends a tier snapshot without explicit or conversation default when neither is set", async () => {
 		vi.mocked(getConversationDefaultProfile).mockReturnValue(undefined);
@@ -330,16 +344,18 @@ describe("profile-refusal rendering", () => {
 			theme,
 			undefined as any,
 		);
-		const text = (
-			rendered as unknown as { render(w: number): string[] }
-		).render(200)
+		const text = (rendered as unknown as { render(w: number): string[] })
+			.render(200)
 			.join("\n");
 		expect(text).toContain("Refused:");
 		expect(text).not.toContain("Failed:");
 	});
 
 	it("renderResult renders the session label, never the raw _session-* name", () => {
-		const theme = { fg: (_c: string, t: string) => t, bold: (t: string) => t } as any;
+		const theme = {
+			fg: (_c: string, t: string) => t,
+			bold: (t: string) => t,
+		} as any;
 		const rendered = browserNavigateTool.renderResult!(
 			{
 				content: [{ type: "text", text: "ok" }],
@@ -355,9 +371,8 @@ describe("profile-refusal rendering", () => {
 			theme,
 			undefined as any,
 		);
-		const text = (
-			rendered as unknown as { render(w: number): string[] }
-		).render(200)
+		const text = (rendered as unknown as { render(w: number): string[] })
+			.render(200)
 			.join("\n");
 		expect(text).toContain("📋 session");
 		expect(text).not.toContain("_session-abc123");

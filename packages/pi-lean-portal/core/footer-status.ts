@@ -35,7 +35,8 @@ function resolveStatusProfile(ctx: {
 	// session target refuses and renders as none, like any refused target.
 	const target = resolveProfileTarget(gatherProfileTiers(ctx), "refuse");
 	if (target.kind === "session") return "session 📋";
-	if (target.kind === "named") return `${truncateName(target.profileName, 24)} 👤`;
+	if (target.kind === "named")
+		return `${truncateName(target.profileName, 24)} 👤`;
 	return "none 👻";
 }
 

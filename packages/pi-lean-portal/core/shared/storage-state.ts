@@ -350,11 +350,17 @@ function sweepOrphanedTempFiles(dir: string): void {
 		if (!existsSync(dir)) return;
 		const now = Date.now();
 		for (const entry of readdirSync(dir)) {
-			if (!entry.startsWith(TEMP_FILE_PREFIX) || !entry.endsWith(TEMP_FILE_SUFFIX)) {
+			if (
+				!entry.startsWith(TEMP_FILE_PREFIX) ||
+				!entry.endsWith(TEMP_FILE_SUFFIX)
+			) {
 				continue;
 			}
 			try {
-				if (now - statSync(join(dir, entry)).mtimeMs > TEMP_FILE_SWEEP_MIN_AGE_MS) {
+				if (
+					now - statSync(join(dir, entry)).mtimeMs >
+					TEMP_FILE_SWEEP_MIN_AGE_MS
+				) {
 					unlinkSync(join(dir, entry));
 				}
 			} catch {
@@ -524,7 +530,8 @@ export function saveStorageState(
 		// Read current on-disk state for merge: undefined = missing, a
 		// corrupt read keeps its parseable fields for the field-level merge.
 		const diskRead = readStateFile(path);
-		const diskState = diskRead.status === "missing" ? undefined : diskRead.state;
+		const diskState =
+			diskRead.status === "missing" ? undefined : diskRead.state;
 
 		// Merge: union by cookie key (name+domain+path) and origin+name,
 		// incoming wins on collision, non-overlapping entries preserved.
@@ -608,9 +615,7 @@ export function removeSavedCookies(
 
 	// No filter removes the whole set (the `clear` path); with a
 	// filter only the matched cookies leave the array.
-	const surviving = filter
-		? diskState.cookies.filter((c) => !filter(c))
-		: [];
+	const surviving = filter ? diskState.cookies.filter((c) => !filter(c)) : [];
 	const removed = diskState.cookies.length - surviving.length;
 	if (removed === 0) return { status: "ok", removed: 0 };
 
@@ -764,7 +769,9 @@ export function isSessionProfile(name: string): boolean {
  */
 export function sessionProfileName(piSessionId: string): string {
 	if (!validSessionId(piSessionId)) {
-		throw new Error(`Invalid piSessionId for session profile: '${piSessionId}'`);
+		throw new Error(
+			`Invalid piSessionId for session profile: '${piSessionId}'`,
+		);
 	}
 	return `${SESSION_PROFILE_PREFIX}${piSessionId}`;
 }

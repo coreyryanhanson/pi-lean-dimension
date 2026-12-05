@@ -675,7 +675,13 @@ function callLearn(
 	}
 	if (extra?.new !== undefined) p.new = extra.new;
 	if (extra?.guide !== undefined) p.guide = extra.guide;
-	return apiLearnTool.execute("test", p, undefined, undefined, undefined as any);
+	return apiLearnTool.execute(
+		"test",
+		p,
+		undefined,
+		undefined,
+		undefined as any,
+	);
 }
 
 // ═══════════════════════════════════════════════════════════════════
@@ -1084,7 +1090,9 @@ describe("api-fetch", () => {
 		} catch {
 			expect.fail("Spill file contains invalid JSON");
 		}
-		expect(Array.isArray((parsed as Record<string, unknown>).results)).toBe(true);
+		expect(Array.isArray((parsed as Record<string, unknown>).results)).toBe(
+			true,
+		);
 		expect(
 			((parsed as Record<string, unknown>).results as unknown[]).length,
 		).toBe(200);
@@ -1116,7 +1124,10 @@ describe("write→verify→fix loop", () => {
 		expect(fetch1Text).toContain("Disposición");
 
 		// ── 3. Fix — write a different recipe ───────────────────
-		const fixedRecipe = boeRecipe(ctx.serverUrl).replace("icon: ⚖️", "icon: 🔧");
+		const fixedRecipe = boeRecipe(ctx.serverUrl).replace(
+			"icon: ⚖️",
+			"icon: 🔧",
+		);
 		const fixText = contentText(await callLearn("boe.es", fixedRecipe));
 		expect(fixText).toContain("Guide saved");
 		invalidateCache();
@@ -1175,7 +1186,9 @@ describe("api-guide — multi-guide disambiguation", () => {
 		expect(text).toContain("2 ops: getDiary, restOnly");
 		expect(text).toContain("2 ops: listConsolidada, actionOnly");
 		// Footer points at the guide selector.
-		expect(text).toContain('Call api-guide({domain: "shared.example", guide: "');
+		expect(text).toContain(
+			'Call api-guide({domain: "shared.example", guide: "',
+		);
 		expect(result.details).toMatchObject({
 			domain: "shared.example",
 			disambiguation: 2,
@@ -1297,7 +1310,9 @@ describe("api-fetch — cross-guide op-name resolution", () => {
 		expect(text).toContain(
 			"api-learn rewrites a whole recipe, not a single operation",
 		);
-		expect(text).not.toContain('api-fetch({domain: "opcollide.example", guide:');
+		expect(text).not.toContain(
+			'api-fetch({domain: "opcollide.example", guide:',
+		);
 		expect(result.details).toMatchObject({
 			error: "ambiguous_operation",
 			operation: "fetchThing",
@@ -1489,7 +1504,13 @@ Prose.
 	});
 
 	async function callDl(params: Record<string, unknown>) {
-		return apiFetchTool.execute("test", params, undefined, undefined, undefined as any);
+		return apiFetchTool.execute(
+			"test",
+			params,
+			undefined,
+			undefined,
+			undefined as any,
+		);
 	}
 
 	it("a download renders the one-line result and details.file, and no .part is left behind", async () => {

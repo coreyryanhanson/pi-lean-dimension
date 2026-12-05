@@ -42,7 +42,8 @@ export interface PluginCapabilities {
 
 /** Shared install hint for the shipped backends and the tool-layer notify,
  * so the missing-browser message stays identical everywhere it appears. */
-export const INSTALL_HINT = "Browser not installed. Run /web install to install it.";
+export const INSTALL_HINT =
+	"Browser not installed. Run /web install to install it.";
 
 /** Default capabilities matching a full-featured Chromium backend. */
 export const DEFAULT_CAPABILITIES: PluginCapabilities = {

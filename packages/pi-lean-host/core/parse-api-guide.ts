@@ -440,14 +440,22 @@ function requireHttpUrl(
 	try {
 		const u = new URL(value);
 		if (u.protocol !== "http:" && u.protocol !== "https:") {
-			return fail(file, key, "an http or https URL", `protocol "${u.protocol}"`, {
-				...(opts?.protocolFix ? { fix: opts.protocolFix } : {}),
-			});
+			return fail(
+				file,
+				key,
+				"an http or https URL",
+				`protocol "${u.protocol}"`,
+				opts?.protocolFix === undefined ? {} : { fix: opts.protocolFix },
+			);
 		}
 	} catch {
-		return fail(file, key, "a valid http/https URL", `"${value}"`, {
-			...(opts?.invalidFix ? { fix: opts.invalidFix } : {}),
-		});
+		return fail(
+			file,
+			key,
+			"a valid http/https URL",
+			`"${value}"`,
+			opts?.invalidFix === undefined ? {} : { fix: opts.invalidFix },
+		);
 	}
 	return value;
 }
@@ -461,9 +469,13 @@ function requireStringArray(
 ): string[] | ParseApiGuideResult {
 	const v = m[key];
 	if (v === undefined) {
-		return fail(file, key, "a list of strings", "missing", {
-			...(opts?.missingFix ? { fix: opts.missingFix } : {}),
-		});
+		return fail(
+			file,
+			key,
+			"a list of strings",
+			"missing",
+			opts?.missingFix === undefined ? {} : { fix: opts.missingFix },
+		);
 	}
 	if (!Array.isArray(v) || v.length === 0) {
 		return fail(file, key, "a non-empty list of strings", describeFound(v), {
@@ -827,9 +839,15 @@ function validateAuth(
 		return { kind: "none" };
 	}
 	if (raw === null || typeof raw !== "object" || Array.isArray(raw)) {
-		return fail(file, "auth", "a YAML mapping (kind: ...)", describeFound(raw), {
-			snippet: snippetFor(fm, "auth"),
-		});
+		return fail(
+			file,
+			"auth",
+			"a YAML mapping (kind: ...)",
+			describeFound(raw),
+			{
+				snippet: snippetFor(fm, "auth"),
+			},
+		);
 	}
 	const a = raw as Record<string, unknown>;
 	const kindRaw = a["kind"];
@@ -1150,7 +1168,12 @@ function validateOAuth2Auth(
 			},
 		);
 	}
-	const clientId = parseSecretRefValue(a["clientId"], file, fm, "auth.clientId");
+	const clientId = parseSecretRefValue(
+		a["clientId"],
+		file,
+		fm,
+		"auth.clientId",
+	);
 	if (isParseErr(clientId)) return clientId;
 	if (clientId.prefix !== undefined || clientId.optional !== undefined) {
 		return fail(
@@ -1365,7 +1388,9 @@ function validateOAuth2Auth(
 				// code must extend this switch (the builder's message map is
 				// already forced via its return type). Unreachable at runtime.
 				const uncovered: never = issue.code;
-				throw new Error(`unhandled OAuth2 grant invariant: ${String(uncovered)}`);
+				throw new Error(
+					`unhandled OAuth2 grant invariant: ${String(uncovered)}`,
+				);
 			}
 		}
 	}
@@ -1550,7 +1575,8 @@ function validateOperation(
 					);
 				}
 				const s = spec as Record<string, unknown>;
-				const onlyDescription = Object.keys(s).length === 1 && "description" in s;
+				const onlyDescription =
+					Object.keys(s).length === 1 && "description" in s;
 				if (!onlyDescription) {
 					return fail(
 						file,
@@ -1949,7 +1975,11 @@ function validateOperation(
 	const opPaginationRaw = o["pagination"];
 	let opPagination: PaginationConfig | undefined;
 	if (opPaginationRaw !== undefined) {
-		const pr = validatePagination(opPaginationRaw, fieldPath("pagination"), file);
+		const pr = validatePagination(
+			opPaginationRaw,
+			fieldPath("pagination"),
+			file,
+		);
 		if (!("style" in pr && typeof pr.style === "string")) {
 			return pr as ParseApiGuideResult;
 		}
@@ -2100,13 +2130,49 @@ function validateOperation(
 			);
 		}
 		const downloadExclusions: Array<
-			[key: string, present: boolean, reason: string, found: string, fix: string]
+			[
+				key: string,
+				present: boolean,
+				reason: string,
+				found: string,
+				fix: string,
+			]
 		> = [
-			["parse", parseOverride !== undefined, "the download executor skips parse by declaration", "parse override present", "a download op has no parsed response shape."],
-			["transform", transform === true, "the download executor skips transform by declaration", "transform: true", "there is no parsed data for a transform to run on."],
-			["errorPath", errorPath !== undefined, "the download executor skips errorPath by declaration", "errorPath present", "a download op never parses an error envelope."],
-			["pagination", opPagination !== undefined, "no paginate walk exists to configure", "an op-level pagination block", "a download op is never walked."],
-			["gatherAllMax", opGatherAllMax !== undefined, "gatherAll is paginate machinery — nothing here gathers", "gatherAllMax present", "a download op has no walk to cap."],
+			[
+				"parse",
+				parseOverride !== undefined,
+				"the download executor skips parse by declaration",
+				"parse override present",
+				"a download op has no parsed response shape.",
+			],
+			[
+				"transform",
+				transform === true,
+				"the download executor skips transform by declaration",
+				"transform: true",
+				"there is no parsed data for a transform to run on.",
+			],
+			[
+				"errorPath",
+				errorPath !== undefined,
+				"the download executor skips errorPath by declaration",
+				"errorPath present",
+				"a download op never parses an error envelope.",
+			],
+			[
+				"pagination",
+				opPagination !== undefined,
+				"no paginate walk exists to configure",
+				"an op-level pagination block",
+				"a download op is never walked.",
+			],
+			[
+				"gatherAllMax",
+				opGatherAllMax !== undefined,
+				"gatherAll is paginate machinery — nothing here gathers",
+				"gatherAllMax present",
+				"a download op has no walk to cap.",
+			],
 		];
 		for (const [key, present, reason, found, fix] of downloadExclusions) {
 			if (present) {

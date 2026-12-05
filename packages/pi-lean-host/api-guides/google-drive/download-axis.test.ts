@@ -21,7 +21,15 @@
  * exercises them through the real loader. No live endpoint.
  */
 
-import { describe, it, expect, vi, beforeAll, beforeEach, afterAll } from "vitest";
+import {
+	describe,
+	it,
+	expect,
+	vi,
+	beforeAll,
+	beforeEach,
+	afterAll,
+} from "vitest";
 import { mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -109,7 +117,9 @@ describe("google-drive download axis (mocked transport)", () => {
 		const guide = guides["google-drive"]!;
 		const auth = guide.auth as OAuth2Auth;
 		expect(auth.grant).toBe("authorization_code");
-		expect(auth.authorizeUrl).toBe("https://accounts.google.com/o/oauth2/v2/auth");
+		expect(auth.authorizeUrl).toBe(
+			"https://accounts.google.com/o/oauth2/v2/auth",
+		);
 		expect(auth.tokenUrl).toBe(TT);
 		// The mint-time refresh-token precondition, declared verbatim.
 		expect(auth.authorizeParams).toEqual({
@@ -184,7 +194,11 @@ describe("google-drive download axis (mocked transport)", () => {
 	it("the sibling text op stays inline (JSON result, no file)", async () => {
 		mockSinkFetch({
 			mode: "text",
-			body: JSON.stringify({ id: "fid1", name: "report.m4a", mimeType: "audio/mp4" }),
+			body: JSON.stringify({
+				id: "fid1",
+				name: "report.m4a",
+				mimeType: "audio/mp4",
+			}),
 			headers: { "content-type": "application/json" },
 		});
 		writeToken(STORE_DOMAIN, "authorization_code", TT, {
@@ -215,7 +229,9 @@ describe("google-drive download axis (mocked transport)", () => {
 		});
 		const call = vi.mocked(fetchUrl).mock.calls.at(-1)!;
 		// No alt=media on the metadata read; Accept stays the declared json.
-		expect(String(call[0])).toBe("https://www.googleapis.com/drive/v3/files/fid1");
+		expect(String(call[0])).toBe(
+			"https://www.googleapis.com/drive/v3/files/fid1",
+		);
 		const opts = call[1] as { headers?: Record<string, string> };
 		expect(opts.headers?.accept).toBe("application/json");
 	});

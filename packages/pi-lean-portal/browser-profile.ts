@@ -186,20 +186,14 @@ function sanitizeOrNotify(
 	sessionHint = 'Use profile="session" instead.',
 ): boolean {
 	if (isSessionProfile(name)) {
-		ctx.ui.notify(
-			`'${name}' is a session profile. ${sessionHint}`,
-			"warning",
-		);
+		ctx.ui.notify(`'${name}' is a session profile. ${sessionHint}`, "warning");
 		return false;
 	}
 	try {
 		sanitizeProfileName(name);
 		return true;
 	} catch (err) {
-		ctx.ui.notify(
-			err instanceof Error ? err.message : String(err),
-			"warning",
-		);
+		ctx.ui.notify(err instanceof Error ? err.message : String(err), "warning");
 		return false;
 	}
 }
@@ -302,7 +296,13 @@ export async function handleProfileSubcommand(
 			);
 			return;
 		}
-		if (!sanitizeOrNotify(ctx, name, "Use /web profile prune to remove stale session profiles.")) {
+		if (
+			!sanitizeOrNotify(
+				ctx,
+				name,
+				"Use /web profile prune to remove stale session profiles.",
+			)
+		) {
 			return;
 		}
 		if (!profileExists(name)) {
@@ -347,7 +347,11 @@ export async function handleProfileSubcommand(
 			return;
 		}
 		if (
-			!sanitizeOrNotify(ctx, name, "Use /web profile prune to remove stale session profiles.")
+			!sanitizeOrNotify(
+				ctx,
+				name,
+				"Use /web profile prune to remove stale session profiles.",
+			)
 		) {
 			return;
 		}

@@ -122,7 +122,13 @@ describe("wikimedia-action tokenBag + transform (mocked transport)", () => {
 				{ pageid: 9, title: "X", timestamp: "t", user: "u", type: "edit" },
 				{ operation: "listRecentChanges", domain: "wikimedia-action" },
 			),
-		).toEqual({ pageid: 9, title: "X", timestamp: "t", user: "u", type: "edit" });
+		).toEqual({
+			pageid: 9,
+			title: "X",
+			timestamp: "t",
+			user: "u",
+			type: "edit",
+		});
 		expect(
 			transform("plain", {
 				operation: "listRecentChanges",

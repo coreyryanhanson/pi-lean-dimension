@@ -173,7 +173,12 @@ describe("Router dispatch", () => {
 		});
 
 		it("auto-creates session from lastNav and returns snapshot", async () => {
-			sessionManager.setLastNav("default", "https://example.com", "Mock", "mock");
+			sessionManager.setLastNav(
+				"default",
+				"https://example.com",
+				"Mock",
+				"mock",
+			);
 			const result = await router.snapshot("default");
 			expect(result.success).toBe(true);
 			// Should have navigated to recreate the session
@@ -234,7 +239,12 @@ describe("Router dispatch", () => {
 		});
 
 		it("returns snapshot on auto-created session (stale refs)", async () => {
-			sessionManager.setLastNav("default", "https://example.com", "Mock", "mock");
+			sessionManager.setLastNav(
+				"default",
+				"https://example.com",
+				"Mock",
+				"mock",
+			);
 			const result = await router.click("default", "@e1");
 			expect(result.success).toBe(true);
 			// Should have navigated to recreate session
@@ -254,7 +264,12 @@ describe("Router dispatch", () => {
 				snapshot: "",
 				elementCount: 0,
 			};
-			sessionManager.setLastNav("default", "https://example.com", "Mock", "mock");
+			sessionManager.setLastNav(
+				"default",
+				"https://example.com",
+				"Mock",
+				"mock",
+			);
 			const result = await router.click("default", "@e1");
 			expect(result.success).toBe(false);
 			expect(result.error).toMatch(/no active session/i);
@@ -299,7 +314,12 @@ describe("Router dispatch", () => {
 		});
 
 		it("returns snapshot on auto-created session (stale refs)", async () => {
-			sessionManager.setLastNav("default", "https://example.com", "Mock", "mock");
+			sessionManager.setLastNav(
+				"default",
+				"https://example.com",
+				"Mock",
+				"mock",
+			);
 			const result = await router.type("default", "@e2", "hello");
 			expect(result.success).toBe(true);
 			expect(mock.calls.get("type")).toBeUndefined();
@@ -611,7 +631,9 @@ describe("bot detection UX", () => {
 			expect(result.snapshot).toMatch(/fingerprint:/);
 
 			// The cache file must actually exist on disk
-			const match = result.snapshot!.match(/Full snapshot cached at (\/[^\s]+)/);
+			const match = result.snapshot!.match(
+				/Full snapshot cached at (\/[^\s]+)/,
+			);
 			expect(match).not.toBeNull();
 			const cachePath = match![1]!;
 			expect(existsSync(cachePath)).toBe(true);
@@ -650,9 +672,8 @@ describe("bot detection UX", () => {
 
 			const session = sessionManager.getSession("default");
 			expect(session?.currentSnapshotFingerprint).toBeDefined();
-			const { snapshotFingerprint } = await import(
-				"../core/shared/accessibility-tree.js"
-			);
+			const { snapshotFingerprint } =
+				await import("../core/shared/accessibility-tree.js");
 			expect(session!.currentSnapshotFingerprint).toBe(
 				snapshotFingerprint(rawSnap),
 			);
@@ -694,9 +715,8 @@ describe("bot detection UX", () => {
 			await router.click("default", "e1");
 
 			const session = sessionManager.getSession("default");
-			const { snapshotFingerprint } = await import(
-				"../core/shared/accessibility-tree.js"
-			);
+			const { snapshotFingerprint } =
+				await import("../core/shared/accessibility-tree.js");
 			expect(session!.currentSnapshotFingerprint).toBe(
 				snapshotFingerprint(clickSnap),
 			);
@@ -712,9 +732,8 @@ describe("bot detection UX", () => {
 			await router.snapshot("default");
 
 			const session = sessionManager.getSession("default");
-			const { snapshotFingerprint } = await import(
-				"../core/shared/accessibility-tree.js"
-			);
+			const { snapshotFingerprint } =
+				await import("../core/shared/accessibility-tree.js");
 			expect(session!.currentSnapshotFingerprint).toBe(
 				snapshotFingerprint(snapSnap),
 			);
@@ -761,7 +780,12 @@ describe("bot detection UX", () => {
 
 		it("no profileName restored when lastNav has no profile", async () => {
 			await sessionManager.removeAll();
-			sessionManager.setLastNav("default", "https://example.com", "Mock", "mock");
+			sessionManager.setLastNav(
+				"default",
+				"https://example.com",
+				"Mock",
+				"mock",
+			);
 
 			const result = await router.snapshot("default");
 			expect(result.success).toBe(true);
@@ -805,4 +829,3 @@ describe("bot detection UX", () => {
 		});
 	});
 });
-

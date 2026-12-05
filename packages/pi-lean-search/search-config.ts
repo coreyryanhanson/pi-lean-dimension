@@ -22,7 +22,7 @@ import { join } from "node:path";
 
 /** Global pi settings dir (`$PI_CODING_AGENT_DIR` or `~/.pi/agent`). */
 function globalSettingsDir(): string {
- return process.env.PI_CODING_AGENT_DIR ?? join(homedir(), ".pi", "agent");
+	return process.env.PI_CODING_AGENT_DIR ?? join(homedir(), ".pi", "agent");
 }
 
 /** Project-local pi settings path (relative to cwd). */
@@ -31,17 +31,17 @@ const PROJECT_SETTINGS_PATH = ".pi/settings.json";
 // ─── Reader ───────────────────────────────────────────────────────
 
 function readSettingsFile(path: string): Record<string, unknown> {
- try {
-  // Missing/invalid files throw and fall through to the catch → {}.
-  const raw = readFileSync(path, "utf-8");
-  const parsed = JSON.parse(raw);
-  if (parsed && typeof parsed === "object" && !Array.isArray(parsed)) {
-   return parsed as Record<string, unknown>;
-  }
-  return {};
- } catch {
-  return {};
- }
+	try {
+		// Missing/invalid files throw and fall through to the catch → {}.
+		const raw = readFileSync(path, "utf-8");
+		const parsed = JSON.parse(raw);
+		if (parsed && typeof parsed === "object" && !Array.isArray(parsed)) {
+			return parsed as Record<string, unknown>;
+		}
+		return {};
+	} catch {
+		return {};
+	}
 }
 
 /**
@@ -56,14 +56,14 @@ function readSettingsFile(path: string): Record<string, unknown> {
  * message when no URL is configured).
  */
 export function readSearxngUrl(): string | undefined {
- const global = readSettingsFile(join(globalSettingsDir(), "settings.json"));
- const project = readSettingsFile(PROJECT_SETTINGS_PATH);
- const merged = { ...global, ...project };
+	const global = readSettingsFile(join(globalSettingsDir(), "settings.json"));
+	const project = readSettingsFile(PROJECT_SETTINGS_PATH);
+	const merged = { ...global, ...project };
 
- const searxng = merged.searxng;
- if (searxng && typeof searxng === "object" && !Array.isArray(searxng)) {
-  const url = (searxng as Record<string, unknown>).url;
-  if (typeof url === "string" && url.length > 0) return url;
- }
- return undefined;
+	const searxng = merged.searxng;
+	if (searxng && typeof searxng === "object" && !Array.isArray(searxng)) {
+		const url = (searxng as Record<string, unknown>).url;
+		if (typeof url === "string" && url.length > 0) return url;
+	}
+	return undefined;
 }

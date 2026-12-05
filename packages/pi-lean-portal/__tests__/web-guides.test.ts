@@ -51,7 +51,8 @@ function injectTestFixture(): void {
 				icon: "📖",
 				shortName: "test fixture",
 				domains: ["_internal-test.example"],
-				content: "Test-only builtin site guide for exercising domain resolution.",
+				content:
+					"Test-only builtin site guide for exercising domain resolution.",
 			},
 		});
 	}
@@ -309,7 +310,9 @@ describe("formatGuideFooter", () => {
 			},
 		];
 		const result = formatGuideFooter(guides);
-		expect(result).toMatch(/• ⚠ bot detection.*web-guide guide="bot-detection"/);
+		expect(result).toMatch(
+			/• ⚠ bot detection.*web-guide guide="bot-detection"/,
+		);
 	});
 });
 
@@ -460,9 +463,13 @@ describe("parseGuideContent", () => {
 
 	it("defaults icon to 📖 when not specified", () => {
 		const result = parseGuideContent(
-			["---", "category: site", "updated: 2026-06-01", "---", "## Default"].join(
-				"\n",
-			),
+			[
+				"---",
+				"category: site",
+				"updated: 2026-06-01",
+				"---",
+				"## Default",
+			].join("\n"),
 			"defaulted.md",
 		);
 		expect(result).not.toBeNull();
@@ -673,7 +680,9 @@ describe("getGuideContent merge", () => {
 	it("contains all builtin guides", () => {
 		for (const name of Object.keys(BUILTIN_GUIDES)) {
 			expect(getGuideContent()[name]).toBeDefined();
-			expect(getGuideContent()[name]!.content).toBe(BUILTIN_GUIDES[name]!.content);
+			expect(getGuideContent()[name]!.content).toBe(
+				BUILTIN_GUIDES[name]!.content,
+			);
 		}
 	});
 

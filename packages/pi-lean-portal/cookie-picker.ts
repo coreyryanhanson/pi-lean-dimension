@@ -144,7 +144,8 @@ export class CookiePickerComponent {
 		if (matchesKey(data, "right")) {
 			// → jumps straight to the commit row from anywhere — no
 			// ↓-walking a long list to reach it.
-			if (this.selectedIndex !== maxIndex) this.returnIndex = this.selectedIndex;
+			if (this.selectedIndex !== maxIndex)
+				this.returnIndex = this.selectedIndex;
 			this.selectedIndex = maxIndex;
 			return;
 		}
@@ -253,7 +254,11 @@ export class CookiePickerComponent {
 					? th.fg("success", PREFIX_CHECKED)
 					: th.fg("dim", PREFIX_UNCHECKED);
 				const text = padColumns(row.cols, widths);
-				lines.push(trunc(`${mark}${check} ${focused ? th.fg("text", text) : th.fg("muted", text)}`));
+				lines.push(
+					trunc(
+						`${mark}${check} ${focused ? th.fg("text", text) : th.fg("muted", text)}`,
+					),
+				);
 			}
 			if (total > MAX_VISIBLE) {
 				lines.push(
@@ -402,10 +407,13 @@ export async function pickCuratedCookies(
 	view: Cookie[],
 	title: string,
 	initialFilter: string,
-): Promise<{
-	predicate: CookieFilter;
-	domains: string[] | null;
-} | undefined> {
+): Promise<
+	| {
+			predicate: CookieFilter;
+			domains: string[] | null;
+	  }
+	| undefined
+> {
 	const picked = await pickCookieSelection(ctx, {
 		title,
 		commitLabel: verb === "remove" ? "Remove" : "Forget",

@@ -143,7 +143,11 @@ function fakeCacheLayout(
 		"chrome",
 	);
 	if (chromiumShellMarker) {
-		const shellDir = join(root, "ms-playwright", `chromium_headless_shell-4242`);
+		const shellDir = join(
+			root,
+			"ms-playwright",
+			`chromium_headless_shell-4242`,
+		);
 		mkdirSync(shellDir, { recursive: true });
 		writeFileSync(join(shellDir, "INSTALLATION_COMPLETE"), "");
 	}
@@ -241,7 +245,9 @@ describe("detectInstalledBrowsers", () => {
 		);
 		try {
 			expect(
-				detectInstalledBrowsers(makePw(layout.chromiumExec, layout.firefoxExec)),
+				detectInstalledBrowsers(
+					makePw(layout.chromiumExec, layout.firefoxExec),
+				),
 			).toEqual({
 				chromium: true,
 				firefox: false,
@@ -262,7 +268,9 @@ describe("detectInstalledBrowsers", () => {
 		);
 		try {
 			expect(
-				detectInstalledBrowsers(makePw(layout.chromiumExec, layout.firefoxExec)),
+				detectInstalledBrowsers(
+					makePw(layout.chromiumExec, layout.firefoxExec),
+				),
 			).toEqual({
 				chromium: false,
 				firefox: true,
@@ -328,14 +336,18 @@ describe("detectInstalledBrowsers", () => {
 			const msRoot = join(root, "ms-playwright");
 			const exec = join(msRoot, "chromium-1243", "chrome-linux64", "chrome");
 			// A stale marker at an unrelated revision must not satisfy the check.
-			mkdirSync(join(msRoot, "chromium_headless_shell-4242"), { recursive: true });
+			mkdirSync(join(msRoot, "chromium_headless_shell-4242"), {
+				recursive: true,
+			});
 			writeFileSync(
 				join(msRoot, "chromium_headless_shell-4242", "INSTALLATION_COMPLETE"),
 				"",
 			);
 			expect(detectInstalledBrowsers(makePw(exec)).chromium).toBe(false);
 			// Marker at the chromium revision → the fallback resolves it.
-			mkdirSync(join(msRoot, "chromium_headless_shell-1243"), { recursive: true });
+			mkdirSync(join(msRoot, "chromium_headless_shell-1243"), {
+				recursive: true,
+			});
 			writeFileSync(
 				join(msRoot, "chromium_headless_shell-1243", "INSTALLATION_COMPLETE"),
 				"",
@@ -467,7 +479,9 @@ describe("handleInstallSubcommand — spawn streaming", () => {
 		await vi.waitFor(() => expect(spawnMock).toHaveBeenCalledTimes(1));
 		child.stderr.emit(
 			"data",
-			Buffer.from("Playwright Host validation warning: Missing dependencies.\n"),
+			Buffer.from(
+				"Playwright Host validation warning: Missing dependencies.\n",
+			),
 		);
 		child.emit("close", 0);
 		await pending;

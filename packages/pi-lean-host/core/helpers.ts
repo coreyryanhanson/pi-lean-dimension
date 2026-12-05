@@ -817,7 +817,9 @@ let downloadTempCounter = 0;
 /** Test seam — swap the statfs source used by computeDownloadCap (mirrors
  *  transport's `_setClockForTest`). Pass undefined to restore the real one. */
 let _statfs: (path: string) => StatsFs = (p) => statfsSync(p);
-export function _setStatfsForTest(fn: ((path: string) => StatsFs) | undefined): void {
+export function _setStatfsForTest(
+	fn: ((path: string) => StatsFs) | undefined,
+): void {
 	_statfs = fn ?? ((p) => statfsSync(p));
 }
 
@@ -1046,9 +1048,7 @@ async function downloadRestGet(args: DownloadArmArgs): Promise<RestGetResult> {
 					url,
 				);
 			}
-			if (
-				(err as NodeJS.ErrnoException).code === "ENOSPC"
-			) {
+			if ((err as NodeJS.ErrnoException).code === "ENOSPC") {
 				throw new HelperError(
 					"saveTo",
 					`Disk filled while writing the download: ${err instanceof Error ? err.message : String(err)}`,
@@ -1438,7 +1438,8 @@ export async function paginate(
 			pagCfg.base ??
 			operation.params[pagCfg.pageParam!]?.default ??
 			fallback;
-		page = typeof rawPage === "number" ? rawPage : parseInt(String(rawPage), 10);
+		page =
+			typeof rawPage === "number" ? rawPage : parseInt(String(rawPage), 10);
 		if (Number.isNaN(page)) page = fallback;
 	}
 
@@ -1461,7 +1462,8 @@ export async function paginate(
 		const rawSize =
 			pagCfg.pageSizeParam === undefined
 				? undefined
-				: (params[pagCfg.pageSizeParam] ?? effectiveParams[pagCfg.pageSizeParam]);
+				: (params[pagCfg.pageSizeParam] ??
+					effectiveParams[pagCfg.pageSizeParam]);
 		effectivePageSize =
 			rawSize === undefined ? (pagCfg.pageSize ?? 50) : Number(rawSize);
 		if (Number.isNaN(effectivePageSize)) effectivePageSize = 50;

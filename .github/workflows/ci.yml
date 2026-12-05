@@ -80,6 +80,14 @@ jobs:
       - name: Lint markdown (lint:md)
         run: npm run lint:md
 
+      # Same gates as the pre-commit hook, repo-wide: oxfmt format check
+      # and oxlint with warnings denied.
+      - name: Format check (fmt:check)
+        run: npm run fmt:check
+
+      - name: Lint TypeScript (lint)
+        run: npm run lint
+
       - name: Run structural tests (test:ci)
         run: npm run test:ci
 

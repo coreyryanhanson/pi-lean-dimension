@@ -474,7 +474,9 @@ export async function navigate(
 	// first, so a profile/backend switch never mislabels cookies and the new
 	// profile's storage state loads into a fresh context.
 	const priorSession = sessionManager.getSession(taskId);
-	const priorPlugin = priorSession ? pluginRegistry.get(priorSession.pluginName) : undefined;
+	const priorPlugin = priorSession
+		? pluginRegistry.get(priorSession.pluginName)
+		: undefined;
 	const retireOldContext =
 		priorSession !== undefined &&
 		(priorSession.pluginName !== plugin.name ||
@@ -640,10 +642,7 @@ export async function snapshot(
 /** Shared shape for the 5 ref-based interaction tools (click/type/scroll/goBack/press). */
 async function wrapInteraction(
 	taskId: string | undefined,
-	run: (
-		plugin: BrowserPlugin,
-		tid: string,
-	) => Promise<InteractionResult>,
+	run: (plugin: BrowserPlugin, tid: string) => Promise<InteractionResult>,
 ): Promise<InteractionResult> {
 	const resolved = await resolveSession(taskId);
 	if (!resolved) return noSessionError();
@@ -678,7 +677,9 @@ export async function scroll(
 	taskId: string | undefined,
 	direction: "up" | "down",
 ): Promise<InteractionResult> {
-	return wrapInteraction(taskId, (plugin, tid) => plugin.scroll(tid, direction));
+	return wrapInteraction(taskId, (plugin, tid) =>
+		plugin.scroll(tid, direction),
+	);
 }
 
 export async function goBack(taskId?: string): Promise<InteractionResult> {
@@ -939,9 +940,10 @@ export async function browserInspect(
 				`${node.name ? `, name="${node.name}"` : ""}) but does not match ` +
 				`filter ${filter}="${value}". Drop the ${filter} filter or adjust it.`;
 		} else {
-			content = formatElementList(filtered, {
-				...(params.ref === undefined ? {} : { ref: params.ref }),
-			});
+			content = formatElementList(
+				filtered,
+				params.ref === undefined ? {} : { ref: params.ref },
+			);
 		}
 
 		return {

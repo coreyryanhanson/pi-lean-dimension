@@ -66,14 +66,22 @@ describe("domainFilter", () => {
 		expect(f(cookie("c", ".example.com", "/"))).toBe(true);
 	});
 	it("never cascades to subdomains", () => {
-		expect(domainFilter("example.com")(cookie("c", "api.example.com", "/"))).toBe(false);
-		expect(domainFilter("api.example.com")(cookie("c", "example.com", "/"))).toBe(false);
+		expect(
+			domainFilter("example.com")(cookie("c", "api.example.com", "/")),
+		).toBe(false);
+		expect(
+			domainFilter("api.example.com")(cookie("c", "example.com", "/")),
+		).toBe(false);
 	});
 	it("accepts the dot-prefixed input form as the same bucket", () => {
-		expect(domainFilter(".example.com")(cookie("c", "example.com", "/"))).toBe(true);
+		expect(domainFilter(".example.com")(cookie("c", "example.com", "/"))).toBe(
+			true,
+		);
 	});
 	it("is case-insensitive", () => {
-		expect(domainFilter("Example.com")(cookie("c", ".EXAMPLE.COM", "/"))).toBe(true);
+		expect(domainFilter("Example.com")(cookie("c", ".EXAMPLE.COM", "/"))).toBe(
+			true,
+		);
 	});
 	it("refuses cookies without a domain (never matchable exactly)", () => {
 		expect(domainFilter("example.com")({ name: "c" })).toBe(false);
@@ -101,7 +109,8 @@ describe("curateGate", () => {
 	const base = { verb: "remove" as const, arg: "sid", phrase: "profile 'x'" };
 	it("proceeds on a confirmed single match", () => {
 		const matched = [cookie("sid", "example.com", "/")];
-		expect(curateGate({ ...base, confirm: true, matched })).toBeNull();	});
+		expect(curateGate({ ...base, confirm: true, matched })).toBeNull();
+	});
 	it("reports no matches as an informational no-op", () => {
 		const gate = curateGate({ ...base, confirm: false, matched: [] });
 		expect(gate?.severity).toBe("info");
@@ -195,7 +204,11 @@ describe("sweepOutcomeLines", () => {
 
 describe("liveFailureNotice", () => {
 	it("reports the failure with the recovery remedy and nothing modified", () => {
-		const msg = liveFailureNotice("clear", "the live session's cookies", "boom");
+		const msg = liveFailureNotice(
+			"clear",
+			"the live session's cookies",
+			"boom",
+		);
 		expect(msg).toContain("Failed to clear the live session's cookies: boom.");
 		expect(msg).toContain("Nothing was modified");
 		expect(msg).toContain("re-navigate");

@@ -97,7 +97,9 @@ function makeToolCtx(
 			select: vi.fn(async (title: string, options: string[]) => {
 				orders.push("select");
 				const r = opts.selectResults
-					? opts.selectResults[Math.min(selectIdx, opts.selectResults.length - 1)]
+					? opts.selectResults[
+							Math.min(selectIdx, opts.selectResults.length - 1)
+						]
 					: "Confirm"; // default: accept the proposal (the common path)
 				selectIdx++;
 				selects.push([`${title} :: [${options.join(" | ")}]`, r]);
@@ -126,7 +128,8 @@ function makeToolCtx(
 						: // Paste: simulate the user having authorized and pasting the
 							// address-bar URL with the pending flow's state.
 							`${REDIRECT_URI}?code=CB&state=${
-								readPendingFlow("mint.invalid", "authorization_code", TOKEN_URL)?.state
+								readPendingFlow("mint.invalid", "authorization_code", TOKEN_URL)
+									?.state
 							}`;
 				}
 				inputs.push([title, r]);
@@ -679,7 +682,9 @@ describe("oauth-mint — authorization_code arm", () => {
 		// it, so the token exchange sends the default redirect_uri.
 		const sentDefault: (string | null)[] = [];
 		stubTokenEndpoint((_url, init) => {
-			sentDefault.push(new URLSearchParams(String(init.body)).get("redirect_uri"));
+			sentDefault.push(
+				new URLSearchParams(String(init.body)).get("redirect_uri"),
+			);
 			return tokenResponse({ access_token: "PASTED", expires_in: 3600 });
 		});
 		const def = makeToolCtx({
@@ -707,7 +712,9 @@ describe("oauth-mint — authorization_code arm", () => {
 		const CUSTOM = "http://localhost:5173/callback";
 		const sentCustom: (string | null)[] = [];
 		stubTokenEndpoint((_url, init) => {
-			sentCustom.push(new URLSearchParams(String(init.body)).get("redirect_uri"));
+			sentCustom.push(
+				new URLSearchParams(String(init.body)).get("redirect_uri"),
+			);
 			return tokenResponse({ access_token: "PASTED", expires_in: 3600 });
 		});
 		const m = makeToolCtx({
@@ -889,7 +896,9 @@ describe("pickChecklist", () => {
 				}),
 			},
 		};
-		void pickChecklist(ctx as any, "Scopes", [{ value: "read", label: "read" }]);
+		void pickChecklist(ctx as any, "Scopes", [
+			{ value: "read", label: "read" },
+		]);
 		const component = factory!(
 			{ requestRender: vi.fn() },
 			mockTheme,

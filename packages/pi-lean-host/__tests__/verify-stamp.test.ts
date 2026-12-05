@@ -93,7 +93,8 @@ describe("/api verify stamp routine", () => {
 	});
 
 	it("stamps only the verified: line in the frontmatter, never a verified: string in prose", async () => {
-		const body = "Prose mentions verified: 2026-07-16 for historical reference.";
+		const body =
+			"Prose mentions verified: 2026-07-16 for historical reference.";
 		setupGuide(recipe("verified: 2026-07-17", body));
 		const ctx = mockCtx();
 		await handleVerifySubcommand("verify.test --force", ctx);

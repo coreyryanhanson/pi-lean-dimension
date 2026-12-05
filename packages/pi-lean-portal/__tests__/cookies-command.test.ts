@@ -8,7 +8,13 @@
  */
 
 import { describe, it, expect, beforeEach, afterEach, vi } from "vitest";
-import { rmSync, writeFileSync, readFileSync, existsSync, mkdirSync } from "node:fs";
+import {
+	rmSync,
+	writeFileSync,
+	readFileSync,
+	existsSync,
+	mkdirSync,
+} from "node:fs";
 import { join } from "node:path";
 import { MAX_COOKIE_IMPORT_MB } from "../core/shared/cookie-import.js";
 import { unreachableJarNotice } from "../cookie-render.js";
@@ -38,10 +44,16 @@ vi.mock("../core/shared/storage-state.js", async (importOriginal) => {
 	return {
 		...actual,
 		probeStorageState: vi.fn(
-			(name: string) => actual.probeStorageState(name) as ReturnType<typeof actual.probeStorageState>,
+			(name: string) =>
+				actual.probeStorageState(name) as ReturnType<
+					typeof actual.probeStorageState
+				>,
 		),
 		readProfileState: vi.fn(
-			(name: string) => actual.readProfileState(name) as ReturnType<typeof actual.readProfileState>,
+			(name: string) =>
+				actual.readProfileState(name) as ReturnType<
+					typeof actual.readProfileState
+				>,
 		),
 		saveStorageState: vi.fn(
 			(...args: Parameters<typeof actual.saveStorageState>) =>
@@ -68,13 +80,15 @@ vi.mock("node:os", async (importOriginal) => {
 import browserToggle from "../browser-toggle.js";
 import { handleCookiesSubcommand } from "../browser-cookies.js";
 import { setConversationDefaultProfile } from "../core/shared/portal-state.js";
-import {
-	mockPi,
-	mockCtx,
-	captureWebHandler,
-} from "./helpers/mock-pi.js";
+import { mockPi, mockCtx, captureWebHandler } from "./helpers/mock-pi.js";
 import { uniqueName } from "./helpers/setup-temp-dir.js";
-import { profileFilePath, probeStorageState, readProfileState, removeSavedCookies, saveStorageState } from "../core/shared/storage-state.js";
+import {
+	profileFilePath,
+	probeStorageState,
+	readProfileState,
+	removeSavedCookies,
+	saveStorageState,
+} from "../core/shared/storage-state.js";
 import { cookieKey } from "../core/shared/cookie.js";
 import { pluginRegistry } from "../core/plugin-registry.js";
 import { sessionManager } from "../core/shared/session-manager.js";
@@ -135,7 +149,10 @@ afterEach(() => {
 // ─── /web cookies import ─────────────────────────────────────────
 
 // Worker temp dir (mocked homedir target): parent of the isolated profile tree.
-const HOMEDIR = process.env.PI_PORTAL_PROFILE_DIR!.replace(/\/browser-state$/, "");
+const HOMEDIR = process.env.PI_PORTAL_PROFILE_DIR!.replace(
+	/\/browser-state$/,
+	"",
+);
 
 /** Write a cookies fixture into the worker temp dir, return its path. */
 function writeFixture(content: string, name = uniqueName("cookies")): string {
@@ -268,11 +285,7 @@ describe("/web cookies import", () => {
 	it("resolves relative paths against ctx.cwd", async () => {
 		writeFixture(`${nsLine("example.com", "sid", "v1")}\n`, "rel-cookies.txt");
 		const ctx = mockCtx({ cwd: HOMEDIR });
-		await runCookiesSubcommand(
-			"import rel-cookies.txt",
-			ctx,
-			uniqueName("p"),
-		);
+		await runCookiesSubcommand("import rel-cookies.txt", ctx, uniqueName("p"));
 		expect(lastNotify(ctx)).toContain("Imported 1 cookie(s)");
 	});
 
@@ -407,7 +420,9 @@ describe("/web cookies import", () => {
 		expect(lastNotify(ctx)).toContain("'📋 session'");
 		expect(existsSync(profileFilePath("_session-test-session-id"))).toBe(true);
 		// The reserved mode word itself can never name a profile dir.
-		expect(existsSync(join(process.env.PI_PORTAL_PROFILE_DIR!, "session"))).toBe(false);
+		expect(
+			existsSync(join(process.env.PI_PORTAL_PROFILE_DIR!, "session")),
+		).toBe(false);
 	});
 
 	it("a missing pi session id refuses the session-mode target — cookies are never dropped silently", async () => {
@@ -433,7 +448,9 @@ describe("/web cookies import", () => {
 	});
 
 	it("an all-expired file aborts and writes nothing", async () => {
-		const p = writeFixture(`${nsLine("example.com", "sid", "v1", { expires: 1000 })}\n`);
+		const p = writeFixture(
+			`${nsLine("example.com", "sid", "v1", { expires: 1000 })}\n`,
+		);
 		const profile = uniqueName("p");
 		const ctx = mockCtx();
 		await runCookiesSubcommand(`import ${p}`, ctx, profile);
@@ -460,8 +477,13 @@ describe("/web cookies import", () => {
 		saveStorageState(profile, {
 			cookies: [
 				{
-					name: "pre", value: "old", domain: "other.com", path: "/",
-					expires: 1999999999, httpOnly: true, secure: true,
+					name: "pre",
+					value: "old",
+					domain: "other.com",
+					path: "/",
+					expires: 1999999999,
+					httpOnly: true,
+					secure: true,
 					sameSite: "Strict",
 				},
 			],
@@ -475,7 +497,10 @@ describe("/web cookies import", () => {
 		expect(sid.sameSite).toBe("Lax");
 		expect(sid.httpOnly).toBe(false);
 		// Pre-existing cookie and origins survive the merge.
-		expect(findCookie(state, "pre")).toMatchObject({ httpOnly: true, sameSite: "Strict" });
+		expect(findCookie(state, "pre")).toMatchObject({
+			httpOnly: true,
+			sameSite: "Strict",
+		});
 		expect(state.origins).toHaveLength(1);
 	});
 
@@ -511,15 +536,23 @@ describe("/web cookies import", () => {
 		saveStorageState(profile, {
 			cookies: [
 				{
-					name: "sid", value: "old", domain: "example.com", path: "/",
-					expires: 1999999999, httpOnly: true, secure: true, sameSite: "Strict",
+					name: "sid",
+					value: "old",
+					domain: "example.com",
+					path: "/",
+					expires: 1999999999,
+					httpOnly: true,
+					secure: true,
+					sameSite: "Strict",
 				},
 			],
 			origins: [],
 		});
 		// Dotted line, marker-less — identity stays dot-aware (two cookies) but
 		// the lift matches across the dot.
-		const p = writeFixture(`${nsLine(".example.com", "sid", "new", { secure: false })}\n`);
+		const p = writeFixture(
+			`${nsLine(".example.com", "sid", "new", { secure: false })}\n`,
+		);
 		const ctx = mockCtx();
 		await runCookiesSubcommand(`import ${p}`, ctx, profile);
 		const state = readState(profile);
@@ -537,8 +570,14 @@ describe("/web cookies import", () => {
 		saveStorageState(profile, {
 			cookies: [
 				{
-					name: "__Host-a", value: "old", domain: "example.com", path: "/",
-					expires: 1999999999, httpOnly: true, secure: true, sameSite: "Strict",
+					name: "__Host-a",
+					value: "old",
+					domain: "example.com",
+					path: "/",
+					expires: 1999999999,
+					httpOnly: true,
+					secure: true,
+					sameSite: "Strict",
 				},
 			],
 			origins: [],
@@ -555,7 +594,9 @@ describe("/web cookies import", () => {
 		expect(state.cookies.find((c) => c.name === "__Secure-b")).toBeUndefined();
 		const msg = lastNotify(ctx);
 		expect(msg).toContain("Imported 1 cookie(s)");
-		expect(msg).toContain("__Host-/__Secure- prefix without Secure (the lift could not repair it)");
+		expect(msg).toContain(
+			"__Host-/__Secure- prefix without Secure (the lift could not repair it)",
+		);
 	});
 
 	// ── Live-session sync ──
@@ -565,18 +606,25 @@ describe("/web cookies import", () => {
 		const live = addLiveSession(profile);
 		live.cookieResult.cookies = [
 			{
-				name: "sid", value: "live-old", domain: "example.com", path: "/",
-				expires: 1999999999, httpOnly: true, secure: true, sameSite: "None",
+				name: "sid",
+				value: "live-old",
+				domain: "example.com",
+				path: "/",
+				expires: 1999999999,
+				httpOnly: true,
+				secure: true,
+				sameSite: "None",
 			},
 		];
 		// Marker-less import: the live jar must supply the lift.
-		const p = writeFixture(`${nsLine("example.com", "sid", "file-new", { secure: false })}\n`);
+		const p = writeFixture(
+			`${nsLine("example.com", "sid", "file-new", { secure: false })}\n`,
+		);
 		const ctx = mockCtx();
 		await runCookiesSubcommand(`import ${p}`, ctx, profile);
-		const pushes = live.calls.get("addCookies") as unknown as Array<[
-			string,
-			Array<Record<string, unknown>>,
-		]>;
+		const pushes = live.calls.get("addCookies") as unknown as Array<
+			[string, Array<Record<string, unknown>>]
+		>;
 		expect(pushes).toHaveLength(1);
 		const pushed = pushes[0]![1].find((c) => c.name === "sid")!;
 		// File-wins values, lifted security attributes.
@@ -584,7 +632,9 @@ describe("/web cookies import", () => {
 		expect(pushed.httpOnly).toBe(true);
 		expect(pushed.secure).toBe(true);
 		expect(pushed.sameSite).toBe("None");
-		expect(lastNotify(ctx)).toContain("Imported values replaced 1 existing/live cookie(s)");
+		expect(lastNotify(ctx)).toContain(
+			"Imported values replaced 1 existing/live cookie(s)",
+		);
 	});
 
 	it("a collision present in two live jars and on disk counts once", async () => {
@@ -593,14 +643,22 @@ describe("/web cookies import", () => {
 			const live = addLiveSession(profile, key);
 			live.cookieResult.cookies = [
 				{
-					name: "sid", value: "live-old", domain: "example.com", path: "/",
-					expires: 1999999999, httpOnly: true, secure: true, sameSite: "None",
+					name: "sid",
+					value: "live-old",
+					domain: "example.com",
+					path: "/",
+					expires: 1999999999,
+					httpOnly: true,
+					secure: true,
+					sameSite: "None",
 				},
 			];
 		}
 		// The same incoming cookie is lifted against both jars and the disk
 		// merge — the count must stay distinct-cookie, not per-lift.
-		const p = writeFixture(`${nsLine("example.com", "sid", "file-new", { secure: false })}\n`);
+		const p = writeFixture(
+			`${nsLine("example.com", "sid", "file-new", { secure: false })}\n`,
+		);
 		const ctx = mockCtx();
 		await runCookiesSubcommand(`import ${p}`, ctx, profile);
 		expect(lastNotify(ctx)).toContain("replaced 1 existing/live cookie(s)");
@@ -680,11 +738,7 @@ describe("/web cookies import", () => {
 			return true;
 		});
 		const p = writeFixture(`${nsLine("example.com", "sid", "v1")}\n`);
-		await runCookiesSubcommand(
-			`import ${p}`,
-			mockCtx(),
-			profile,
-		);
+		await runCookiesSubcommand(`import ${p}`, mockCtx(), profile);
 		expect(order).toEqual(["addCookies", "saveStorageState"]);
 	});
 
@@ -702,7 +756,9 @@ describe("/web cookies import", () => {
 
 	it("a corrupt pre-existing storage-state.json refuses at the preflight — before any sync", async () => {
 		const profile = uniqueName("p");
-		mkdirSync(join(process.env.PI_PORTAL_PROFILE_DIR!, profile), { recursive: true });
+		mkdirSync(join(process.env.PI_PORTAL_PROFILE_DIR!, profile), {
+			recursive: true,
+		});
 		writeFileSync(profileFilePath(profile), "{not json");
 		const p = writeFixture(`${nsLine("example.com", "sid", "v1")}\n`);
 		const ctx = mockCtx();
@@ -714,8 +770,13 @@ describe("/web cookies import", () => {
 
 	it("a parseable-but-shape-invalid state file (cookies not an array) gets the same refusal", async () => {
 		const profile = uniqueName("p");
-		mkdirSync(join(process.env.PI_PORTAL_PROFILE_DIR!, profile), { recursive: true });
-		writeFileSync(profileFilePath(profile), JSON.stringify({ cookies: "nope", origins: [] }));
+		mkdirSync(join(process.env.PI_PORTAL_PROFILE_DIR!, profile), {
+			recursive: true,
+		});
+		writeFileSync(
+			profileFilePath(profile),
+			JSON.stringify({ cookies: "nope", origins: [] }),
+		);
 		const p = writeFixture(`${nsLine("example.com", "sid", "v1")}\n`);
 		const ctx = mockCtx();
 		await runCookiesSubcommand(`import ${p}`, ctx, profile);
@@ -786,7 +847,9 @@ describe("/web cookies import", () => {
 	it("bare IMPORT (any casing) opens the dialog under the TUI mock", async () => {
 		const ctx = mockCtx();
 		await runCookiesSubcommand("IMPORT", ctx, "p");
-		expect(ctx.ui.editor).toHaveBeenCalledWith("Paste a Netscape cookies.txt export");
+		expect(ctx.ui.editor).toHaveBeenCalledWith(
+			"Paste a Netscape cookies.txt export",
+		);
 	});
 
 	it("a cancelled editor writes nothing and notifies nothing", async () => {
@@ -808,8 +871,13 @@ describe("/web cookies import", () => {
 	it("tabs pre-expanded to 4 spaces preprocess to tabs and parse identically to file mode (exact name/value round-trip)", async () => {
 		const profile = uniqueName("paste");
 		const fileProfile = uniqueName("file");
-		const lines = [nsLine("example.com", "sid", "v1"), nsLine("other.com", "tok", "secret-value")];
-		const ctx = pasteCtx(`${lines.map((l) => l.replace(/\t/g, "    ")).join("\n")}\n`);
+		const lines = [
+			nsLine("example.com", "sid", "v1"),
+			nsLine("other.com", "tok", "secret-value"),
+		];
+		const ctx = pasteCtx(
+			`${lines.map((l) => l.replace(/\t/g, "    ")).join("\n")}\n`,
+		);
 		await runCookiesSubcommand("import", ctx, profile);
 		expect(lastNotify(ctx)).toContain("Imported 2 cookie(s)");
 		// The equivalent file-mode import must parse to the identical cookies.
@@ -819,8 +887,15 @@ describe("/web cookies import", () => {
 			fileProfile,
 		);
 		const pick = (cookies: Array<Record<string, unknown>>) =>
-			cookies.map((c) => ({ name: c.name, value: c.value, domain: c.domain, path: c.path }));
-		expect(pick(readState(profile).cookies)).toEqual(pick(readState(fileProfile).cookies));
+			cookies.map((c) => ({
+				name: c.name,
+				value: c.value,
+				domain: c.domain,
+				path: c.path,
+			}));
+		expect(pick(readState(profile).cookies)).toEqual(
+			pick(readState(fileProfile).cookies),
+		);
 		expect(pick(readState(profile).cookies)).toContainEqual({
 			name: "tok",
 			value: "secret-value",
@@ -880,7 +955,9 @@ describe("/web cookies import", () => {
 		const profile = uniqueName("p");
 		const ctx = pasteCtx(undefined, new Error("no tty"));
 		await runCookiesSubcommand("import", ctx, profile);
-		expect(lastNotify(ctx)).toContain("Failed to open the paste dialog: no tty.");
+		expect(lastNotify(ctx)).toContain(
+			"Failed to open the paste dialog: no tty.",
+		);
 		expect(lastNotify(ctx)).toContain("Nothing was written.");
 		expect(existsSync(profileFilePath(profile))).toBe(false);
 	});
@@ -925,7 +1002,9 @@ describe("/web cookies list", () => {
 
 	it("a corrupt saved-state file warns and shows nothing", async () => {
 		const profile = uniqueName("work");
-		mkdirSync(join(process.env.PI_PORTAL_PROFILE_DIR!, profile), { recursive: true });
+		mkdirSync(join(process.env.PI_PORTAL_PROFILE_DIR!, profile), {
+			recursive: true,
+		});
 		writeFileSync(profileFilePath(profile), "{not json");
 		const ctx = mockCtx();
 		await runCookiesSubcommand("list", ctx, profile);
@@ -955,12 +1034,19 @@ describe("/web cookies list", () => {
 		const profile = uniqueName("work");
 		const live = addLiveSession(profile);
 		live.cookieResult.cookies = [
-			{ name: "live-sid", value: "jar-value", domain: ".example.com", path: "/" },
+			{
+				name: "live-sid",
+				value: "jar-value",
+				domain: ".example.com",
+				path: "/",
+			},
 		];
 		const ctx = mockCtx();
 		await runCookiesSubcommand("list", ctx, profile);
 		const msg = lastNotify(ctx);
-		expect(msg).toContain(`Live cookies for profile '${profile}' — 1 cookie(s):`);
+		expect(msg).toContain(
+			`Live cookies for profile '${profile}' — 1 cookie(s):`,
+		);
 		expect(msg).toContain("live-sid");
 		expect(msg).toContain("jar-value");
 		// Live-jar reads render without the saved-state label.
@@ -974,7 +1060,9 @@ describe("/web cookies list", () => {
 		live.cookieResult.cookies = [];
 		const ctx = mockCtx();
 		await runCookiesSubcommand("list", ctx, profile);
-		expect(lastNotify(ctx)).toContain(`No live cookies for profile '${profile}'.`);
+		expect(lastNotify(ctx)).toContain(
+			`No live cookies for profile '${profile}'.`,
+		);
 	});
 
 	it("a probe answering true keeps the live path; a probe answering false vetoes it before any live call", async () => {
@@ -1086,13 +1174,17 @@ describe("/web cookies export", () => {
 		const ctx = mockCtx();
 		await runCookiesSubcommand(`export ${out}`, ctx, profile);
 		const msg = lastNotify(ctx);
-		expect(msg).toContain(`Exported 1 cookie(s) from saved cookies for profile '${profile}'`);
+		expect(msg).toContain(
+			`Exported 1 cookie(s) from saved cookies for profile '${profile}'`,
+		);
 		// No browser launch, by construction: no session, no plugin call.
 		expect(plugin.calls.get("navigate")).toBeUndefined();
 		expect(plugin.calls.get("getCookies")).toBeUndefined();
 		const text = readFileSync(out, "utf-8");
 		expect(text).toContain("# Netscape HTTP Cookie File");
-		expect(text).toContain(".example.com\tTRUE\t/\tFALSE\t1999999999\tdisk-sid\tdisk-value");
+		expect(text).toContain(
+			".example.com\tTRUE\t/\tFALSE\t1999999999\tdisk-sid\tdisk-value",
+		);
 		// The written file re-imports cleanly.
 		await runCookiesSubcommand(`import ${out}`, ctx, profile);
 		expect(lastNotify(ctx)).toContain("Imported 1 cookie(s)");
@@ -1104,9 +1196,13 @@ describe("/web cookies export", () => {
 		const ctx = mockCtx();
 		await runCookiesSubcommand("export", ctx, profile);
 		const msg = lastNotify(ctx);
-		expect(msg).toContain("Netscape cookies.txt export of saved cookies for profile");
+		expect(msg).toContain(
+			"Netscape cookies.txt export of saved cookies for profile",
+		);
 		expect(msg).toContain("# Netscape HTTP Cookie File");
-		expect(msg).toContain("example.com\tFALSE\t/\tFALSE\t1999999999\tsid\tdisk-value");
+		expect(msg).toContain(
+			"example.com\tFALSE\t/\tFALSE\t1999999999\tsid\tdisk-value",
+		);
 	});
 
 	it("a live session on the target profile exports the live jar", async () => {
@@ -1137,7 +1233,9 @@ describe("/web cookies export", () => {
 		expect(lastNotify(ctx)).toContain("the live session's cookies");
 		expect(readFileSync(out, "utf-8")).toContain("\tephemeral\tv");
 		// Export only reads — the profile tree stays untouched.
-		expect(existsSync(join(process.env.PI_PORTAL_PROFILE_DIR!, "none"))).toBe(false);
+		expect(existsSync(join(process.env.PI_PORTAL_PROFILE_DIR!, "none"))).toBe(
+			false,
+		);
 	});
 
 	it("a degraded none target exports the live none-mode jar with the degrade notice, in both forms", async () => {
@@ -1183,16 +1281,22 @@ describe("/web cookies export", () => {
 		live.cookieResult.cookies = [{ name: "bare", value: "v" }];
 		const ctx = mockCtx();
 		await runCookiesSubcommand("export", ctx, profile);
-		const calls = ctx.ui.notify.mock.calls as unknown as Array<[string, string]>;
+		const calls = ctx.ui.notify.mock.calls as unknown as Array<
+			[string, string]
+		>;
 		const [msg, severity] = calls[calls.length - 1]!;
-		expect(msg).toContain("could not be represented in cookies.txt and were omitted");
+		expect(msg).toContain(
+			"could not be represented in cookies.txt and were omitted",
+		);
 		// The ⚠ for omitted cookies escalates the notify severity.
 		expect(severity).toBe("warning");
 	});
 
 	it("a corrupt saved-state file warns and exports nothing", async () => {
 		const profile = uniqueName("work");
-		mkdirSync(join(process.env.PI_PORTAL_PROFILE_DIR!, profile), { recursive: true });
+		mkdirSync(join(process.env.PI_PORTAL_PROFILE_DIR!, profile), {
+			recursive: true,
+		});
 		writeFileSync(profileFilePath(profile), "{not json");
 		const ctx = mockCtx();
 		await runCookiesSubcommand("export", ctx, profile);
@@ -1272,7 +1376,9 @@ describe("/web cookies clear", () => {
 		expect(msg).toContain(`Cleared cookies for profile '${profile}'`);
 		expect(msg).toContain("No saved state on disk — nothing written.");
 		// The no-op must not re-materialize the profile directory.
-		expect(existsSync(join(process.env.PI_PORTAL_PROFILE_DIR!, profile))).toBe(false);
+		expect(existsSync(join(process.env.PI_PORTAL_PROFILE_DIR!, profile))).toBe(
+			false,
+		);
 		// The sweep still ran and is reported.
 		expect(foreign.calls.get("clearCookies")).toBeDefined();
 		expect(msg).toContain("Cleared 1 other live session(s)");
@@ -1280,7 +1386,9 @@ describe("/web cookies clear", () => {
 
 	it("a corrupt saved state (unparseable) is repaired with a valid empty state", async () => {
 		const profile = uniqueName("work");
-		mkdirSync(join(process.env.PI_PORTAL_PROFILE_DIR!, profile), { recursive: true });
+		mkdirSync(join(process.env.PI_PORTAL_PROFILE_DIR!, profile), {
+			recursive: true,
+		});
 		writeFileSync(profileFilePath(profile), "{not json");
 		const ctx = mockCtx();
 		await runCookiesSubcommand("clear --confirm", ctx, profile);
@@ -1291,13 +1399,18 @@ describe("/web cookies clear", () => {
 
 	it("a corrupt saved state (cookies not an array) is repaired instead of failing inside the merge", async () => {
 		const profile = uniqueName("work");
-		mkdirSync(join(process.env.PI_PORTAL_PROFILE_DIR!, profile), { recursive: true });
+		mkdirSync(join(process.env.PI_PORTAL_PROFILE_DIR!, profile), {
+			recursive: true,
+		});
 		writeFileSync(
 			profileFilePath(profile),
 			JSON.stringify({
 				cookies: "nope",
 				origins: [
-					{ origin: "https://example.com", localStorage: [{ name: "k", value: "v" }] },
+					{
+						origin: "https://example.com",
+						localStorage: [{ name: "k", value: "v" }],
+					},
 				],
 			}),
 		);
@@ -1356,10 +1469,13 @@ describe("/web cookies clear", () => {
 	it("a failed live clear on a context the probe verifies dead proceeds to the disk path with no warning", async () => {
 		const profile = uniqueName("work");
 		const live = addLiveSession(profile);
-		withProbe(live, (() => {
-			let calls = 0;
-			return () => ++calls === 1; // alive at dispatch, dead after the failure
-		})());
+		withProbe(
+			live,
+			(() => {
+				let calls = 0;
+				return () => ++calls === 1; // alive at dispatch, dead after the failure
+			})(),
+		);
 		live.shouldThrow.add("clearCookies");
 		saveCookie(profile, "disk-sid");
 		const ctx = mockCtx();
@@ -1407,7 +1523,9 @@ describe("/web cookies clear", () => {
 	it("the sweep reaches a profiled session whose first navigation has not resolved yet (no currentUrl)", async () => {
 		const profile = uniqueName("work");
 		addLiveSession(uniqueName("other")); // own session, off the target
-		const foreign = addLiveSession(profile, "browser-foreign", { preNav: true });
+		const foreign = addLiveSession(profile, "browser-foreign", {
+			preNav: true,
+		});
 		saveCookie(profile, "disk-sid");
 		const ctx = mockCtx();
 		await runCookiesSubcommand("clear --confirm", ctx, profile);
@@ -1473,10 +1591,7 @@ describe("/web cookies clear", () => {
 		expect(msg).toContain("profile 'none'");
 		expect(msg).toContain("nothing is persisted");
 	});
-
 });
-
-
 
 /** A ctx whose ui.custom mounts the curation picker and captures it:
  * `captured.done(ids)` resolves the dialog (ids = commit, undefined =
@@ -1529,7 +1644,9 @@ describe("/web cookies remove", () => {
 		const ctx = mockCtx();
 		await runCookiesSubcommand("remove sid --confirm", ctx, profile);
 		const msg = lastNotify(ctx);
-		expect(msg).toContain(`Removed 1 cookie(s) named 'sid' for profile '${profile}'`);
+		expect(msg).toContain(
+			`Removed 1 cookie(s) named 'sid' for profile '${profile}'`,
+		);
 		expect(msg).toContain("1 saved cookie(s) removed from disk");
 		expect(msg).toContain("Names: sid");
 		// The subset survived; localStorage is untouched by the filtered write.
@@ -1616,7 +1733,9 @@ describe("/web cookies remove", () => {
 		]);
 		await pending;
 		expect(lastNotify(ctx)).toContain("Removed 1 cookie(s) for profile");
-		const names = readState(profile).cookies.map((c) => `${c.name}@${c.domain}`);
+		const names = readState(profile).cookies.map(
+			(c) => `${c.name}@${c.domain}`,
+		);
 		expect(names).toEqual(["sid@example.com", "other@example.com"]);
 	});
 
@@ -1626,7 +1745,9 @@ describe("/web cookies remove", () => {
 		const { ctx, captured } = pickerCtx();
 		const pending = runCookiesSubcommand("remove", ctx, profile);
 		await vi.waitFor(() => expect(ctx.ui.custom).toHaveBeenCalled());
-		captured.done([cookieKey({ name: "sid", domain: "example.com", path: "/" })]);
+		captured.done([
+			cookieKey({ name: "sid", domain: "example.com", path: "/" }),
+		]);
 		await pending;
 		expect(lastNotify(ctx)).toContain("Removed 1 cookie(s) for profile");
 		expect(readState(profile).cookies.map((c) => c.name)).toEqual(["other"]);
@@ -1669,7 +1790,9 @@ describe("/web cookies remove", () => {
 		const pending = runCookiesSubcommand("remove", pickCtx, "none");
 		await vi.waitFor(() => expect(pickCtx.ui.custom).toHaveBeenCalled());
 		// The mock jar's fixed cookie: name 'mock' on .example.com.
-		captured.done([cookieKey({ name: "mock", domain: ".example.com", path: "/" })]);
+		captured.done([
+			cookieKey({ name: "mock", domain: ".example.com", path: "/" }),
+		]);
 		await pending;
 		expect(live.calls.get("clearCookies")).toEqual([
 			[ownTid(), { name: "mock", domain: ".example.com", path: "/" }],
@@ -1677,7 +1800,9 @@ describe("/web cookies remove", () => {
 			[ownTid(), { name: "mock", domain: ".example.com", path: "/" }],
 		]);
 		const pickMsg = lastNotify(pickCtx);
-		expect(pickMsg).toContain("Removed 1 cookie(s) from the live session's jar");
+		expect(pickMsg).toContain(
+			"Removed 1 cookie(s) from the live session's jar",
+		);
 		expect(pickMsg).toContain("profile 'none' — nothing is persisted");
 	});
 
@@ -1693,7 +1818,9 @@ describe("/web cookies remove", () => {
 
 	it("the corrupt preflight refuses before any jar is touched and names the repair remedy", async () => {
 		const profile = uniqueName("work");
-		mkdirSync(join(process.env.PI_PORTAL_PROFILE_DIR!, profile), { recursive: true });
+		mkdirSync(join(process.env.PI_PORTAL_PROFILE_DIR!, profile), {
+			recursive: true,
+		});
 		writeFileSync(profileFilePath(profile), "{not json");
 		const live = addLiveSession(profile);
 		const ctx = mockCtx();
@@ -1715,7 +1842,10 @@ describe("/web cookies remove", () => {
 			{ name: "sid", value: "secret-value", domain: ".example.com", path: "/" },
 			jarCookie("other"),
 		];
-		saveCookies(profile, [savedCookie("sid", ".example.com"), savedCookie("other")]);
+		saveCookies(profile, [
+			savedCookie("sid", ".example.com"),
+			savedCookie("other"),
+		]);
 		const ctx = mockCtx();
 		await runCookiesSubcommand("remove sid --confirm", ctx, profile);
 		// The fan-out call is the exact triple, never a whole-jar or
@@ -1724,7 +1854,9 @@ describe("/web cookies remove", () => {
 			[ownTid(), { name: "sid", domain: ".example.com", path: "/" }],
 		]);
 		const msg = lastNotify(ctx);
-		expect(msg).toContain(`Removed 1 cookie(s) named 'sid' for profile '${profile}'`);
+		expect(msg).toContain(
+			`Removed 1 cookie(s) named 'sid' for profile '${profile}'`,
+		);
 		expect(msg).toContain("Removed 1 matched cookie(s) from the live jar.");
 		expect(msg).toContain("1 saved cookie(s) removed from disk");
 		// Names may appear; values never do.
@@ -1744,10 +1876,14 @@ describe("/web cookies remove", () => {
 		await runCookiesSubcommand("remove sid --confirm", ctx, profile);
 		const msg = lastNotify(ctx);
 		// Headline = own view (1 jar) + other sessions (1 swept).
-		expect(msg).toContain(`Removed 2 cookie(s) named 'sid' for profile '${profile}'`);
+		expect(msg).toContain(
+			`Removed 2 cookie(s) named 'sid' for profile '${profile}'`,
+		);
 		expect(msg).toContain("Removed 1 matched cookie(s) from the live jar.");
 		expect(msg).toContain("1 saved cookie(s) removed from disk");
-		expect(msg).toContain("Session browser-foreign: removed 1 matched cookie(s).");
+		expect(msg).toContain(
+			"Session browser-foreign: removed 1 matched cookie(s).",
+		);
 		expect(foreign.calls.get("clearCookies")).toEqual([
 			["browser-foreign", { name: "sid", domain: "example.com", path: "/" }],
 		]);
@@ -1775,7 +1911,9 @@ describe("/web cookies remove", () => {
 		await runCookiesSubcommand("remove sid --confirm", ctx, profile);
 		const msg = lastNotify(ctx);
 		// The disk write is the whole truth — headline and detail agree.
-		expect(msg).toContain(`Removed 1 cookie(s) named 'sid' for profile '${profile}'`);
+		expect(msg).toContain(
+			`Removed 1 cookie(s) named 'sid' for profile '${profile}'`,
+		);
 		expect(msg).toContain("1 saved cookie(s) removed from disk");
 		expect(msg).not.toContain("No matching cookies were removed");
 	});
@@ -1789,7 +1927,9 @@ describe("/web cookies remove", () => {
 		const ctx = mockCtx();
 		await runCookiesSubcommand("remove sid --confirm", ctx, profile);
 		const msg = lastNotify(ctx);
-		expect(msg).toContain(`Removed 1 cookie(s) named 'sid' for profile '${profile}'`);
+		expect(msg).toContain(
+			`Removed 1 cookie(s) named 'sid' for profile '${profile}'`,
+		);
 		expect(msg).not.toContain("removed 0 matched cookie(s)");
 		expect(msg).not.toContain("browser-foreign: removed");
 	});
@@ -1798,14 +1938,19 @@ describe("/web cookies remove", () => {
 		const profile = uniqueName("work");
 		addLiveSession(uniqueName("other")); // own session, off the target
 		const foreign = addLiveSession(profile, "browser-foreign");
-		foreign.cookieResult.cookies = [jarCookie("sid", "a.com"), jarCookie("sid", "b.com")];
+		foreign.cookieResult.cookies = [
+			jarCookie("sid", "a.com"),
+			jarCookie("sid", "b.com"),
+		];
 		let clearCalls = 0;
-		foreign.clearCookies = vi.fn(
-			async (): Promise<ResultBase> => ({ success: ++clearCalls !== 2 }),
-		);
+		foreign.clearCookies = vi.fn(async (): Promise<ResultBase> => ({
+			success: ++clearCalls !== 2,
+		}));
 		const ctx = mockCtx();
 		await runCookiesSubcommand("remove sid --confirm", ctx, profile);
-		const calls = ctx.ui.notify.mock.calls as unknown as Array<[string, string]>;
+		const calls = ctx.ui.notify.mock.calls as unknown as Array<
+			[string, string]
+		>;
 		const [msg, severity] = calls[calls.length - 1]!;
 		expect(severity).toBe("warning");
 		expect(msg).toContain(
@@ -1866,7 +2011,9 @@ describe("/web cookies remove", () => {
 		const ctx = mockCtx();
 		await runCookiesSubcommand("remove sid --confirm", ctx, profile);
 		const msg = lastNotify(ctx);
-		expect(msg).toContain(`Removed 1 cookie(s) named 'sid' for profile '${profile}'`);
+		expect(msg).toContain(
+			`Removed 1 cookie(s) named 'sid' for profile '${profile}'`,
+		);
 		expect(msg).toContain("1 saved cookie(s) removed from disk");
 		// No live-jar line — the dead session's jar supplied nothing.
 		expect(msg).not.toContain("from the live jar");
@@ -1876,9 +2023,13 @@ describe("/web cookies remove", () => {
 	it("the no-argument form refuses with the usage line in non-TUI modes", async () => {
 		const ctx = mockCtx({ mode: "rpc" });
 		await runCookiesSubcommand("remove", ctx, undefined);
-		expect(lastNotify(ctx)).toContain("Usage: /web cookies remove <name> [--confirm]");
+		expect(lastNotify(ctx)).toContain(
+			"Usage: /web cookies remove <name> [--confirm]",
+		);
 		await runCookiesSubcommand("remove --confirm", ctx, undefined);
-		expect(lastNotify(ctx)).toContain("Usage: /web cookies remove <name> [--confirm]");
+		expect(lastNotify(ctx)).toContain(
+			"Usage: /web cookies remove <name> [--confirm]",
+		);
 	});
 });
 
@@ -1894,7 +2045,9 @@ describe("/web cookies forget", () => {
 		const ctx = mockCtx();
 		await runCookiesSubcommand("forget example.com --confirm", ctx, profile);
 		const msg = lastNotify(ctx);
-		expect(msg).toContain(`Removed 2 cookie(s) with domain 'example.com' for profile '${profile}'`);
+		expect(msg).toContain(
+			`Removed 2 cookie(s) with domain 'example.com' for profile '${profile}'`,
+		);
 		expect(readState(profile).cookies.map((c) => c.name)).toEqual(["c", "d"]);
 	});
 
@@ -1903,7 +2056,9 @@ describe("/web cookies forget", () => {
 		saveCookies(profile, [savedCookie("a", ".example.com")]);
 		const ctx = mockCtx();
 		await runCookiesSubcommand("forget .example.com --confirm", ctx, profile);
-		expect(lastNotify(ctx)).toContain("Removed 1 cookie(s) with domain 'example.com'");
+		expect(lastNotify(ctx)).toContain(
+			"Removed 1 cookie(s) with domain 'example.com'",
+		);
 		expect(readState(profile).cookies).toHaveLength(0);
 	});
 
@@ -1951,7 +2106,9 @@ describe("/web cookies forget", () => {
 		]);
 		const msg = lastNotify(ctx);
 		// Headline = own view (2 jar) + other sessions (1 swept).
-		expect(msg).toContain(`Removed 3 cookie(s) with domain 'example.com' for profile '${profile}'`);
+		expect(msg).toContain(
+			`Removed 3 cookie(s) with domain 'example.com' for profile '${profile}'`,
+		);
 		expect(msg).toContain("Removed 2 matched cookie(s) from the live jar.");
 		expect(msg).toContain("2 saved cookie(s) removed from disk");
 		expect(readState(profile).cookies.map((c) => c.name)).toEqual(["s3"]);
@@ -1965,9 +2122,9 @@ describe("/web cookies forget", () => {
 			jarCookie("b", "example.com", "/sub"),
 		];
 		let clearCalls = 0;
-		live.clearCookies = vi.fn(
-			async (): Promise<ResultBase> => ({ success: ++clearCalls !== 2 }),
-		);
+		live.clearCookies = vi.fn(async (): Promise<ResultBase> => ({
+			success: ++clearCalls !== 2,
+		}));
 		saveCookies(profile, [savedCookie("sid", "example.com")]);
 		const ctx = mockCtx();
 		await runCookiesSubcommand("forget example.com --confirm", ctx, profile);
@@ -1990,9 +2147,9 @@ describe("/web cookies forget", () => {
 			jarCookie("b", "example.com", "/sub"),
 		];
 		let clearCalls = 0;
-		live.clearCookies = vi.fn(
-			async (): Promise<ResultBase> => ({ success: ++clearCalls !== 2 }),
-		);
+		live.clearCookies = vi.fn(async (): Promise<ResultBase> => ({
+			success: ++clearCalls !== 2,
+		}));
 		withProbe(
 			live,
 			(() => {
@@ -2015,7 +2172,9 @@ describe("/web cookies forget", () => {
 	it("the no-argument form refuses with the usage line in non-TUI modes", async () => {
 		const ctx = mockCtx({ mode: "rpc" });
 		await runCookiesSubcommand("forget", ctx, undefined);
-		expect(lastNotify(ctx)).toContain("Usage: /web cookies forget <domain> [--confirm]");
+		expect(lastNotify(ctx)).toContain(
+			"Usage: /web cookies forget <domain> [--confirm]",
+		);
 	});
 
 	it("the no-argument form opens the domain picker in the TUI and forgets the checked domains dot-blind", async () => {

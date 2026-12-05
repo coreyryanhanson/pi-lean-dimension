@@ -33,8 +33,7 @@ export const VALIDATE_JS: string =
  * Probe expression: returns `true` once the MiniWoB task is ready
  * (`WOB_TASK_READY` exists and is truthy).
  */
-export const READY_PROBE_JS: string =
-	`typeof WOB_TASK_READY !== 'undefined' && WOB_TASK_READY`;
+export const READY_PROBE_JS: string = `typeof WOB_TASK_READY !== 'undefined' && WOB_TASK_READY`;
 
 /**
  * Read the current task utterance (goal text) from the MiniWoB core.

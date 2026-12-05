@@ -76,7 +76,10 @@ export async function readPasteSource(
 	return { ok: true, text: restored.text, label: "the pasted text" };
 }
 
-export function readFileSource(arg: string, ctx: ExtensionContext): CookieSource {
+export function readFileSource(
+	arg: string,
+	ctx: ExtensionContext,
+): CookieSource {
 	const filePath = resolveInputPath(arg, ctx.cwd);
 	// Bounded by stat before read — a multi-GB export must not be slurped
 	// and a FIFO/char device must not block readFileSync forever.

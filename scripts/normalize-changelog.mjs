@@ -36,7 +36,7 @@ export const SECTION_ORDER = [
 	"Deprecated",
 	"Removed",
 	"Fixed",
-	"Security"
+	"Security",
 ];
 const SECTION_RANK = new Map(SECTION_ORDER.map((name, i) => [name, i]));
 const VERSION_HEADING = /^## \[(?:Unreleased|\d+\.\d+\.\d+)\]/;
@@ -200,7 +200,7 @@ export function normalizeSections(src) {
 		// reorder only when every section heading is a known name
 		if (merged.every((m) => SECTION_RANK.has(m[0]))) {
 			reordered = [...merged].sort(
-				(a, b) => SECTION_RANK.get(a[0]) - SECTION_RANK.get(b[0])
+				(a, b) => SECTION_RANK.get(a[0]) - SECTION_RANK.get(b[0]),
 			);
 		}
 		if (reordered.map((m) => m[0]).join() !== merged.map((m) => m[0]).join()) {
@@ -228,7 +228,7 @@ export function normalizeSections(src) {
 			lines
 				.filter((l) => l.trim() && !l.startsWith("#"))
 				.map((l) => l.replaceAll(" ", ""))
-				.sort()
+				.sort(),
 		);
 	if (inventory(src) !== inventory(out)) {
 		throw new Error("section normalization would change content, refusing");

@@ -124,20 +124,14 @@ describe("paginate post-response transform hookpoint", () => {
 		}));
 		const { op, guide } = setupGuides(true);
 
-		const result = await paginate(
-			guide.apiHost,
-			op,
-			{},
-			guide,
-			{
-				...OPTS,
-				transformFn: (item) => {
-					const it = item as { id: number };
-					return { ...it, t: true };
-				},
-				dirName: "fixture.test",
+		const result = await paginate(guide.apiHost, op, {}, guide, {
+			...OPTS,
+			transformFn: (item) => {
+				const it = item as { id: number };
+				return { ...it, t: true };
 			},
-		);
+			dirName: "fixture.test",
+		});
 
 		expect(result.items).toHaveLength(5);
 		expect(result.items.every((i) => (i as { t: boolean }).t === true)).toBe(
@@ -158,21 +152,15 @@ describe("paginate post-response transform hookpoint", () => {
 		}));
 		const { op, guide } = setupGuides(true);
 
-		const result = await paginate(
-			guide.apiHost,
-			op,
-			{},
-			guide,
-			{
-				...OPTS,
-				transformFn: (item) => {
-					const it = item as { id: number };
-					if (it.id === 3) throw new Error("boom3");
-					return { ...it, t: true };
-				},
-				dirName: "fixture.test",
+		const result = await paginate(guide.apiHost, op, {}, guide, {
+			...OPTS,
+			transformFn: (item) => {
+				const it = item as { id: number };
+				if (it.id === 3) throw new Error("boom3");
+				return { ...it, t: true };
 			},
-		);
+			dirName: "fixture.test",
+		});
 
 		// The failing item (raw) is in failedItems; the rest are transformed.
 		expect(result.items).toHaveLength(4);
@@ -194,19 +182,13 @@ describe("paginate post-response transform hookpoint", () => {
 		}));
 		const { op, guide } = setupGuides(true);
 
-		const result = await paginate(
-			guide.apiHost,
-			op,
-			{},
-			guide,
-			{
-				...OPTS,
-				transformFn: () => {
-					throw new Error("always");
-				},
-				dirName: "fixture.test",
+		const result = await paginate(guide.apiHost, op, {}, guide, {
+			...OPTS,
+			transformFn: () => {
+				throw new Error("always");
 			},
-		);
+			dirName: "fixture.test",
+		});
 
 		expect(result.items).toHaveLength(0);
 		expect(result.failedItems).toEqual([
@@ -230,17 +212,11 @@ describe("paginate post-response transform hookpoint", () => {
 		}));
 		const { op, guide } = setupGuides(true);
 
-		const result = await paginate(
-			guide.apiHost,
-			op,
-			{},
-			guide,
-			{
-				...OPTS,
-				transformFn: (item) => item,
-				dirName: "fixture.test",
-			},
-		);
+		const result = await paginate(guide.apiHost, op, {}, guide, {
+			...OPTS,
+			transformFn: (item) => item,
+			dirName: "fixture.test",
+		});
 
 		expect(result.items).toHaveLength(0);
 		expect("failedItems" in result).toBe(false);
@@ -259,21 +235,15 @@ describe("paginate post-response transform hookpoint", () => {
 		}));
 		const { op, guide } = setupGuides(true, 3);
 
-		const result = await paginate(
-			guide.apiHost,
-			op,
-			{},
-			guide,
-			{
-				...OPTS,
-				transformFn: (item) => {
-					const it = item as { id: number };
-					if (it.id === 1 || it.id === 2) throw new Error("boom");
-					return { ...it, t: true };
-				},
-				dirName: "fixture.test",
+		const result = await paginate(guide.apiHost, op, {}, guide, {
+			...OPTS,
+			transformFn: (item) => {
+				const it = item as { id: number };
+				if (it.id === 1 || it.id === 2) throw new Error("boom");
+				return { ...it, t: true };
 			},
-		);
+			dirName: "fixture.test",
+		});
 
 		// Ceiling (3) caps the total raw items processed, failures included.
 		expect(result.totalFetched).toBe(3);

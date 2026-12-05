@@ -651,7 +651,9 @@ export function runContractTests(
 			_it("accepts optional urls filter", async () => {
 				await plugin.navigate("https://example.com/", TASK_ID, 30_000);
 
-				const result = await plugin.getCookies(TASK_ID, ["https://example.com"]);
+				const result = await plugin.getCookies(TASK_ID, [
+					"https://example.com",
+				]);
 
 				expect(result).toBeDefined();
 				expect(typeof result.success).toBe("boolean");
@@ -740,34 +742,42 @@ export function runContractTests(
 				});
 
 			if (realBrowser)
-				_it("domain filter is dot-exact — host and subdomain cookies survive", async () => {
-					// The curated `forget` fan-out sends one exact-triple
-					// clearCookies call per match; a dot-blind engine filter
-					// would delete the parent domain's and subdomains' cookies
-					// from the same jar.
-					await plugin.navigate("https://example.com/", TASK_ID, 30_000);
+				_it(
+					"domain filter is dot-exact — host and subdomain cookies survive",
+					async () => {
+						// The curated `forget` fan-out sends one exact-triple
+						// clearCookies call per match; a dot-blind engine filter
+						// would delete the parent domain's and subdomains' cookies
+						// from the same jar.
+						await plugin.navigate("https://example.com/", TASK_ID, 30_000);
 
-					const addResult = await plugin.addCookies(TASK_ID, [
-						{ name: "dot", value: "1", domain: ".example.com", path: "/" },
-						{ name: "dot", value: "2", domain: "example.com", path: "/" },
-						{ name: "dot", value: "3", domain: ".api.example.com", path: "/" },
-					]);
-					expect(addResult.success).toBe(true);
+						const addResult = await plugin.addCookies(TASK_ID, [
+							{ name: "dot", value: "1", domain: ".example.com", path: "/" },
+							{ name: "dot", value: "2", domain: "example.com", path: "/" },
+							{
+								name: "dot",
+								value: "3",
+								domain: ".api.example.com",
+								path: "/",
+							},
+						]);
+						expect(addResult.success).toBe(true);
 
-					const clearResult = await plugin.clearCookies(TASK_ID, {
-						name: "dot",
-						domain: ".example.com",
-						path: "/",
-					});
-					expect(clearResult.success).toBe(true);
+						const clearResult = await plugin.clearCookies(TASK_ID, {
+							name: "dot",
+							domain: ".example.com",
+							path: "/",
+						});
+						expect(clearResult.success).toBe(true);
 
-					const listResult = await plugin.getCookies(TASK_ID);
-					expect(listResult.success).toBe(true);
-					const domains = (listResult.cookies ?? []).map((c) => c.domain);
-					expect(domains).not.toContain(".example.com");
-					expect(domains).toContain("example.com");
-					expect(domains).toContain(".api.example.com");
-				});
+						const listResult = await plugin.getCookies(TASK_ID);
+						expect(listResult.success).toBe(true);
+						const domains = (listResult.cookies ?? []).map((c) => c.domain);
+						expect(domains).not.toContain(".example.com");
+						expect(domains).toContain("example.com");
+						expect(domains).toContain(".api.example.com");
+					},
+				);
 		});
 
 		// ─── Cleanup ────────────────────────────────────────
@@ -791,16 +801,19 @@ export function runContractTests(
 				expect(plugin.hasLiveContext("no-such-task")).toBe(false);
 			});
 
-			_it("is true after a successful navigate, false after cleanup", async () => {
-				const nav = await plugin.navigate(
-					"https://example.com/",
-					TASK_ID,
-					30_000,
-				);
-				if (nav.success) expect(plugin.hasLiveContext(TASK_ID)).toBe(true);
-				await plugin.cleanup(TASK_ID);
-				expect(plugin.hasLiveContext(TASK_ID)).toBe(false);
-			});
+			_it(
+				"is true after a successful navigate, false after cleanup",
+				async () => {
+					const nav = await plugin.navigate(
+						"https://example.com/",
+						TASK_ID,
+						30_000,
+					);
+					if (nav.success) expect(plugin.hasLiveContext(TASK_ID)).toBe(true);
+					await plugin.cleanup(TASK_ID);
+					expect(plugin.hasLiveContext(TASK_ID)).toBe(false);
+				},
+			);
 		});
 
 		// ─── CleanupAll ──────────────────────────────────────
@@ -853,21 +866,28 @@ export function runContractTests(
 				expect(result.url).toContain("/simple");
 			});
 
-			_it("returns a snapshot with @e refs for interactive elements", async () => {
+			_it(
+				"returns a snapshot with @e refs for interactive elements",
+				async () => {
+					const result = await plugin.navigate(
+						`${server.url}/interactive`,
+						TASK_ID,
+						navigateTimeout,
+					);
+
+					expect(result.success).toBe(true);
+					expect(result.snapshot).toBeTruthy();
+					// Interactive page should have at least some elements
+					expect(result.elementCount).toBeGreaterThan(0);
+				},
+			);
+
+			_it("follows redirects", async () => {
 				const result = await plugin.navigate(
-					`${server.url}/interactive`,
+					server.url,
 					TASK_ID,
 					navigateTimeout,
 				);
-
-				expect(result.success).toBe(true);
-				expect(result.snapshot).toBeTruthy();
-				// Interactive page should have at least some elements
-				expect(result.elementCount).toBeGreaterThan(0);
-			});
-
-			_it("follows redirects", async () => {
-				const result = await plugin.navigate(server.url, TASK_ID, navigateTimeout);
 
 				expect(result.success).toBe(true);
 				expect(result.url).toContain("/simple");
@@ -930,7 +950,11 @@ export function runContractTests(
 		it.runIf(navigationSettle)(
 			"clicks a link with delayed navigation and returns consistent URL/snapshot",
 			async () => {
-				await plugin.navigate(`${server.url}/slow-nav`, TASK_ID, navigateTimeout);
+				await plugin.navigate(
+					`${server.url}/slow-nav`,
+					TASK_ID,
+					navigateTimeout,
+				);
 
 				const snap = await plugin.snapshot(TASK_ID);
 				expect(snap.success).toBe(true);
@@ -1009,7 +1033,9 @@ export function runContractTests(
 				const snap = await plugin.snapshot(TASK_ID);
 				expect(snap.success).toBe(true);
 
-				const linkMatch = snap.snapshot.match(/@(e\d+)\b.*?link.*?Go to Page B/);
+				const linkMatch = snap.snapshot.match(
+					/@(e\d+)\b.*?link.*?Go to Page B/,
+				);
 				expect(linkMatch).toBeTruthy();
 				if (!linkMatch) return;
 
@@ -1052,7 +1078,9 @@ export function runContractTests(
 				const result = await plugin.screenshot(TASK_ID);
 
 				expect(result.success).toBe(true);
-				expect(result.dataUri).toMatch(/^data:image\/jpeg;base64,[A-Za-z0-9+/=]+$/);
+				expect(result.dataUri).toMatch(
+					/^data:image\/jpeg;base64,[A-Za-z0-9+/=]+$/,
+				);
 				// Should have reasonable base64 length (at least a few KB)
 				const base64 = result.dataUri.split(",")[1]!;
 				expect(base64.length).toBeGreaterThan(100);
@@ -1063,7 +1091,11 @@ export function runContractTests(
 
 		describe("console — real capture", () => {
 			_it("captures console messages from the page", async () => {
-				await plugin.navigate(`${server.url}/console`, TASK_ID, navigateTimeout);
+				await plugin.navigate(
+					`${server.url}/console`,
+					TASK_ID,
+					navigateTimeout,
+				);
 
 				const result = await plugin.getConsoleMessages(TASK_ID);
 
@@ -1071,13 +1103,17 @@ export function runContractTests(
 				expect(result.messages.length).toBeGreaterThan(0);
 
 				const texts = result.messages.map((m: { text: string }) => m.text);
-				expect(texts.some((t: string) => t.includes("hello from console"))).toBe(
-					true,
-				);
+				expect(
+					texts.some((t: string) => t.includes("hello from console")),
+				).toBe(true);
 			});
 
 			_it("clears console messages", async () => {
-				await plugin.navigate(`${server.url}/console`, TASK_ID, navigateTimeout);
+				await plugin.navigate(
+					`${server.url}/console`,
+					TASK_ID,
+					navigateTimeout,
+				);
 
 				await plugin.clearConsole(TASK_ID);
 
@@ -1151,7 +1187,11 @@ export function runContractTests(
 
 				await plugin.navigate(`${server.url}/simple`, TASK_A, navigateTimeout);
 
-				await plugin.navigate(`${server.url}/interactive`, TASK_B, navigateTimeout);
+				await plugin.navigate(
+					`${server.url}/interactive`,
+					TASK_B,
+					navigateTimeout,
+				);
 
 				// Each session should have its own snapshot
 				const snapA = await plugin.snapshot(TASK_A);

@@ -52,7 +52,9 @@ describe("all bundled guides parse correctly", () => {
 			expect(result.guide.operations.length).toBeGreaterThan(0);
 
 			// Auth: the corpus ships `none`, `static-key`, and `oauth2` guides.
-			expect(["none", "static-key", "oauth2"]).toContain(result.guide.auth.kind);
+			expect(["none", "static-key", "oauth2"]).toContain(
+				result.guide.auth.kind,
+			);
 			const auth = result.guide.auth;
 			if (auth.kind === "static-key") {
 				// A keyed guide must declare a non-empty reference shape: header

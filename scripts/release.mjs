@@ -44,7 +44,7 @@ function run(cmd, options = {}) {
 			stdio: options.silent ? "pipe" : "inherit",
 			...options,
 		});
-	} catch (_e) {
+	} catch {
 		if (!options.ignoreError) {
 			console.error(`Command failed: ${cmd}`);
 			process.exit(1);

@@ -239,7 +239,9 @@ describe("api-store", () => {
 		expect(tokens.slots).toEqual([]);
 		expect(tokens.unclaimed).toHaveLength(1);
 		expect(tokens.unclaimed[0]!.grant).toBe("client_credentials");
-		expect(tokens.unclaimed[0]!.tokenUrl).toBe("https://gitlab.com/oauth/token");
+		expect(tokens.unclaimed[0]!.tokenUrl).toBe(
+			"https://gitlab.com/oauth/token",
+		);
 		const text = contentText(res);
 		expect(text).toContain("no token minted");
 	});

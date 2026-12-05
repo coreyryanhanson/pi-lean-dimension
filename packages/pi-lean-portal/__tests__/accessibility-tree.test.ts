@@ -151,7 +151,9 @@ describe("parseSnapshot — occurrenceIndex", () => {
 describe("parseSnapshot — duplicate occurrences", () => {
 	it("assigns occurrenceIndex 0,1,2 for three identical links", () => {
 		const result = parseSnapshot(
-			['- link "Promoted"', '- link "Promoted"', '- link "Promoted"'].join("\n"),
+			['- link "Promoted"', '- link "Promoted"', '- link "Promoted"'].join(
+				"\n",
+			),
 		);
 		expect(result.count).toBe(3);
 		const els = allElements(result);
@@ -201,7 +203,9 @@ describe("parseSnapshot — duplicate occurrences", () => {
 	it("only counts interactive roles for occurrence tracking", () => {
 		// Informational roles like "paragraph" don't get @e refs
 		const result = parseSnapshot(
-			['- paragraph "text"', '- link "Promoted"', '- link "Promoted"'].join("\n"),
+			['- paragraph "text"', '- link "Promoted"', '- link "Promoted"'].join(
+				"\n",
+			),
 		);
 		expect(result.count).toBe(2);
 		expect(result.elements.get("e1")!.occurrenceIndex).toBe(0);

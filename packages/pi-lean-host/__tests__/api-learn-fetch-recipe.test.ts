@@ -111,7 +111,13 @@ function callLearn(
 	if (dir !== undefined) p.dir = dir;
 	if (extra?.new !== undefined) p.new = extra.new;
 	if (extra?.guide !== undefined) p.guide = extra.guide;
-	return apiLearnTool.execute("test", p, undefined, undefined, undefined as any);
+	return apiLearnTool.execute(
+		"test",
+		p,
+		undefined,
+		undefined,
+		undefined as any,
+	);
 }
 
 describe("api-learn fetch-recipe", () => {
@@ -131,7 +137,9 @@ describe("api-learn fetch-recipe", () => {
 		expect(draft).toContain("<base url>");
 		expect(draft).toContain("<short>");
 		expect(draft).toContain("<emoji>");
-		expect(draft).not.toMatch(/apidatos|boe\.es|BOE|searchDiary|listConsolidada/);
+		expect(draft).not.toMatch(
+			/apidatos|boe\.es|BOE|searchDiary|listConsolidada/,
+		);
 		// The prose-body (agent-instructions) ability is surfaced, not lost.
 		expect(draft).toContain("agent-instruction prose");
 		expect(draft).toContain("the closing ---");
@@ -263,7 +271,10 @@ describe("api-learn entry-point split", () => {
 describe("api-learn save path (dir)", () => {
 	it("save from dir → validates-then-writes guide.md with schemaVersion stamp", async () => {
 		const text = contentText(
-			await saveRecipe("save.example", recipe("save.example", "Save", "getSave")),
+			await saveRecipe(
+				"save.example",
+				recipe("save.example", "Save", "getSave"),
+			),
 		);
 		expect(text).toContain("Guide saved");
 		const saved = readFileSync(join(tmpGuidesDir, "save", "guide.md"), "utf-8");

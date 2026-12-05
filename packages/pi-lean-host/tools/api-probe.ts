@@ -313,7 +313,9 @@ function flatToStaticKeyAuth(
 		};
 	}
 	const secretQueryRefs: Record<string, SecretRef> = {};
-	for (const [param, secretName] of Object.entries(auth.secretQueryRefs ?? {})) {
+	for (const [param, secretName] of Object.entries(
+		auth.secretQueryRefs ?? {},
+	)) {
 		secretQueryRefs[param] = { secret: secretName };
 	}
 	const secretPathRefs: Record<string, SecretRef> = {};
@@ -450,7 +452,8 @@ async function resolveProbeAuth(
 				if (bearer) {
 					tokenHeader["authorization"] = bearer;
 					rawTokenValue = result.secretValues[0] ?? "";
-				} else tokenNote = "oauth2 mint succeeded but produced no bearer header";
+				} else
+					tokenNote = "oauth2 mint succeeded but produced no bearer header";
 			} catch (e) {
 				tokenNote = e instanceof Error ? e.message : "oauth2 mint failed";
 			}
@@ -488,7 +491,9 @@ async function resolveProbeAuth(
 		hasAuthBlock: true,
 		headers,
 		queryParams: queryRes.queryParams,
-		secretHeaderNames: new Set(Object.keys(headers).map((h) => h.toLowerCase())),
+		secretHeaderNames: new Set(
+			Object.keys(headers).map((h) => h.toLowerCase()),
+		),
 		secretQueryParamNames: new Set(Object.keys(queryRes.queryParams)),
 		pathSecretParams: pathRes.values,
 		pathSecretNames: Object.fromEntries(
@@ -700,7 +705,8 @@ async function fetchOne(
 								// Redaction closure (not raw values): keeps the
 								// transport's option surface value-agnostic; used
 								// on cross-domain redirect hops.
-								redactPathSecret: (u: string) => redactSecretPathValues(u, pathValues),
+								redactPathSecret: (u: string) =>
+									redactSecretPathValues(u, pathValues),
 							}
 						: {}),
 				}
@@ -881,7 +887,8 @@ export function emitDraft(
 			"    # unverified — pagination params are guessed from response keys; confirm the API accepts them",
 		);
 		const markers = shape.paginationMarkers;
-		const isPageStyle = markers.includes("page") || markers.includes("per_page");
+		const isPageStyle =
+			markers.includes("page") || markers.includes("per_page");
 		const style = isPageStyle ? "page" : "offset-limit";
 		// `start` marker ⇒ 1-based row offset (CMC, GBIF) — emit base: 1 so the
 		// first page starts at 1, not the 0 default. `offset` ⇒ 0-based, no base.
@@ -1024,14 +1031,18 @@ export const apiProbeTool = defineTool({
 			Type.Object(
 				{
 					secretRefs: Type.Optional(Type.Record(Type.String(), Type.String())),
-					secretQueryRefs: Type.Optional(Type.Record(Type.String(), Type.String())),
+					secretQueryRefs: Type.Optional(
+						Type.Record(Type.String(), Type.String()),
+					),
 					secretPathRefs: Type.Optional(
 						Type.Record(Type.String(), Type.String(), {
 							description:
 								"Path token → secret name for token-in-path APIs (e.g. {token: 'bot_token'} for /bot{token}/getMe). The store value fills {token}; agent-supplied values for the name are dropped and the token is redacted from surfaced URLs.",
 						}),
 					),
-					headerPrefixes: Type.Optional(Type.Record(Type.String(), Type.String())),
+					headerPrefixes: Type.Optional(
+						Type.Record(Type.String(), Type.String()),
+					),
 					useTokenStore: Type.Optional(
 						Type.Boolean({
 							description:
@@ -1040,7 +1051,10 @@ export const apiProbeTool = defineTool({
 					),
 					grant: Type.Optional(
 						Type.Union(
-							[Type.Literal("client_credentials"), Type.Literal("authorization_code")],
+							[
+								Type.Literal("client_credentials"),
+								Type.Literal("authorization_code"),
+							],
 							{
 								description:
 									"The token slot's grant — token slots are keyed (domain, grant, tokenUrl). Required with useTokenStore; the mint arm always uses client_credentials.",
@@ -1061,7 +1075,8 @@ export const apiProbeTool = defineTool({
 					),
 					clientSecret: Type.Optional(
 						Type.String({
-							description: "Mint-on-demand: secrets-store NAME of the client secret.",
+							description:
+								"Mint-on-demand: secrets-store NAME of the client secret.",
 						}),
 					),
 					scopes: Type.Optional(
@@ -1203,7 +1218,8 @@ export function formatProbeResult(r: ProbeResult): string {
 		lines.push(`  shape: ${s.topLevel}`);
 		if (s.keys.length > 0) lines.push(`  keys: ${s.keys.join(", ")}`);
 		lines.push(`  via: ${s.suggestedVia}`);
-		if (s.suggestedItemsPath) lines.push(`  itemsPath: ${s.suggestedItemsPath}`);
+		if (s.suggestedItemsPath)
+			lines.push(`  itemsPath: ${s.suggestedItemsPath}`);
 		if (s.arrayLen > 0) lines.push(`  arrayLen: ${s.arrayLen}`);
 		if (s.paginationMarkers.length > 0)
 			lines.push(`  pagination markers: ${s.paginationMarkers.join(", ")}`);

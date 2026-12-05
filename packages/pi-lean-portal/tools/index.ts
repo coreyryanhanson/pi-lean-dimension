@@ -6,8 +6,8 @@
  */
 
 export {
- browserNavigateTool,
- strategyDescription,
+	browserNavigateTool,
+	strategyDescription,
 } from "./browser-navigate.js";
 export { browserSnapshotTool } from "./browser-snapshot.js";
 export { browserClickTool } from "./browser-click.js";

@@ -302,7 +302,9 @@ function validateEntry(
 	seenNames: Set<string>,
 ): PluginConfig | null {
 	if (!raw || typeof raw !== "object" || Array.isArray(raw)) {
-		errors.push(`plugins[${index}]: Entry must be an object, got ${typeof raw}`);
+		errors.push(
+			`plugins[${index}]: Entry must be an object, got ${typeof raw}`,
+		);
 		return null;
 	}
 

@@ -1,4 +1,5 @@
 {
+	"format": { "enabled": false },
 	"rules": {
 		"no-console-except-error": { "disable": ["no-console-except-error"] },
 		"no-non-null-assertion": { "disable": ["no-non-null-assertion"] },

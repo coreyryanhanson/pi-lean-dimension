@@ -225,7 +225,8 @@ describe("oauth init — headless flags, client_credentials", () => {
 		);
 		expect(fetchMock).toHaveBeenCalledTimes(1);
 		expect(
-			readToken("ccscopes.invalid", "client_credentials", TOKEN_URL)?.accessToken,
+			readToken("ccscopes.invalid", "client_credentials", TOKEN_URL)
+				?.accessToken,
 		).toBe("SCOPED");
 	});
 });
@@ -461,16 +462,18 @@ describe("oauth init — interactive wizard", () => {
 		m.inputs.push("", TOKEN_URL, AUTHORIZE_URL, "", "");
 		// After the queue is exhausted the next input call is the paste prompt;
 		// the pending flow (written before the prompt) holds the state.
-		(m.ctx.ui.input as ReturnType<typeof vi.fn>).mockImplementation(async () => {
-			const queued = inputs.shift();
-			if (queued !== undefined) return queued;
-			const pending = readPendingFlow(
-				"wzda.invalid",
-				"authorization_code",
-				TOKEN_URL,
-			);
-			return `${REDIRECT_URI}?code=CB&state=${pending?.state}`;
-		});
+		(m.ctx.ui.input as ReturnType<typeof vi.fn>).mockImplementation(
+			async () => {
+				const queued = inputs.shift();
+				if (queued !== undefined) return queued;
+				const pending = readPendingFlow(
+					"wzda.invalid",
+					"authorization_code",
+					TOKEN_URL,
+				);
+				return `${REDIRECT_URI}?code=CB&state=${pending?.state}`;
+			},
+		);
 		await handleOauthSubcommand("init wzda.invalid", m.ctx);
 		expect(
 			readToken("wzda.invalid", "authorization_code", TOKEN_URL)?.accessToken,
@@ -495,18 +498,20 @@ describe("oauth init — interactive wizard", () => {
 		// client-secret (omit) picks.
 		m.selects.push("authorization_code", "client_id", OMIT);
 		m.inputs.push(CUSTOM, TOKEN_URL, AUTHORIZE_URL, "", "");
-		(m.ctx.ui.input as ReturnType<typeof vi.fn>).mockImplementation(async () => {
-			const queued = inputs.shift();
-			if (queued !== undefined) return queued;
-			const pending = readPendingFlow(
-				"wzdr.invalid",
-				"authorization_code",
-				TOKEN_URL,
-			);
-			// The pending record carries the wizard-typed URI (feeds the exchange).
-			expect(pending?.redirectUri).toBe(CUSTOM);
-			return `${CUSTOM}?code=CB&state=${pending?.state}`;
-		});
+		(m.ctx.ui.input as ReturnType<typeof vi.fn>).mockImplementation(
+			async () => {
+				const queued = inputs.shift();
+				if (queued !== undefined) return queued;
+				const pending = readPendingFlow(
+					"wzdr.invalid",
+					"authorization_code",
+					TOKEN_URL,
+				);
+				// The pending record carries the wizard-typed URI (feeds the exchange).
+				expect(pending?.redirectUri).toBe(CUSTOM);
+				return `${CUSTOM}?code=CB&state=${pending?.state}`;
+			},
+		);
 		await handleOauthSubcommand("init wzdr.invalid", m.ctx);
 		expect(
 			readToken("wzdr.invalid", "authorization_code", TOKEN_URL)?.accessToken,
@@ -568,10 +573,12 @@ describe("oauth init — interactive wizard", () => {
 		// the wizard's 3 selects + 5 inputs were never repeated.
 		expect(recoveryCalls).toBe(1);
 		expect(pasteCalls).toBe(2);
-		expect((m.ctx.ui.select as ReturnType<typeof vi.fn>).mock.calls).toHaveLength(
-			3,
-		);
-		expect((m.ctx.ui.input as ReturnType<typeof vi.fn>).mock.calls).toHaveLength(
+		expect(
+			(m.ctx.ui.select as ReturnType<typeof vi.fn>).mock.calls,
+		).toHaveLength(3);
+		expect(
+			(m.ctx.ui.input as ReturnType<typeof vi.fn>).mock.calls,
+		).toHaveLength(
 			8, // 5 wizard + 2 pastes + 1 recovery
 		);
 	});
@@ -587,7 +594,9 @@ describe("oauth init — interactive wizard", () => {
 		expect(
 			readPendingFlow("wzdc.invalid", "authorization_code", TOKEN_URL),
 		).toBeNull();
-		expect(readToken("wzdc.invalid", "authorization_code", TOKEN_URL)).toBeNull();
+		expect(
+			readToken("wzdc.invalid", "authorization_code", TOKEN_URL),
+		).toBeNull();
 	});
 
 	it("wizard paste cancel: after Esc at the paste and Esc at the recovery input, the wizard cancel message still prints with all seven answers intact", async () => {
@@ -614,20 +623,22 @@ describe("oauth init — interactive wizard", () => {
 		await handleOauthSubcommand("init wzdp.invalid", m.ctx);
 		// The wizard's answers were consumed before the paste — the restart
 		// lives inside the flow, so nothing was re-asked after the Esc.
-		expect((m.ctx.ui.select as ReturnType<typeof vi.fn>).mock.calls).toHaveLength(
-			3,
-		);
+		expect(
+			(m.ctx.ui.select as ReturnType<typeof vi.fn>).mock.calls,
+		).toHaveLength(3);
 		expect(inputs).toHaveLength(0);
 		expect(restarts).toBe(1);
 		// Prompt count: 5 wizard inputs + the paste + the recovery input = 7.
-		expect((m.ctx.ui.input as ReturnType<typeof vi.fn>).mock.calls).toHaveLength(
-			7,
-		);
+		expect(
+			(m.ctx.ui.input as ReturnType<typeof vi.fn>).mock.calls,
+		).toHaveLength(7);
 		expect(m.out()).toContain("Cancelled. Re-run /api oauth init wzdp.invalid");
 		expect(
 			readPendingFlow("wzdp.invalid", "authorization_code", TOKEN_URL),
 		).not.toBeNull();
-		expect(readToken("wzdp.invalid", "authorization_code", TOKEN_URL)).toBeNull();
+		expect(
+			readToken("wzdp.invalid", "authorization_code", TOKEN_URL),
+		).toBeNull();
 	});
 
 	it("wizard with no provisioned secrets aborts with the /api secrets nudge", async () => {
@@ -842,8 +853,8 @@ describe("initFlagsFromFields — authorizeParams round-trip", () => {
 		const flags = initFlagsFromFields(fields);
 		const ap = flags.find((f) => f.startsWith("--authorize-params"));
 		expect(ap).toBe("--authorize-params access_type=offline,prompt=consent");
-		expect(parseAuthorizeParamsFlag(ap!.slice("--authorize-params ".length))).toEqual(
-			fields.authorizeParams,
-		);
+		expect(
+			parseAuthorizeParamsFlag(ap!.slice("--authorize-params ".length)),
+		).toEqual(fields.authorizeParams);
 	});
 });

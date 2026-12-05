@@ -64,9 +64,8 @@ runRemoteAttachSuites({
 	name: "chromium-remote",
 	attachMode: "CDP",
 	describeLocal: localBrowserAvailable ? describe : describe.skip,
-	describeSmoke: localBrowserAvailable || EXTERNAL_ENDPOINT
-		? describe
-		: describe.skip,
+	describeSmoke:
+		localBrowserAvailable || EXTERNAL_ENDPOINT ? describe : describe.skip,
 	createPlugin,
 	getContractEndpoint: () => LOCAL_ENDPOINT,
 	// --remote-debugging-port makes the local CDP URL deterministic, so it

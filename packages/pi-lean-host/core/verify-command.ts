@@ -171,7 +171,11 @@ export async function handleVerifySubcommand(
 			const headerRes = resolveSecretHeaders(guide.auth, storeDomain);
 			const queryRes = resolveSecretQueryParams(guide.auth, storeDomain);
 			const pathRes = resolveSecretPathParams(guide.auth, storeDomain);
-			const missingRequired = missingRequiredSecrets(headerRes, queryRes, pathRes);
+			const missingRequired = missingRequiredSecrets(
+				headerRes,
+				queryRes,
+				pathRes,
+			);
 			if (missingRequired.length > 0) {
 				ctx.ui.notify(
 					`🔑 ${guide.shortName} requires a secret not yet provisioned: ` +
@@ -468,9 +472,7 @@ export function unsatisfiable(
 /** Render unsatisfiable entries exactly as the verify report shows them. */
 function renderForReport(items: Unsatisfiable[]): string[] {
 	return items.map((item) =>
-		item.kind === "group"
-			? `one of: ${item.members.join(", ")}`
-			: item.param,
+		item.kind === "group" ? `one of: ${item.members.join(", ")}` : item.param,
 	);
 }
 

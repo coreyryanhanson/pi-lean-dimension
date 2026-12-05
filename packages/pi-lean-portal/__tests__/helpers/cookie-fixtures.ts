@@ -105,8 +105,7 @@ export function withProbe(
 	plugin: MockPlugin,
 	live: boolean | (() => boolean),
 ): void {
-	plugin.hasLiveContext =
-		typeof live === "function" ? vi.fn(live) : () => live;
+	plugin.hasLiveContext = typeof live === "function" ? vi.fn(live) : () => live;
 }
 
 /** Last notify message dispatched to the mock UI. */

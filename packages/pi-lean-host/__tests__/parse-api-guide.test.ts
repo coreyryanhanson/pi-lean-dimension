@@ -638,7 +638,9 @@ body
 `;
 		const err = expectErr(raw);
 		expect(err.field).toBe("auth.requiers");
-		expect(err.expected).toContain("kind, headers, secretRefs, secretQueryRefs");
+		expect(err.expected).toContain(
+			"kind, headers, secretRefs, secretQueryRefs",
+		);
 	});
 
 	it("paginate op with no pagination → ParseError", () => {
@@ -2771,9 +2773,12 @@ describe("parseApiGuide — listStyle", () => {
 	});
 
 	it("unknown listStyle value → ParseError naming the valid values", () => {
-		const err = expectErr(listStyleGuide(LISTSTYLE_OP.replace("comma", "csv")), {
-			filename: "example.com",
-		});
+		const err = expectErr(
+			listStyleGuide(LISTSTYLE_OP.replace("comma", "csv")),
+			{
+				filename: "example.com",
+			},
+		);
 		expect(err.field).toBe("operations[0].params.labels.listStyle");
 		expect(err.expected).toContain("comma | repeat | bracket");
 	});
@@ -2886,12 +2891,17 @@ describe("parseApiGuide — listStyle", () => {
 			),
 			{ filename: "example.com" },
 		);
-		expect(guide.operations[0]!.params["labels"]!.default).toEqual(["a,b", "c"]);
+		expect(guide.operations[0]!.params["labels"]!.default).toEqual([
+			"a,b",
+			"c",
+		]);
 	});
 
 	it("unknown param-spec key → ParseError (tripwire)", () => {
 		const err = expectErr(
-			listStyleGuide(LISTSTYLE_OP.replace("listStyle: comma", "listStyl: comma")),
+			listStyleGuide(
+				LISTSTYLE_OP.replace("listStyle: comma", "listStyl: comma"),
+			),
 			{ filename: "example.com" },
 		);
 		expect(err.field).toBe("operations[0].params.labels.listStyl");
@@ -3277,7 +3287,9 @@ describe("parseApiGuide — download declaration rules", () => {
 	});
 
 	it("an explicit accept on a download op is preserved verbatim (including json)", () => {
-		const guide = expectOk(withDownload("    accept: json\n    download: true"));
+		const guide = expectOk(
+			withDownload("    accept: json\n    download: true"),
+		);
 		expect(guide.operations[0]!.accept).toBe("json");
 		const guide2 = expectOk(
 			withDownload("    accept: audio/mpeg\n    download: true"),
@@ -3296,15 +3308,16 @@ describe("parseApiGuide — download declaration rules", () => {
 		expect(err.expected).toContain("restGet");
 	});
 
-	it.each(
+	it.each([
+		["parse", "    parse:\n      format: json"],
+		["transform", "    transform: true"],
+		["errorPath", "    errorPath: error"],
 		[
-			["parse", "    parse:\n      format: json"],
-			["transform", "    transform: true"],
-			["errorPath", "    errorPath: error"],
-			["pagination", "    pagination:\n      style: offset-limit\n      itemsPath: rows\n      pageParam: p\n      pageSizeParam: perPage"],
-			["gatherAllMax", "    gatherAllMax: 7"],
-		] as const,
-	)("download + %s → ParseError", (key, line) => {
+			"pagination",
+			"    pagination:\n      style: offset-limit\n      itemsPath: rows\n      pageParam: p\n      pageSizeParam: perPage",
+		],
+		["gatherAllMax", "    gatherAllMax: 7"],
+	] as const)("download + %s → ParseError", (key, line) => {
 		const err = expectErr(withDownload(`    download: true\n${line}`));
 		expect(err.field).toBe(`operations[0].${key}`);
 	});

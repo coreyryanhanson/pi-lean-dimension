@@ -150,7 +150,9 @@ class SessionManager {
 	getStatus(options?: { profiles?: boolean }): string {
 		const showProfiles = options?.profiles !== false;
 		const active = this.getActiveSessions();
-		const crashed = Array.from(this.#sessions.values()).filter((s) => s.crashed);
+		const crashed = Array.from(this.#sessions.values()).filter(
+			(s) => s.crashed,
+		);
 		const withCrashed = (status: string): string =>
 			crashed.length > 0 ? `${status} · ${crashed.length} crashed` : status;
 

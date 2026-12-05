@@ -189,7 +189,9 @@ function handleStatusSubcommand(
 	} else {
 		state = "off";
 	}
-	const learnFlag = learnOn ? `✅ on (${learnToolNames()} available)` : "❌ off";
+	const learnFlag = learnOn
+		? `✅ on (${learnToolNames()} available)`
+		: "❌ off";
 
 	const allGuides = loadAllGuides();
 	const guideCount = Object.keys(allGuides.guides).length;
@@ -446,8 +448,9 @@ export default function initApiToggle(pi: ExtensionAPI): void {
 
 				case "off": {
 					if (
-						!refuseOnAllowlist(ctx, () =>
-							apiToolset.disable(pi, ctx.sessionManager), // cascades learn off via requires
+						!refuseOnAllowlist(
+							ctx,
+							() => apiToolset.disable(pi, ctx.sessionManager), // cascades learn off via requires
 						)
 					)
 						return;

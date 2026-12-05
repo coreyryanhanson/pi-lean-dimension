@@ -145,7 +145,10 @@ if (CONTRIB_RUN) {
 ${Array.from({ length: 80 }, (_, i) => `<p>Paragraph ${i + 1}: content to make the page scrollable.</p>`).join("\n")}
 <p id="bottom-marker">You reached the bottom!</p>
 </body></html>`);
-				} else if (url.pathname === "/race-arm" || url.pathname === "/race-landed") {
+				} else if (
+					url.pathname === "/race-arm" ||
+					url.pathname === "/race-landed"
+				) {
 					res.writeHead(200, {
 						"Content-Type": "text/html; charset=utf-8",
 					});
@@ -257,8 +260,7 @@ ${Array.from({ length: 80 }, (_, i) => `<p>Paragraph ${i + 1}: content to make t
 					probe,
 					...(cfg.capabilities !== undefined
 						? {
-								capabilities:
-									cfg.capabilities as Partial<PluginCapabilities>,
+								capabilities: cfg.capabilities as Partial<PluginCapabilities>,
 							}
 						: {}),
 					config: cfg,

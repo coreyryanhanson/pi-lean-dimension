@@ -140,9 +140,17 @@ export async function resolveOpForExecution(
 	//    skip, not a failure — the op is unverifiable this session, not broken.
 	let executeParams = userParams;
 	if (op.helper === true) {
-		const helperResult = await callHelper(helperDirName, op.name, executeParams);
+		const helperResult = await callHelper(
+			helperDirName,
+			op.name,
+			executeParams,
+		);
 		if (!helperResult.ok) {
-			return { ok: false, reason: "helper_disabled", message: helperResult.error };
+			return {
+				ok: false,
+				reason: "helper_disabled",
+				message: helperResult.error,
+			};
 		}
 		executeParams = helperResult.params;
 	}
@@ -179,7 +187,11 @@ export async function resolveOpForExecution(
 			const headerRes = resolveSecretHeaders(guide.auth, storeDomain);
 			const queryRes = resolveSecretQueryParams(guide.auth, storeDomain);
 			const pathRes = resolveSecretPathParams(guide.auth, storeDomain);
-			const missingRequired = missingRequiredSecrets(headerRes, queryRes, pathRes);
+			const missingRequired = missingRequiredSecrets(
+				headerRes,
+				queryRes,
+				pathRes,
+			);
 			if (missingRequired.length > 0) {
 				return {
 					ok: false,

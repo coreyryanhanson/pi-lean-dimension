@@ -265,7 +265,10 @@ describe("framework axis B — XML response parsing", () => {
 		const { paginate } = await import("../core/helpers.js");
 
 		// Read the XML body directly (not a JSON wrapper).
-		const xmlBody = readFileSync(join(FIXTURE_DIR, "dnb-xml-page1.xml"), "utf-8");
+		const xmlBody = readFileSync(
+			join(FIXTURE_DIR, "dnb-xml-page1.xml"),
+			"utf-8",
+		);
 		vi.mocked(fetchUrl).mockResolvedValue({
 			status: 200,
 			headers: { "content-type": "text/xml;charset=UTF-8" },
@@ -315,7 +318,9 @@ operations:
 		expect(result.totalFetched).toBeGreaterThan(0);
 
 		const first = result.items[0] as Record<string, unknown>;
-		const recordData = first["recordData"] as Record<string, unknown> | undefined;
+		const recordData = first["recordData"] as
+			| Record<string, unknown>
+			| undefined;
 		if (recordData) {
 			expect(recordData).toBeTruthy();
 		}
@@ -714,8 +719,7 @@ describe("framework axis G — quoted dotted keys + numeric cursors", () => {
 			"@odata.nextLink": "https://api.test/page2",
 		});
 		const page2 = JSON.stringify({ value: [{ id: 3 }] });
-		vi
-			.mocked(fetchUrl)
+		vi.mocked(fetchUrl)
 			.mockResolvedValueOnce({
 				status: 200,
 				headers: {},
@@ -767,8 +771,7 @@ operations:
 
 		const body = (cursor: number | null) =>
 			JSON.stringify({ items: [{ id: cursor }], next_cursor: cursor });
-		vi
-			.mocked(fetchUrl)
+		vi.mocked(fetchUrl)
 			.mockResolvedValueOnce({
 				status: 200,
 				headers: {},
@@ -862,7 +865,9 @@ operations:
 	it("numeric nextLink terminates (nextLink stays string-strict)", async () => {
 		const { paginate } = await import("../core/helpers.js");
 
-		await mockBody(JSON.stringify({ value: [{ id: 1 }], "@odata.nextLink": 42 }));
+		await mockBody(
+			JSON.stringify({ value: [{ id: 1 }], "@odata.nextLink": 42 }),
+		);
 		const { guide, op } = await parseGuide(`---
 schemaVersion: 1
 kind: api
@@ -932,8 +937,7 @@ operations:
 		const { fetchUrl } = await import("../core/transport.js");
 		const { paginate } = await import("../core/helpers.js");
 
-		vi
-			.mocked(fetchUrl)
+		vi.mocked(fetchUrl)
 			.mockResolvedValueOnce({
 				status: 200,
 				headers: {},
@@ -1154,7 +1158,10 @@ operations:
 		// continues past page 1 (fail-open toward bounded annoyance) and ends
 		// on the pre-existing empty-page rule.
 		const { guide, op } = await parseGuide(
-			STRIPE_GUIDE.replace("hasMorePath: has_more", 'hasMorePath: "nope.missing"'),
+			STRIPE_GUIDE.replace(
+				"hasMorePath: has_more",
+				'hasMorePath: "nope.missing"',
+			),
 		);
 
 		await mockPages([

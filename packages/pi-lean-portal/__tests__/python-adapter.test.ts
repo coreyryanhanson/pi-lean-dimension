@@ -186,7 +186,8 @@ describe("constructor validation", () => {
 
 	it("throws when bridgeScript is not provided", () => {
 		expect(
-			() => new PythonPluginAdapter("test", {} as unknown as PythonBridgeConfig),
+			() =>
+				new PythonPluginAdapter("test", {} as unknown as PythonBridgeConfig),
 		).toThrow(/bridgeScript is required/);
 	});
 
@@ -455,9 +456,9 @@ describeIntegration("integration with mock Python bridge", () => {
 			PythonBridgeError,
 		);
 		// Session error (browser.missingSession → -32002)
-		await expect(rpc.call(adapter, "browser.missingSession", {})).rejects.toThrow(
-			/No active session/,
-		);
+		await expect(
+			rpc.call(adapter, "browser.missingSession", {}),
+		).rejects.toThrow(/No active session/);
 	});
 });
 
@@ -506,7 +507,8 @@ describeIntegration("hasLiveContext probe", () => {
 		// Wait for the exit handler to run (async process event; it nulls
 		// _process and records the exit code — null itself for a signal kill).
 		for (let i = 0; i < 40; i++) {
-			if (privateMethod<ChildProcess | null>(adapter, "_process") === null) break;
+			if (privateMethod<ChildProcess | null>(adapter, "_process") === null)
+				break;
 			await new Promise((r) => setTimeout(r, 50));
 		}
 
@@ -565,10 +567,10 @@ describe("describeQuirks", () => {
 			skip_default_viewport: false,
 			skip_networkidle: false,
 			wrap_mw_eval_in_eval: false,
-				retry_context_destroyed: false,
-				csp_safe_readonly_via_init_script: false,
-				error: "bridge died",
-			});
+			retry_context_destroyed: false,
+			csp_safe_readonly_via_init_script: false,
+			error: "bridge died",
+		});
 	});
 });
 
@@ -592,7 +594,8 @@ describe("clearCookies filter params", () => {
 
 	it("an empty-string filter value is forwarded as present, not dropped", async () => {
 		const adapter = createAdapter();
-		const calls: Array<{ method: string; params: Record<string, unknown> }> = [];
+		const calls: Array<{ method: string; params: Record<string, unknown> }> =
+			[];
 		stubClearRpc(adapter, calls);
 		await adapter.clearCookies("t1", { name: "", domain: "" });
 		expect(calls).toEqual([
@@ -605,7 +608,8 @@ describe("clearCookies filter params", () => {
 
 	it("absent filter options are omitted from the params, not nulled", async () => {
 		const adapter = createAdapter();
-		const calls: Array<{ method: string; params: Record<string, unknown> }> = [];
+		const calls: Array<{ method: string; params: Record<string, unknown> }> =
+			[];
 		stubClearRpc(adapter, calls);
 		await adapter.clearCookies("t1");
 		expect(calls).toEqual([
@@ -645,7 +649,11 @@ describe("session manager integration", () => {
 		const adapter = createAdapter();
 		await adapter.init();
 		try {
-			const result = await adapter.navigate("https://example.com", "s1", 30_000);
+			const result = await adapter.navigate(
+				"https://example.com",
+				"s1",
+				30_000,
+			);
 			expect(result.success).toBe(true);
 			expect(result.url).toBe("https://example.com");
 		} finally {
@@ -707,7 +715,10 @@ describeCrashRecovery("crash recovery", () => {
 		await adapter.navigate("https://example.com", "crash-t4", 30_000);
 
 		// Crash #1
-		const p1 = privateMethod<{ kill: (s: string) => void }>(adapter, "_process");
+		const p1 = privateMethod<{ kill: (s: string) => void }>(
+			adapter,
+			"_process",
+		);
 		p1!.kill("SIGKILL");
 		await new Promise((r) => setTimeout(r, 200));
 
@@ -720,7 +731,10 @@ describeCrashRecovery("crash recovery", () => {
 		expect(r1.success).toBe(true);
 
 		// Crash #2
-		const p2 = privateMethod<{ kill: (s: string) => void }>(adapter, "_process");
+		const p2 = privateMethod<{ kill: (s: string) => void }>(
+			adapter,
+			"_process",
+		);
 		p2!.kill("SIGKILL");
 		await new Promise((r) => setTimeout(r, 200));
 
@@ -880,12 +894,19 @@ describeBrowserInit("browser.init RPC", () => {
 		try {
 			await adapter.init({ launch: { headless: true } });
 			// Trigger process start + handshake + navigate
-			const r = await adapter.navigate("https://example.com", "init-t1", 30_000);
+			const r = await adapter.navigate(
+				"https://example.com",
+				"init-t1",
+				30_000,
+			);
 			expect(r.success).toBe(true);
 
 			const stderr =
-				(adapter as unknown as Record<string, string>)["_stderrAccumulated"] ?? "";
-			const orderLines = stderr.split("\n").filter((l) => l.startsWith("ORDER:"));
+				(adapter as unknown as Record<string, string>)["_stderrAccumulated"] ??
+				"";
+			const orderLines = stderr
+				.split("\n")
+				.filter((l) => l.startsWith("ORDER:"));
 			expect(orderLines.length).toBeGreaterThan(0);
 			// The second ORDER emission captures ping,init — proving init came
 			// immediately after ping, before any other RPC.
@@ -950,7 +971,8 @@ describeBrowserInit("browser.init RPC", () => {
 				.catch(() => {});
 
 			const stderr =
-				(adapter as unknown as Record<string, string>)["_stderrAccumulated"] ?? "";
+				(adapter as unknown as Record<string, string>)["_stderrAccumulated"] ??
+				"";
 			const cfgLine = stderr.split("\n").find((l) => l.startsWith("CFG:"));
 			expect(cfgLine).toBeDefined();
 			const parsed = JSON.parse(cfgLine!.slice("CFG:".length));
@@ -1017,7 +1039,8 @@ describeBrowserInit("browser.init RPC", () => {
 			// (The adapter resets _stderrAccumulated on restart, so we must
 			// snapshot now to prove the first handshake sent init.)
 			const stderrBefore =
-				(adapter as unknown as Record<string, string>)["_stderrAccumulated"] ?? "";
+				(adapter as unknown as Record<string, string>)["_stderrAccumulated"] ??
+				"";
 			const orderBefore = stderrBefore
 				.split("\n")
 				.filter((l) => l.startsWith("ORDER:"));
@@ -1048,7 +1071,8 @@ describeBrowserInit("browser.init RPC", () => {
 			// show ping → browser.init as the first two methods, proving init
 			// is re-sent on crash recovery, not just on the first start.
 			const stderrAfter =
-				(adapter as unknown as Record<string, string>)["_stderrAccumulated"] ?? "";
+				(adapter as unknown as Record<string, string>)["_stderrAccumulated"] ??
+				"";
 			const orderAfter = stderrAfter
 				.split("\n")
 				.filter((l) => l.startsWith("ORDER:"));
@@ -1151,11 +1175,18 @@ describePythonPathEnv("PYTHONPATH reaches the spawned bridge", () => {
 		});
 		try {
 			await adapter.init({});
-			const r = await adapter.navigate("https://example.com", "pypath-t1", 30_000);
+			const r = await adapter.navigate(
+				"https://example.com",
+				"pypath-t1",
+				30_000,
+			);
 			expect(r.success).toBe(true);
 			const stderr =
-				(adapter as unknown as Record<string, string>)["_stderrAccumulated"] ?? "";
-			const pypathLine = stderr.split("\n").find((l) => l.startsWith("PYPATH:"));
+				(adapter as unknown as Record<string, string>)["_stderrAccumulated"] ??
+				"";
+			const pypathLine = stderr
+				.split("\n")
+				.find((l) => l.startsWith("PYPATH:"));
 			expect(pypathLine).toBeDefined();
 			const pypath = (pypathLine ?? "").slice("PYPATH:".length);
 			expect(pypath).toContain(join(DEFAULT_BACKENDS_ROOT, "python-base"));
@@ -1283,9 +1314,14 @@ describePersistence("_persistState — storage state persistence", () => {
 			session.profileName = testProfile;
 
 			// Navigate first
-			await adapter.navigate("https://example.com/first", "persist-t3", 30_000, {
-				profile: testProfile,
-			});
+			await adapter.navigate(
+				"https://example.com/first",
+				"persist-t3",
+				30_000,
+				{
+					profile: testProfile,
+				},
+			);
 
 			// Cleanup should call _persistState -> save to disk
 			await adapter.cleanup("persist-t3");

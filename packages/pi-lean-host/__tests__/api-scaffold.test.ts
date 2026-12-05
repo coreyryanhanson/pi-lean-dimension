@@ -326,15 +326,19 @@ operations:
 		expect(text).toContain("already exists");
 		expect(text).toContain("Delete the file from /tmp");
 		// The existing staged file is untouched.
-		expect(readFileSync(join(stagedDir("ov"), "verify.json"), "utf-8")).toContain(
-			"already",
-		);
+		expect(
+			readFileSync(join(stagedDir("ov"), "verify.json"), "utf-8"),
+		).toContain("already");
 	});
 
 	it("refuse-to-overwrite also gates helper.ts", async () => {
 		writeGuide("Hov", tokenRecipe("hov.example", "Hov", "getHov"));
 		mkdirSync(stagedDir("hov"), { recursive: true });
-		writeFileSync(join(stagedDir("hov"), "helper.ts"), "// existing\n", "utf-8");
+		writeFileSync(
+			join(stagedDir("hov"), "helper.ts"),
+			"// existing\n",
+			"utf-8",
+		);
 		const res = await callScaffold({ domain: "hov.example", helper: true });
 		expect(res.details).toMatchObject({
 			error: "refuse_overwrite",
@@ -394,7 +398,10 @@ operations:
 	});
 
 	it("malformed guides-dir verify.json → clear error, no /tmp write", async () => {
-		writeGuide("Badmerge", tokenRecipe("badmerge.example", "Badmerge", "getBad"));
+		writeGuide(
+			"Badmerge",
+			tokenRecipe("badmerge.example", "Badmerge", "getBad"),
+		);
 		writeFileSync(
 			join(tmpGuidesDir, "badmerge", "verify.json"),
 			"{ not valid json",
@@ -439,7 +446,9 @@ describe("api-scaffold TUI rendering", () => {
 			undefined as any,
 		);
 		expect((out as unknown as { text: string }).text).toContain("menu");
-		expect((out as unknown as { text: string }).text).toContain("multi.example");
+		expect((out as unknown as { text: string }).text).toContain(
+			"multi.example",
+		);
 	});
 
 	it("renderResult labels a success result with dirName + staged dir", () => {

@@ -9,8 +9,11 @@
 	"scripts": {
 		"test": "vitest run",
 		"test:watch": "vitest",
+		"lint": "oxlint --deny-warnings",
 		"lint:md": "prettier --check \"**/*.md\" && markdownlint-cli2",
 		"lint:json": "prettier --check \"**/*.json\"",
+		"fmt": "oxfmt",
+		"fmt:check": "oxfmt --check",
 		"version:patch": "npm version patch -ws --no-git-tag-version && node scripts/sync-versions.js && shx rm -rf node_modules packages/*/node_modules package-lock.json && npm install",
 		"version:minor": "npm version minor -ws --no-git-tag-version && node scripts/sync-versions.js && shx rm -rf node_modules packages/*/node_modules package-lock.json && npm install",
 		"version:major": "npm version major -ws --no-git-tag-version && node scripts/sync-versions.js && shx rm -rf node_modules packages/*/node_modules package-lock.json && npm install",
@@ -35,6 +38,8 @@
 		"husky": "^9.1.7",
 		"lint-staged": "^17.6.3",
 		"markdownlint-cli2": "^0.24.2",
+		"oxfmt": "0.66.0",
+		"oxlint": "1.81.0",
 		"prettier": "^3.10.2",
 		"shx": "^0.4.0",
 		"typebox": "^1.1.34",
@@ -42,6 +47,10 @@
 		"vitest": "^4.1.8"
 	},
 	"lint-staged": {
+		"*.ts": [
+			"oxfmt",
+			"oxlint --fix --deny-warnings"
+		],
 		"**/*.json": [
 			"prettier --write"
 		],

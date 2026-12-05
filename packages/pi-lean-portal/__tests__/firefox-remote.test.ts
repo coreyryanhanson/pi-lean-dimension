@@ -97,9 +97,8 @@ runRemoteAttachSuites({
 	name: "firefox-remote",
 	attachMode: "connect",
 	describeLocal,
-	describeSmoke: localBrowserAvailable || EXTERNAL_ENDPOINT
-		? describe
-		: describe.skip,
+	describeSmoke:
+		localBrowserAvailable || EXTERNAL_ENDPOINT ? describe : describe.skip,
 	createPlugin,
 	getContractEndpoint: localEndpoint,
 	getSmokeEndpoint: () => EXTERNAL_ENDPOINT ?? localEndpoint(),
@@ -109,54 +108,50 @@ runRemoteAttachSuites({
 		describeLocal(
 			"FirefoxRemotePlugin shared-browser ownership",
 			() => {
-				it(
-					"agent contexts survive a dropped connection with storage state intact",
-					async () => {
-						// First connection plays the agent: two contexts, each with its
-						// own cookie (the storageState-shaped state the plugin persists).
-						const conn1 = await firefox.connect(localEndpoint());
-						const mark = async (value: string) => {
-							const ctx = await conn1.newContext();
-							// The page is the "window" half of the survival guarantee — a
-							// context that survives disconnect with zero pages would be a
-							// weaker claim than the recipe depends on.
-							await ctx.newPage();
-							await ctx.addCookies([
-								{
-									name: "owner-probe",
-									value,
-									url: "http://owner-probe.invalid/",
-								},
-							]);
-						};
-						await mark("one");
-						await mark("two");
+				it("agent contexts survive a dropped connection with storage state intact", async () => {
+					// First connection plays the agent: two contexts, each with its
+					// own cookie (the storageState-shaped state the plugin persists).
+					const conn1 = await firefox.connect(localEndpoint());
+					const mark = async (value: string) => {
+						const ctx = await conn1.newContext();
+						// The page is the "window" half of the survival guarantee — a
+						// context that survives disconnect with zero pages would be a
+						// weaker claim than the recipe depends on.
+						await ctx.newPage();
+						await ctx.addCookies([
+							{
+								name: "owner-probe",
+								value,
+								url: "http://owner-probe.invalid/",
+							},
+						]);
+					};
+					await mark("one");
+					await mark("two");
 
-						// Drop the agent connection — connection-only by design
-						// (ignoreStopAndKill); shared mode keeps the contexts alive.
-						await conn1.close();
+					// Drop the agent connection — connection-only by design
+					// (ignoreStopAndKill); shared mode keeps the contexts alive.
+					await conn1.close();
 
-						// Reconnect as the plugin would after a crash: the contexts must
-						// still be there, cookies intact. If launchServer ever stops
-						// honoring _sharedBrowser, its per-connection cleanup wipes the
-						// contexts on disconnect and this assertion fails.
-						const conn2 = await firefox.connect(localEndpoint());
-						try {
-							const surviving: string[] = [];
-							for (const ctx of conn2.contexts()) {
-								for (const cookie of await ctx.cookies()) {
-									if (cookie.name === "owner-probe") {
-										surviving.push(cookie.value);
-									}
+					// Reconnect as the plugin would after a crash: the contexts must
+					// still be there, cookies intact. If launchServer ever stops
+					// honoring _sharedBrowser, its per-connection cleanup wipes the
+					// contexts on disconnect and this assertion fails.
+					const conn2 = await firefox.connect(localEndpoint());
+					try {
+						const surviving: string[] = [];
+						for (const ctx of conn2.contexts()) {
+							for (const cookie of await ctx.cookies()) {
+								if (cookie.name === "owner-probe") {
+									surviving.push(cookie.value);
 								}
 							}
-							expect(surviving.sort()).toEqual(["one", "two"]);
-						} finally {
-							await conn2.close();
 						}
-					},
-					60_000,
-				);
+						expect(surviving.sort()).toEqual(["one", "two"]);
+					} finally {
+						await conn2.close();
+					}
+				}, 60_000);
 			},
 			60_000,
 		);

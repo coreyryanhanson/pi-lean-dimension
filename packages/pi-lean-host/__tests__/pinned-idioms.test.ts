@@ -43,7 +43,10 @@ describe("XML parsing contracts (pinned)", () => {
 	});
 
 	it("resolves attribute paths via the @_ prefix", () => {
-		const link = resolveJsonPath(parsed, "feed.link") as Record<string, unknown>;
+		const link = resolveJsonPath(parsed, "feed.link") as Record<
+			string,
+			unknown
+		>;
 		expect(link["@_rel"]).toBe("self");
 		expect(link["@_href"]).toBe("https://example.test/feed");
 	});

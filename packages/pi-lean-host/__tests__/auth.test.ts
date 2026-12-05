@@ -82,7 +82,9 @@ async function startAuthServer(): Promise<{
 				// must scrub the raw value, not just the prefixed "Bearer …" form.
 				res.writeHead(401, { "Content-Type": "application/json" });
 				res.end(
-					JSON.stringify({ error: `invalid key: ${xkey.replace(/^Bearer /, "")}` }),
+					JSON.stringify({
+						error: `invalid key: ${xkey.replace(/^Bearer /, "")}`,
+					}),
 				);
 				return;
 			case "/api/auth-header-echo":
@@ -375,7 +377,9 @@ body
 			expect(r.guide.auth.kind).toBe("oauth2");
 			if (r.guide.auth.kind === "oauth2") {
 				expect(r.guide.auth.grant).toBe("client_credentials");
-				expect(r.guide.auth.tokenUrl).toBe("https://api.example.com/oauth/token");
+				expect(r.guide.auth.tokenUrl).toBe(
+					"https://api.example.com/oauth/token",
+				);
 				expect(r.guide.auth.clientId).toEqual({ secret: "my_client" });
 				expect(r.guide.auth.clientSecret).toEqual({
 					secret: "client_secret",
@@ -426,7 +430,10 @@ body
 	});
 
 	it("pkce and redirectUri are deleted — rejected by the allowlist (PKCE implicit, redirect is the runtime convention)", () => {
-		for (const key of ["pkce: true", "redirectUri: http://127.0.0.1/callback"]) {
+		for (const key of [
+			"pkce: true",
+			"redirectUri: http://127.0.0.1/callback",
+		]) {
 			const r = parseAuthBlock(`  kind: oauth2
   grant: authorization_code
   tokenUrl: https://api.example.com/oauth/token
@@ -824,7 +831,10 @@ describe("authStatusLine footer", () => {
 	});
 
 	it("required absent → nudge-provision", () => {
-		const line = authStatusLine({ kind: "static-key", ...base }, "auth.missing");
+		const line = authStatusLine(
+			{ kind: "static-key", ...base },
+			"auth.missing",
+		);
 		expect(line).toContain("not provisioned");
 		expect(line).toContain("/api secrets auth.missing");
 	});
@@ -1030,7 +1040,9 @@ body
 			undefined,
 			undefined as any,
 		);
-		expect((res.details as Record<string, unknown>).error ?? "ok").toBeDefined();
+		expect(
+			(res.details as Record<string, unknown>).error ?? "ok",
+		).toBeDefined();
 		const text = contentText(res);
 		// Must NOT have failed closed; the footer reports optional not provisioned.
 		expect(text).toContain("auth: ok (optional");

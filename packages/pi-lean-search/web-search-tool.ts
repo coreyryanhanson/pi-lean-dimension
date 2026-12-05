@@ -330,7 +330,8 @@ export const webSearchTool = defineTool({
 		),
 		engines: Type.Optional(
 			Type.String({
-				description: 'Comma-separated upstream search engines (e.g. "google,bing")',
+				description:
+					'Comma-separated upstream search engines (e.g. "google,bing")',
 			}),
 		),
 	}),
@@ -447,7 +448,10 @@ export const webSearchTool = defineTool({
 					: { results: [], answers: [], suggestions: [] };
 			} catch (parseErr) {
 				// Abort can surface here if the body read stalls past the timeout.
-				if (parseErr instanceof DOMException && parseErr.name === "AbortError") {
+				if (
+					parseErr instanceof DOMException &&
+					parseErr.name === "AbortError"
+				) {
 					return abortFail();
 				}
 				return fail(

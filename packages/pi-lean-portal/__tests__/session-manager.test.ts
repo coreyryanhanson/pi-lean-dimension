@@ -122,17 +122,13 @@ describe("SessionManager.getStatus — default branch", () => {
 		addActive("work", "browser-1");
 		addActive("work", "browser-2");
 		addActive("shopping", "browser-3", "https://other.com/");
-		expect(sessionManager.getStatus()).toBe(
-			"3 active (PW): work×2, shopping",
-		);
+		expect(sessionManager.getStatus()).toBe("3 active (PW): work×2, shopping");
 	});
 
 	it("session profiles in the grouped list render as the 📋 session badge", () => {
 		addActive("_session-abc", "browser-1");
 		addActive("work", "browser-2", "https://other.com/");
-		expect(sessionManager.getStatus()).toBe(
-			"2 active (PW): 📋 session, work",
-		);
+		expect(sessionManager.getStatus()).toBe("2 active (PW): 📋 session, work");
 	});
 
 	it("multiple sessions with a crashed one append the crash count", () => {

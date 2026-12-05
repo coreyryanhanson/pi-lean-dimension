@@ -124,7 +124,9 @@ describe("/api delete — whole-domain (confirm)", () => {
 
 	it("removes nothing when the confirm is cancelled", async () => {
 		setupGuide("delete", recipe("delete.test", "Delete"));
-		const ctx = mockCtx({ ui: { notify: vi.fn(), confirm: vi.fn(() => false) } });
+		const ctx = mockCtx({
+			ui: { notify: vi.fn(), confirm: vi.fn(() => false) },
+		});
 		await handleDeleteSubcommand("delete.test", ctx);
 
 		expect(notifyText(ctx)).toContain("Cancelled — nothing deleted.");

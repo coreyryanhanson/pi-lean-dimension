@@ -281,7 +281,9 @@ describe("resolveAccessToken (client_credentials)", () => {
 		expect(refreshPosts).toBe(2);
 		expect(a?.status).toBe("rejected"); // A: failed refresh + failed re-mint
 		const bearer = (r: typeof a) =>
-			r?.status === "fulfilled" ? r.value.authHeaders?.authorization : undefined;
+			r?.status === "fulfilled"
+				? r.value.authHeaders?.authorization
+				: undefined;
 		expect(bearer(b)).toBe("Bearer NEW"); // B: chained retry rotated the token
 		expect(bearer(c)).toBe("Bearer NEW"); // C: chained behind B, resolved from cache
 		expect(readToken("oauth.locked", CC, TT)?.refreshToken).toBe("RT-2");
@@ -513,17 +515,17 @@ describe("resolveAccessToken (client_credentials)", () => {
 		// Minting the app token must not wipe the user-token slot.
 		await resolveAccessToken(guide.auth, "oauth.slots");
 		expect(readToken("oauth.slots", CC, TT)?.accessToken).toBe("APP-TOKEN");
-		expect(readToken("oauth.slots", "authorization_code", TT)?.accessToken).toBe(
-			"USER-TOKEN",
-		);
+		expect(
+			readToken("oauth.slots", "authorization_code", TT)?.accessToken,
+		).toBe("USER-TOKEN");
 		// Two issuers behind one API domain → distinct slots, same file.
 		const TT2 = "https://other-issuer.example.com/oauth/token";
 		writeToken("oauth.slots", CC, TT2, { accessToken: "OTHER-ISSUER" });
 		expect(readToken("oauth.slots", CC, TT2)?.accessToken).toBe("OTHER-ISSUER");
 		expect(readToken("oauth.slots", CC, TT)?.accessToken).toBe("APP-TOKEN");
-		expect(readToken("oauth.slots", "authorization_code", TT)?.accessToken).toBe(
-			"USER-TOKEN",
-		);
+		expect(
+			readToken("oauth.slots", "authorization_code", TT)?.accessToken,
+		).toBe("USER-TOKEN");
 	});
 });
 
@@ -636,7 +638,9 @@ describe("handleOauthSubcommand guide-based client_credentials arm", () => {
 		await handleOauthSubcommand("twitch.tv twitch", ctx);
 		expect(out()).toContain("provisioned");
 		expect(mintCalls).toBe(0);
-		expect(readToken("twitch.tv", CC, TW_TOKEN_URL)?.accessToken).toBe("CACHED");
+		expect(readToken("twitch.tv", CC, TW_TOKEN_URL)?.accessToken).toBe(
+			"CACHED",
+		);
 
 		// --refresh: slot-scoped delete + fresh mint.
 		await handleOauthSubcommand("twitch.tv twitch --refresh", ctx);

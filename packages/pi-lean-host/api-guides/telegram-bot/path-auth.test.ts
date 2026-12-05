@@ -116,7 +116,10 @@ describe("telegram-bot path-secret auth (mocked transport)", () => {
 		fetchUrlMock.mockResolvedValue({
 			status: 200,
 			headers: {},
-			body: JSON.stringify({ ok: true, result: { id: 1, username: "axisbot" } }),
+			body: JSON.stringify({
+				ok: true,
+				result: { id: 1, username: "axisbot" },
+			}),
 			cached: false,
 		});
 		setSecretsDir(join(tmpBase, "secrets"));

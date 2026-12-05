@@ -170,7 +170,8 @@ async function createTestServer(): Promise<TestContext> {
 			const items = Array.from({ length: 2 }, (_, i) => ({
 				id: (page - 1) * 2 + i + 1,
 			}));
-			const next = page === 1 ? "http://169.254.169.254/latest/meta-data/" : null;
+			const next =
+				page === 1 ? "http://169.254.169.254/latest/meta-data/" : null;
 			res.writeHead(200, { "Content-Type": "application/json" });
 			res.end(JSON.stringify({ data: items, next }));
 			return;
@@ -393,7 +394,9 @@ async function createTestServer(): Promise<TestContext> {
 				res.end(
 					JSON.stringify([
 						{
-							message: [{ id: "120", key: "Invalid value", value: "bogoville" }],
+							message: [
+								{ id: "120", key: "Invalid value", value: "bogoville" },
+							],
 						},
 					]),
 				);
@@ -1574,7 +1577,8 @@ describe("paginate", () => {
 				tokenParam: "resumptionToken",
 				tokenPath: "OAI-PMH.ListRecords.resumptionToken.#text",
 				itemsPath: "OAI-PMH.ListRecords.record",
-				totalCountPath: "OAI-PMH.ListRecords.resumptionToken.@_completeListSize",
+				totalCountPath:
+					"OAI-PMH.ListRecords.resumptionToken.@_completeListSize",
 			},
 		});
 

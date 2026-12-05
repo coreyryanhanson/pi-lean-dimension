@@ -63,6 +63,8 @@ export function getConversationDefaultProfile(): string | undefined {
 	return _conversationDefaultProfile;
 }
 
-export function setConversationDefaultProfile(profile: string | undefined): void {
+export function setConversationDefaultProfile(
+	profile: string | undefined,
+): void {
 	_conversationDefaultProfile = profile;
 }

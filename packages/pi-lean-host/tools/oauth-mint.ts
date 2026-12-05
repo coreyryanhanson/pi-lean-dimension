@@ -149,14 +149,10 @@ export const oauthMintTool = defineTool({
 			}),
 		),
 		authorizeParams: Type.Optional(
-			Type.Record(
-				Type.String(),
-				Type.String(),
-				{
-					description:
-						"Extra authorize-URL query parameters (authorization_code only) — e.g. { access_type: 'offline', prompt: 'consent' } so the provider issues a refresh token. Values are non-secret URL parameters; keys colliding with built-ins (response_type, client_id, redirect_uri, scope, state, code_challenge, code_challenge_method) are rejected.",
-				},
-			),
+			Type.Record(Type.String(), Type.String(), {
+				description:
+					"Extra authorize-URL query parameters (authorization_code only) — e.g. { access_type: 'offline', prompt: 'consent' } so the provider issues a refresh token. Values are non-secret URL parameters; keys colliding with built-ins (response_type, client_id, redirect_uri, scope, state, code_challenge, code_challenge_method) are rejected.",
+			}),
 		),
 	}),
 
@@ -192,7 +188,9 @@ export const oauthMintTool = defineTool({
 			clientId: p.clientId,
 			...(p.clientSecret === undefined ? {} : { clientSecret: p.clientSecret }),
 			...(p.authorizeUrl === undefined ? {} : { authorizeUrl: p.authorizeUrl }),
-			...(p.scopes === undefined ? {} : { scopes: p.scopes.map((s) => s.name) }),
+			...(p.scopes === undefined
+				? {}
+				: { scopes: p.scopes.map((s) => s.name) }),
 			...(p.tokenEndpointAuthMethod === undefined
 				? {}
 				: { tokenEndpointAuthMethod: p.tokenEndpointAuthMethod }),
@@ -243,7 +241,9 @@ export const oauthMintTool = defineTool({
 				if (entered === undefined) throw cancelledError(p.domain, fields);
 				if (entered !== "") redirectUri = entered;
 			}
-		} else if (!(await confirmTokenUrl(ctx, storeDomain, p.tokenUrl, p.clientId)))
+		} else if (
+			!(await confirmTokenUrl(ctx, storeDomain, p.tokenUrl, p.clientId))
+		)
 			throw cancelledError(p.domain, fields);
 
 		// Scopes checklist — the human's affirmative grant. No scopes → skip.
@@ -255,7 +255,9 @@ export const oauthMintTool = defineTool({
 				p.scopes.map((s) => ({
 					value: s.name,
 					label: s.name,
-					...(s.description === undefined ? {} : { description: s.description }),
+					...(s.description === undefined
+						? {}
+						: { description: s.description }),
 				})),
 			);
 			if (picked === undefined) throw cancelledError(p.domain, fields);
@@ -285,7 +287,9 @@ export const oauthMintTool = defineTool({
 			} else {
 				// Prints the authorize URL + paste prompt (retry loop inside);
 				// cancel lands in the OAuthTokenMissingError handler below.
-				await mintAuthCodeToken(finalSynthetic, storeDomain, ctx, { redirectUri });
+				await mintAuthCodeToken(finalSynthetic, storeDomain, ctx, {
+					redirectUri,
+				});
 			}
 		} catch (err) {
 			if (err instanceof OAuthTokenMissingError)

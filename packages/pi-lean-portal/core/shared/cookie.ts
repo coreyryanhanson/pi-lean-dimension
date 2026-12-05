@@ -55,6 +55,8 @@ export function compareCookies(
  * cannot be matched exactly and must never be removed, so predicates
  * return false for them.
  */
-export type CookieFilter = (
-	cookie: { name: string; domain?: string; path?: string },
-) => boolean;
+export type CookieFilter = (cookie: {
+	name: string;
+	domain?: string;
+	path?: string;
+}) => boolean;

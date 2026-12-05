@@ -37,7 +37,13 @@ import {
 	removeSavedCookies,
 	deleteStorageState,
 } from "../core/shared/storage-state.js";
-import { rmSync, writeFileSync, mkdirSync, readFileSync, existsSync } from "node:fs";
+import {
+	rmSync,
+	writeFileSync,
+	mkdirSync,
+	readFileSync,
+	existsSync,
+} from "node:fs";
 import { uniqueName } from "./helpers/setup-temp-dir.js";
 
 const TEST_COOKIE = {
@@ -86,8 +92,7 @@ describe("removeSavedCookies() write failure", () => {
 		// file behind.
 		expect(loadStorageState(testProfile)!.cookies).toHaveLength(1);
 		expect(
-			JSON.parse(readFileSync(profileFilePath(testProfile), "utf-8"))
-				.cookies,
+			JSON.parse(readFileSync(profileFilePath(testProfile), "utf-8")).cookies,
 		).toHaveLength(1);
 	});
 });
@@ -110,7 +115,10 @@ describe("removeSavedCookies() with a filter", () => {
 				_savedAt: new Date().toISOString(),
 				cookies,
 				origins: [
-					{ origin: "https://example.com", localStorage: [{ name: "k", value: "v" }] },
+					{
+						origin: "https://example.com",
+						localStorage: [{ name: "k", value: "v" }],
+					},
 				],
 			}),
 			"utf-8",
@@ -173,7 +181,10 @@ describe("removeSavedCookies() with a filter", () => {
 
 	it("the filterless path removes the whole set, as clear uses it", () => {
 		const profile = uniqueName("_test_remove_filter");
-		seedState(profile, [mkCookie("a", "example.com"), mkCookie("b", "other.com")]);
+		seedState(profile, [
+			mkCookie("a", "example.com"),
+			mkCookie("b", "other.com"),
+		]);
 
 		const result = removeSavedCookies(profile);
 

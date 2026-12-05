@@ -51,13 +51,8 @@ const TIMEOUT = 60_000;
  * run around them.
  */
 export function runRemoteAttachSuites(options: RemoteAttachSuiteOptions): void {
-	const {
-		name,
-		attachMode,
-		describeLocal,
-		describeSmoke,
-		createPlugin,
-	} = options;
+	const { name, attachMode, describeLocal, describeSmoke, createPlugin } =
+		options;
 
 	describeLocal(
 		`${name} contract tests (real ${attachMode})`,
@@ -113,9 +108,7 @@ export function runRemoteAttachSuites(options: RemoteAttachSuiteOptions): void {
 						const result = await plugin.navigate("https://example.com/", "t1");
 						expect(result.success).toBe(true);
 						expect(result.title).toContain("Example");
-						const logged = stderr.mock.calls
-							.map((c) => String(c[0]))
-							.join("");
+						const logged = stderr.mock.calls.map((c) => String(c[0])).join("");
 						expect(logged).toMatch(
 							new RegExp(`\\[${name}\\] attached to .+ at `),
 						);

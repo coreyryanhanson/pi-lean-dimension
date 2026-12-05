@@ -358,7 +358,9 @@ describe("save / load round-trip", () => {
 			"utf-8",
 		);
 
-		expect(saveStorageState(testProfile, { cookies: [], origins: [] })).toBe(true);
+		expect(saveStorageState(testProfile, { cookies: [], origins: [] })).toBe(
+			true,
+		);
 
 		const loaded = loadStorageState(testProfile)!;
 		const bad = loaded.origins.find((o) => o.origin === "https://bad.com");
@@ -371,7 +373,11 @@ describe("save / load round-trip", () => {
 	it("load returns null (not the raw object) for shape-invalid state", () => {
 		mkdirSync(profileDir(testProfile), { recursive: true, mode: 0o700 });
 		const path = profileFilePath(testProfile);
-		writeFileSync(path, JSON.stringify({ cookies: "all", origins: [] }), "utf-8");
+		writeFileSync(
+			path,
+			JSON.stringify({ cookies: "all", origins: [] }),
+			"utf-8",
+		);
 
 		// The corrupt class probeStorageState reports — not a parseable-but-
 		// broken object leaking to callers that assume array cookies.
@@ -716,7 +722,9 @@ describe("removeSavedCookies()", () => {
 			saveStorageState(testProfile, TEST_STATE);
 			removeSavedCookies(testProfile, 1);
 			expect(warn).toHaveBeenCalledTimes(1);
-			expect(warn.mock.calls[0]?.[0]).toContain("Set browser.maxStorageStateSize");
+			expect(warn.mock.calls[0]?.[0]).toContain(
+				"Set browser.maxStorageStateSize",
+			);
 
 			// Omitted: falls back to the 10 MB default (TEST_STATE is tiny).
 			saveStorageState(testProfile, TEST_STATE);
@@ -752,7 +760,11 @@ describe("removeSavedCookies()", () => {
 		mkdirSync(profileDir(testProfile), { recursive: true, mode: 0o700 });
 		const path = profileFilePath(testProfile);
 		// Parses fine — must never reach .filter() on a non-array
-		writeFileSync(path, JSON.stringify({ cookies: "all", origins: [] }), "utf-8");
+		writeFileSync(
+			path,
+			JSON.stringify({ cookies: "all", origins: [] }),
+			"utf-8",
+		);
 
 		const result = removeSavedCookies(testProfile);
 

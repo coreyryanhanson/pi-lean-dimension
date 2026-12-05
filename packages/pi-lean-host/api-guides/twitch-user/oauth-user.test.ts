@@ -203,7 +203,9 @@ describe("twitch-user oauth2 authorization_code (mocked transport)", () => {
 		);
 		expect(meAgain.ok).toBe(true);
 		const lastCall = mock.mock.calls.at(-1)!;
-		const opts = lastCall[1] as { headers?: Record<string, string> } | undefined;
+		const opts = lastCall[1] as
+			| { headers?: Record<string, string> }
+			| undefined;
 		expect(opts?.headers?.["authorization"]).toBe("Bearer USER-TOKEN");
 
 		expect(readToken(STORE_DOMAIN, "client_credentials", TT)?.accessToken).toBe(

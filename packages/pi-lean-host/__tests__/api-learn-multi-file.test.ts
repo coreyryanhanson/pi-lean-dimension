@@ -113,7 +113,13 @@ function stageHelper(domain: string, content: string): void {
 }
 
 function callLearn(p: Record<string, unknown>) {
-	return apiLearnTool.execute("test", p, undefined, undefined, undefined as any);
+	return apiLearnTool.execute(
+		"test",
+		p,
+		undefined,
+		undefined,
+		undefined as any,
+	);
 }
 
 const DEFAULT_EXPORT = `export default function(params, ctx) {
@@ -148,12 +154,12 @@ describe("api-learn multi-file staging + save", () => {
 		expect(
 			readFileSync(join(stagedDirPath("sib"), "guide.md"), "utf-8"),
 		).toContain("get");
-		expect(readFileSync(join(stagedDirPath("sib"), "helper.mjs"), "utf-8")).toBe(
-			DEFAULT_EXPORT,
-		);
-		expect(readFileSync(join(stagedDirPath("sib"), "verify.json"), "utf-8")).toBe(
-			'{"get": {"id": "real-1"}}',
-		);
+		expect(
+			readFileSync(join(stagedDirPath("sib"), "helper.mjs"), "utf-8"),
+		).toBe(DEFAULT_EXPORT);
+		expect(
+			readFileSync(join(stagedDirPath("sib"), "verify.json"), "utf-8"),
+		).toBe('{"get": {"id": "real-1"}}');
 	});
 
 	it("edge: no siblings → fetch stages only guide.md", async () => {
@@ -167,7 +173,10 @@ describe("api-learn multi-file staging + save", () => {
 	});
 
 	it("directory-path save reads + mirrors all present files", async () => {
-		const dir = stageRecipe("mirror.example", recipe("mirror.example", "Mirror"));
+		const dir = stageRecipe(
+			"mirror.example",
+			recipe("mirror.example", "Mirror"),
+		);
 		stageHelper("mirror.example", DEFAULT_EXPORT);
 		writeFileSync(join(dir, "verify.json"), '{"get": {"id": "x"}}', "utf-8");
 		const res = await callLearn({ domain: "mirror.example", dir });
@@ -364,7 +373,10 @@ describe("api-learn save-time helper validation", () => {
 	});
 
 	it("no declaration → no helper check (saves fine with no staged helper)", async () => {
-		const dir = stageRecipe("nodecl.example", recipe("nodecl.example", "Nodecl"));
+		const dir = stageRecipe(
+			"nodecl.example",
+			recipe("nodecl.example", "Nodecl"),
+		);
 		const res = await callLearn({ domain: "nodecl.example", dir });
 		expect(contentText(res)).toContain("Guide saved");
 		// No helper written.
@@ -456,7 +468,10 @@ describe("api-learn new:true over existing directories", () => {
 
 		// new:true template reuses shortName "Same" → self-keyed target is the
 		// existing same/ folder; the unstaged helper would be wiped → gate.
-		const dir = stageRecipe("newsame.example", recipe("newsame.example", "Same"));
+		const dir = stageRecipe(
+			"newsame.example",
+			recipe("newsame.example", "Same"),
+		);
 		const refused = await callLearn({ domain: "newsame.example", dir });
 		expect(refused.details).toMatchObject({
 			error: "deletion_refused",

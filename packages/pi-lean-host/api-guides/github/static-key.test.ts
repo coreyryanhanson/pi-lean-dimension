@@ -71,9 +71,15 @@ describe("github static-key auth (mocked transport)", () => {
 		const { guide } = await setupRecipe();
 		const op = findOp(guide, "getRepo");
 
-		await restGet(guide.apiHost, op, { owner: "octocat", repo: "hello" }, guide, {
-			authHeaders: { Authorization: "secret-token" },
-		});
+		await restGet(
+			guide.apiHost,
+			op,
+			{ owner: "octocat", repo: "hello" },
+			guide,
+			{
+				authHeaders: { Authorization: "secret-token" },
+			},
+		);
 
 		const call = mock.mock.calls.at(-1)!;
 		const opts = call[1] as { headers?: Record<string, string> } | undefined;

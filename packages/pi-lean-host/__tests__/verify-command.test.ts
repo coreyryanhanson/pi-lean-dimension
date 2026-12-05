@@ -329,7 +329,9 @@ describe("/api verify — threshold + stamp", () => {
 	});
 
 	it("does not stamp when all ops are skipped and warns with the fix", async () => {
-		setupGuide(recipe([opBlock(OP_GET), opBlock(OP_SEARCH_REQUIRED)].join("\n")));
+		setupGuide(
+			recipe([opBlock(OP_GET), opBlock(OP_SEARCH_REQUIRED)].join("\n")),
+		);
 		const before = readGuide();
 		const ctx = mockCtx();
 		await handleVerifySubcommand("verify.test", ctx);
@@ -398,7 +400,9 @@ function oauthAuthBlock(
 
 describe("/api verify — oauth2 auth precheck", () => {
 	it("fail-fasts on an authorization_code guide with no token (no HTTP)", async () => {
-		setupGuide(recipe(opBlock(OP_HEALTH), oauthAuthBlock("authorization_code")));
+		setupGuide(
+			recipe(opBlock(OP_HEALTH), oauthAuthBlock("authorization_code")),
+		);
 		const before = readGuide();
 		const ctx = mockCtx();
 		await handleVerifySubcommand("verify.test", ctx);
@@ -413,7 +417,9 @@ describe("/api verify — oauth2 auth precheck", () => {
 	});
 
 	it("proceeds when an authorization_code guide has a valid cached token", async () => {
-		setupGuide(recipe(opBlock(OP_HEALTH), oauthAuthBlock("authorization_code")));
+		setupGuide(
+			recipe(opBlock(OP_HEALTH), oauthAuthBlock("authorization_code")),
+		);
 		writeToken(
 			"verify.test",
 			"authorization_code",
@@ -431,7 +437,9 @@ describe("/api verify — oauth2 auth precheck", () => {
 	});
 
 	it("fail-fasts on a client_credentials guide with no client secret", async () => {
-		setupGuide(recipe(opBlock(OP_HEALTH), oauthAuthBlock("client_credentials")));
+		setupGuide(
+			recipe(opBlock(OP_HEALTH), oauthAuthBlock("client_credentials")),
+		);
 		const before = readGuide();
 		const ctx = mockCtx();
 		await handleVerifySubcommand("verify.test", ctx);
@@ -444,7 +452,9 @@ describe("/api verify — oauth2 auth precheck", () => {
 	});
 
 	it("proceeds when a client_credentials guide can mint (client secret provisioned)", async () => {
-		setupGuide(recipe(opBlock(OP_HEALTH), oauthAuthBlock("client_credentials")));
+		setupGuide(
+			recipe(opBlock(OP_HEALTH), oauthAuthBlock("client_credentials")),
+		);
 		writeSecret("verify.test", "client", "MY_CLIENT"); // clientId is a store ref
 		writeSecret("verify.test", "client_secret", "S3CRET");
 		vi.stubGlobal(
@@ -889,7 +899,10 @@ describe("/api verify — download budget probe", () => {
 		// The probe is bounded — the verify call site passed the budget and
 		// a bounded temp saveTo; the executor resolved it into a budget stop.
 		const call = vi.mocked(fetchUrl).mock.calls.at(-1)!;
-		expect((call[1] as any)?.stop).toEqual({ bytes: 1024 * 1024, kind: "budget" });
+		expect((call[1] as any)?.stop).toEqual({
+			bytes: 1024 * 1024,
+			kind: "budget",
+		});
 		// The transport never sees a path — the executor supplies the sink
 		// over the probe temp; the writable's path is the temp location.
 		const sinkPath = ((call[1] as any)?.sink as { path?: string })?.path ?? "";
@@ -905,7 +918,12 @@ describe("/api verify — download budget probe", () => {
 					opts.sink.on("error", reject);
 					opts.sink.end(Buffer.alloc(opts.stop?.bytes ?? 0), () => resolve());
 				});
-				return { status: 200, headers: { "content-type": "application/octet-stream" }, body: "", cached: false };
+				return {
+					status: 200,
+					headers: { "content-type": "application/octet-stream" },
+					body: "",
+					cached: false,
+				};
 			}
 			return { status: 200, headers: {}, body: "{}", cached: false };
 		});
@@ -921,7 +939,9 @@ describe("/api verify — download budget probe", () => {
 	it("a 0-byte 2xx fails the download op — empty download, no stamp", async () => {
 		vi.mocked(fetchUrl).mockImplementation(async (_url, opts: any) => {
 			if (opts?.sink) {
-				await new Promise<void>((resolve) => opts.sink.end(Buffer.alloc(0), () => resolve()));
+				await new Promise<void>((resolve) =>
+					opts.sink.end(Buffer.alloc(0), () => resolve()),
+				);
 				return { status: 200, headers: {}, body: "", cached: false };
 			}
 			return { status: 200, headers: {}, body: "{}", cached: false };

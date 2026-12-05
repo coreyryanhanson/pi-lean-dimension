@@ -28,7 +28,9 @@ describe("ssrfGuard — IPv4-mapped IPv6 (M1)", () => {
 
 	it("allows public hostnames", () => {
 		expect(ssrfGuard("https://api.example.com/v1/foo").ok).toBe(true);
-		expect(ssrfGuard("https://apidatos.boe.es/v1/diario/20260717").ok).toBe(true);
+		expect(ssrfGuard("https://apidatos.boe.es/v1/diario/20260717").ok).toBe(
+			true,
+		);
 	});
 });
 

@@ -142,7 +142,8 @@ export function loadApiGuidesFromDir(
 					name,
 					{
 						field: "shortName",
-						expected: "a shortName that slugs to a non-empty safe directory name",
+						expected:
+							"a shortName that slugs to a non-empty safe directory name",
 						found: `"${guide.shortName}"`,
 						fix: "Set a valid shortName (lowercase letters, digits, and '-') in the guide's frontmatter.",
 					},
@@ -324,7 +325,9 @@ export function formatApiGuideCatalog(loaded: LoadedApiGuides): string {
 	}
 	for (const { name, guide } of orgless) {
 		const domains =
-			guide.domains && guide.domains.length > 0 ? guide.domains.join(", ") : name;
+			guide.domains && guide.domains.length > 0
+				? guide.domains.join(", ")
+				: name;
 		lines.push(
 			`  ${guide.icon} ${guide.shortName} — ${domains} (verified ${guide.verified}, ${guide.operations.length} ops)`,
 		);
@@ -338,7 +341,10 @@ export function formatApiGuideCatalog(loaded: LoadedApiGuides): string {
 		// render naturally instead of being inlined into the summary line.
 		if (mal.error.fix) lines.push(`    fix: ${mal.error.fix}`);
 	}
-	if (Object.keys(loaded.guides).length === 0 && loaded.malformed.length === 0) {
+	if (
+		Object.keys(loaded.guides).length === 0 &&
+		loaded.malformed.length === 0
+	) {
 		lines.push("  (no guides — call api-learn({domain, dir}) to author one)");
 	}
 	lines.push("");

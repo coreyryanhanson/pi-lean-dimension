@@ -39,7 +39,8 @@ export function mockPi(
 		}),
 		get events() {
 			return {
-				emit: (channel: string, data: unknown) => eventEmitter.emit(channel, data),
+				emit: (channel: string, data: unknown) =>
+					eventEmitter.emit(channel, data),
 				on: (channel: string, handler: (data: unknown) => void) => {
 					eventEmitter.on(channel, handler);
 					return () => eventEmitter.off(channel, handler);

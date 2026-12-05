@@ -581,7 +581,9 @@ describe("api-probe inline secretPathRefs (token-in-path)", () => {
 			return {
 				status: hit ? 200 : 404,
 				headers: {},
-				body: JSON.stringify(hit ? { data: [{ id: 1 }] } : { error: "not found" }),
+				body: JSON.stringify(
+					hit ? { data: [{ id: 1 }] } : { error: "not found" },
+				),
 				cached: false,
 			};
 		});

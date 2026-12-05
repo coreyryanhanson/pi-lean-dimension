@@ -196,7 +196,9 @@ describe("paginate — secretPathParams (token survives every page build)", () =
 				pageSize: 1,
 			},
 		});
-		fetchUrlMock.mockResolvedValue(okResponse({ items: [{ id: 1 }, { id: 2 }] }));
+		fetchUrlMock.mockResolvedValue(
+			okResponse({ items: [{ id: 1 }, { id: 2 }] }),
+		);
 		const result = await paginate(
 			"https://p.test",
 			op,
@@ -217,7 +219,11 @@ describe("paginate — secretPathParams (token survives every page build)", () =
 	it("nextLink: a server-supplied nextUrl echoing the token (raw / %3A / %3a) is redacted", async () => {
 		const guide = makePathGuide("https://p.test");
 		const op = makeOp("/auth{token}/list", "paginate", {
-			pagination: { style: "nextLink", itemsPath: "items", nextLinkPath: "next" },
+			pagination: {
+				style: "nextLink",
+				itemsPath: "items",
+				nextLinkPath: "next",
+			},
 		});
 		fetchUrlMock
 			.mockResolvedValueOnce(
@@ -253,7 +259,11 @@ describe("paginate — secretPathParams (token survives every page build)", () =
 		// runs (not skipped) — 169.254.169.254 is the cloud-metadata blocklist.
 		const guide = makePathGuide("https://p.test");
 		const op = makeOp("/auth{token}/list", "paginate", {
-			pagination: { style: "nextLink", itemsPath: "items", nextLinkPath: "next" },
+			pagination: {
+				style: "nextLink",
+				itemsPath: "items",
+				nextLinkPath: "next",
+			},
 		});
 		fetchUrlMock.mockResolvedValueOnce(
 			okResponse({
@@ -350,9 +360,9 @@ describe("path-secret error-path audit", () => {
 		// The executor throws (401); the message must carry the SCRUBBED body —
 		// resolve-op folded TOKEN_ENC into the scrub set, so the %3A echo never
 		// reaches agent context.
-		await expect(resolveOpForExecution(guide, op, "p.scrub", {})).rejects.toThrow(
-			/bad \*\*\*/,
-		);
+		await expect(
+			resolveOpForExecution(guide, op, "p.scrub", {}),
+		).rejects.toThrow(/bad \*\*\*/);
 	});
 
 	it("a HelperError from a throw-before-fetch path token still carries the filled URL", async () => {
@@ -417,7 +427,9 @@ describe("resolveOpForExecution — secretPathRefs", () => {
 			expect(outcome.authOpts.secretValues).toContain(TOKEN_ENC);
 			expect(outcome.authOpts.secretValues).toContain(TOKEN_ENC_LOWER);
 			if (outcome.via === "restGet") {
-				expect((outcome.result as { url: string }).url).toContain("/auth***/get");
+				expect((outcome.result as { url: string }).url).toContain(
+					"/auth***/get",
+				);
 			}
 		}
 	});

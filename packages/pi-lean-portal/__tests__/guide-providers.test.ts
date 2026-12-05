@@ -220,7 +220,9 @@ describe("kind propagation in resolveApplicableGuides", () => {
 			false,
 			false,
 		);
-		const webGuide = result.find((g) => g.kind === "web" || g.kind === undefined);
+		const webGuide = result.find(
+			(g) => g.kind === "web" || g.kind === undefined,
+		);
 		expect(webGuide).toBeDefined();
 		expect(webGuide!.reason).toBe("site guide for web.example.com");
 	});
@@ -263,7 +265,9 @@ describe("kind propagation in resolveApplicableGuides", () => {
 		expect(names).toContain("api:same-api");
 		expect(names).toContain("same-web");
 		// API guide sorts first (host-first ordering).
-		expect(names.indexOf("api:same-api")).toBeLessThan(names.indexOf("same-web"));
+		expect(names.indexOf("api:same-api")).toBeLessThan(
+			names.indexOf("same-web"),
+		);
 	});
 });
 

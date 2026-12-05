@@ -329,15 +329,15 @@ export const apiStoreTool = defineTool({
 				content: [
 					{
 						type: "text",
-						text:
-							"api-store: store inspection is learn mode only — run /api learn first.",
+						text: "api-store: store inspection is learn mode only — run /api learn first.",
 					},
 				],
 				details: { error: "learn_mode_only" },
 			};
 		}
 
-		if (domain) return finishDomainReport(resolveProvisionedParentDomain(domain));
+		if (domain)
+			return finishDomainReport(resolveProvisionedParentDomain(domain));
 		if (apiHost)
 			return finishDomainReport(
 				resolveProvisionedParentDomain(hostnameOf(apiHost)),

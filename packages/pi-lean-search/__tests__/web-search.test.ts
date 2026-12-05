@@ -42,7 +42,8 @@ function mockSearchPi(initialActive?: string[]) {
 		}),
 		get events() {
 			return {
-				emit: (channel: string, data: unknown) => eventEmitter.emit(channel, data),
+				emit: (channel: string, data: unknown) =>
+					eventEmitter.emit(channel, data),
 				on: (channel: string, handler: (data: unknown) => void) => {
 					eventEmitter.on(channel, handler);
 					return () => eventEmitter.off(channel, handler);
@@ -121,16 +122,16 @@ describe("readSearxngUrl", () => {
 	});
 
 	it("returns undefined when searxng.url is an empty string", () => {
-		vi
-			.mocked(readFileSync)
-			.mockReturnValue(JSON.stringify({ searxng: { url: "" } }));
+		vi.mocked(readFileSync).mockReturnValue(
+			JSON.stringify({ searxng: { url: "" } }),
+		);
 		expect(readSearxngUrl()).toBeUndefined();
 	});
 
 	it("returns undefined when searxng is not an object", () => {
-		vi
-			.mocked(readFileSync)
-			.mockReturnValue(JSON.stringify({ searxng: "http://localhost:8888" }));
+		vi.mocked(readFileSync).mockReturnValue(
+			JSON.stringify({ searxng: "http://localhost:8888" }),
+		);
 		expect(readSearxngUrl()).toBeUndefined();
 	});
 
@@ -287,11 +288,9 @@ describe("execute answer rendering", () => {
 	beforeEach(() => {
 		vi.clearAllMocks();
 		// Make readSearxngUrl return a valid URL
-		vi
-			.mocked(readFileSync)
-			.mockReturnValue(
-				JSON.stringify({ searxng: { url: "http://localhost:8888" } }),
-			);
+		vi.mocked(readFileSync).mockReturnValue(
+			JSON.stringify({ searxng: { url: "http://localhost:8888" } }),
+		);
 	});
 
 	afterEach(() => {
@@ -312,25 +311,38 @@ describe("execute answer rendering", () => {
 	const mockStallingFetch = () =>
 		vi.stubGlobal(
 			"fetch",
-			vi.fn().mockImplementation((_url: string, init: { signal?: AbortSignal }) =>
-				Promise.resolve({
-					ok: true,
-					status: 200,
-					text: () =>
-						new Promise((_resolve, reject) => {
-							init.signal?.addEventListener(
-								"abort",
-								() =>
-									reject(new DOMException("The operation was aborted", "AbortError")),
-								{ once: true },
-							);
-						}),
-				}),
-			),
+			vi
+				.fn()
+				.mockImplementation((_url: string, init: { signal?: AbortSignal }) =>
+					Promise.resolve({
+						ok: true,
+						status: 200,
+						text: () =>
+							new Promise((_resolve, reject) => {
+								init.signal?.addEventListener(
+									"abort",
+									() =>
+										reject(
+											new DOMException(
+												"The operation was aborted",
+												"AbortError",
+											),
+										),
+									{ once: true },
+								);
+							}),
+					}),
+				),
 		);
 
 	const runSearch = (params: Record<string, unknown>) =>
-		webSearchTool.execute("call", params as any, undefined, undefined, {} as any);
+		webSearchTool.execute(
+			"call",
+			params as any,
+			undefined,
+			undefined,
+			{} as any,
+		);
 
 	it("degrades gracefully when searxng.url is unconfigured", async () => {
 		vi.mocked(readFileSync).mockReturnValue(JSON.stringify({ theme: "dark" }));
@@ -464,12 +476,13 @@ describe("search glyph sync", () => {
 	// A /web off batch emits changed(pi-lean-dimension.search, false) in its
 	// one pass; the glyph must render the off state from that event alone.
 	it("renders ○ searxng after search turns off", async () => {
-		vi
-			.mocked(readFileSync)
-			.mockReturnValue(
-				JSON.stringify({ searxng: { url: "http://localhost:8888" } }),
-			);
-		vi.stubGlobal("fetch", vi.fn().mockResolvedValue({ ok: true, status: 200 }));
+		vi.mocked(readFileSync).mockReturnValue(
+			JSON.stringify({ searxng: { url: "http://localhost:8888" } }),
+		);
+		vi.stubGlobal(
+			"fetch",
+			vi.fn().mockResolvedValue({ ok: true, status: 200 }),
+		);
 
 		const { pi, events, handlers } = mockSearchPi();
 		searchExtension(pi);
@@ -543,7 +556,10 @@ describe("session_start glyph", () => {
 
 	it("reachable at startup: healthy accent glyph + info notify", async () => {
 		configuredSettings();
-		vi.stubGlobal("fetch", vi.fn().mockResolvedValue({ ok: true, status: 200 }));
+		vi.stubGlobal(
+			"fetch",
+			vi.fn().mockResolvedValue({ ok: true, status: 200 }),
+		);
 
 		const { setStatus, notify } = await fireSessionStart("startup");
 
@@ -556,7 +572,10 @@ describe("session_start glyph", () => {
 
 	it("unreachable at startup: error glyph + warning notify", async () => {
 		configuredSettings();
-		vi.stubGlobal("fetch", vi.fn().mockRejectedValue(new Error("ECONNREFUSED")));
+		vi.stubGlobal(
+			"fetch",
+			vi.fn().mockRejectedValue(new Error("ECONNREFUSED")),
+		);
 
 		const { setStatus, notify } = await fireSessionStart("startup");
 

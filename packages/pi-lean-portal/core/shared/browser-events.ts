@@ -21,7 +21,15 @@ export interface DialogLogEntry {
 }
 
 export interface ConsoleEvent {
-	type: "log" | "warn" | "error" | "info" | "debug" | "dir" | "trace" | "assert";
+	type:
+		| "log"
+		| "warn"
+		| "error"
+		| "info"
+		| "debug"
+		| "dir"
+		| "trace"
+		| "assert";
 	text: string;
 	timestamp: number;
 }

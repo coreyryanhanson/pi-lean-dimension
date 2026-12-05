@@ -185,7 +185,13 @@ export class PluginRegistry {
 		return this.orderedNames.flatMap((name) => {
 			const entry = this.entries.get(name);
 			return entry
-				? [{ name, enabled: entry.enabled, capabilities: entry.plugin.capabilities }]
+				? [
+						{
+							name,
+							enabled: entry.enabled,
+							capabilities: entry.plugin.capabilities,
+						},
+					]
 				: [];
 		});
 	}

@@ -15,7 +15,6 @@ import {
 	detectPluginType,
 	DEFAULT_BACKENDS_ROOT,
 } from "../core/plugin-config.js";
-import { PluginRegistry } from "../core/plugin-registry.js";
 import type { PluginConfig } from "../core/plugin-config.js";
 
 // ─── Helpers ─────────────────────────────────────────────────────
@@ -150,11 +149,6 @@ describe("plugin startup loop integration", () => {
 	 * Instead, we verify that the detection and routing logic works.
 	 */
 	let backendsRoot: string;
-	let registry: PluginRegistry;
-
-	beforeEach(() => {
-		registry = new PluginRegistry();
-	});
 
 	afterEach(() => {
 		try {

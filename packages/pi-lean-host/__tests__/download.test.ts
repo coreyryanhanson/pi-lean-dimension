@@ -326,13 +326,9 @@ describe("download write mechanics", () => {
 	it("saveTo on an UNDECLARED op forces the download arm (explicit caller intent wins)", async () => {
 		mockSinkFetch({ body: BODY_TEXT });
 		const dest = saveToPath("out.txt");
-		const r = await restGet(
-			"https://fixture.test",
-			TEXT_OP,
-			{},
-			GUIDE,
-			{ saveTo: dest },
-		);
+		const r = await restGet("https://fixture.test", TEXT_OP, {}, GUIDE, {
+			saveTo: dest,
+		});
 		expect(r.file?.bytes).toBe(BODY_TEXT.length);
 		expect(readFileSync(dest, "utf-8")).toBe(BODY_TEXT);
 	});
@@ -617,7 +613,10 @@ describe("download cap / budget supply", () => {
 			saveTo: dest,
 		});
 		const call = vi.mocked(fetchUrl).mock.calls.at(-1)!;
-		expect(call[1]?.stop).toEqual({ bytes: 8 * 1024 * 1024 * 1024, kind: "cap" });
+		expect(call[1]?.stop).toEqual({
+			bytes: 8 * 1024 * 1024 * 1024,
+			kind: "cap",
+		});
 	});
 
 	it("a byteBudget run resolves the stop bound as a budget, not a cap", async () => {

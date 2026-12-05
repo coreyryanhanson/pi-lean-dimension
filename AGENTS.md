@@ -222,9 +222,22 @@ preflight gate — see [`bench/AGENTS.md`](bench/AGENTS.md).
 
 ## Formatting
 
-Tabs everywhere prettier/oxformat governs (`useTabs: true` already covers
-markdown + JSON; set `indentStyle: "tab"` when oxformat is added for TS).
-Exception: Python stays 4 spaces (PEP 8 / ruff-format default).
+Tabs everywhere prettier/oxformat governs (`useTabs: true` covers markdown +
+JSON via prettier, and TS/JS via oxfmt). Exception: Python stays 4 spaces (PEP 8
+/ ruff-format default).
+
+- **TS/JS** is formatted by **oxfmt** and linted by **oxlint** (both pinned in
+  root `package.json`; configs live in `.oxfmtrc.json` / `.oxlintrc.json`). The
+  husky pre-commit hook runs lint-staged: `oxfmt` then
+  `oxlint --fix --deny-warnings` on staged `.ts` files. `npm run fmt` /
+  `npm run fmt:check` / `npm run lint` cover the whole tree.
+- **markdown + JSON** stay on prettier (`.prettierrc.json`, `lint:md`,
+  `lint:json`, lint-staged).
+- **pi-lens auto-format is disabled** (`.pi-lens.json` `format.enabled: false`):
+  its formatter detection would pick prettier for `.ts` (prettier's config file
+  sorts ahead of oxfmt's in pi-lens selection), fighting oxfmt at the pre-commit
+  hook. Formatting authority lives in the hook; pi-lens still dispatches oxlint
+  for TS lint diagnostics.
 
 ## TypeScript Quirks
 
