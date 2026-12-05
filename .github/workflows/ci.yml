@@ -27,8 +27,15 @@
 #
 # Node 22 (matching engines in package.json), Ubuntu latest
 # (Playwright system deps), Python 3.12 (bridge backends).
+#
+# UV_FROZEN pins every `uv run`/`uv sync` to the committed uv.lock —
+# a dependency edit without a re-lock fails instead of silently
+# resolving fresh versions in CI.
 
 name: CI
+
+env:
+  UV_FROZEN: "1"
 
 on:
   push:
@@ -105,6 +112,11 @@ jobs:
       # dev dependency-group and provisioned by `uv run`; see ruff.toml).
       - name: Setup uv (Python tooling runner)
         uses: astral-sh/setup-uv@v6
+
+      # Assert the committed uv.lock is in sync with pyproject.toml so
+      # the UV_FROZEN runs below always install exactly the locked set.
+      - name: Check uv.lock is up to date
+        run: uv lock --check --project packages/pi-lean-portal/backends/python-base
 
       - name: Lint Python (lint:py)
         run: npm run lint:py
