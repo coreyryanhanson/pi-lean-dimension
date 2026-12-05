@@ -14,9 +14,9 @@
 		"lint:json": "prettier --check \"**/*.json\"",
 		"fmt": "oxfmt",
 		"fmt:check": "oxfmt --check",
-		"lint:py": "uvx ruff@0.14.6 check .",
-		"fmt:py": "uvx ruff@0.14.6 format .",
-		"fmt:py:check": "uvx ruff@0.14.6 format --check .",
+		"lint:py": "uv run --project packages/pi-lean-portal/backends/python-base ruff check .",
+		"fmt:py": "uv run --project packages/pi-lean-portal/backends/python-base ruff format .",
+		"fmt:py:check": "uv run --project packages/pi-lean-portal/backends/python-base ruff format --check .",
 		"version:patch": "npm version patch -ws --no-git-tag-version && node scripts/sync-versions.js && shx rm -rf node_modules packages/*/node_modules package-lock.json && npm install",
 		"version:minor": "npm version minor -ws --no-git-tag-version && node scripts/sync-versions.js && shx rm -rf node_modules packages/*/node_modules package-lock.json && npm install",
 		"version:major": "npm version major -ws --no-git-tag-version && node scripts/sync-versions.js && shx rm -rf node_modules packages/*/node_modules package-lock.json && npm install",
@@ -24,7 +24,7 @@
 		"publish": "npm run prepublishOnly && npm publish -w packages/pi-lean-portal -w packages/pi-lean-search -w packages/pi-lean-host --access public && node scripts/publish-dimension.mjs",
 		"publish:dry": "npm run prepublishOnly && npm publish -w packages/pi-lean-portal -w packages/pi-lean-search -w packages/pi-lean-host --access public --dry-run && node scripts/publish-dimension.mjs --dry-run",
 		"test:ci": "vitest run --exclude='**/chromium*.test.ts' --exclude='**/firefox*.test.ts' --exclude='**/bench/**'",
-		"test:py-bridge": "node scripts/run-py-bridge-tests.mjs",
+		"test:py-bridge": "uv run --project packages/pi-lean-portal/backends/python-base pytest packages/pi-lean-portal/backends/python-base/tests/ -q",
 		"setup:miniwob": "node bench/miniwob/scripts/setup-miniwob.mjs",
 		"test:miniwob": "node bench/miniwob/scripts/miniwob-preflight.mjs && vitest run bench/miniwob/suites/",
 		"release:patch": "node scripts/release.mjs patch",
@@ -55,8 +55,8 @@
 			"oxlint --fix --deny-warnings"
 		],
 		"*.py": [
-			"uvx ruff@0.14.6 format",
-			"uvx ruff@0.14.6 check --fix"
+			"uv run --project packages/pi-lean-portal/backends/python-base ruff format",
+			"uv run --project packages/pi-lean-portal/backends/python-base ruff check --fix"
 		],
 		"**/*.json": [
 			"prettier --write"

@@ -9,6 +9,9 @@ description = "Shared Python bridge library for pi-lean-portal browser automatio
 requires-python = ">=3.10"
 dependencies = ["playwright>=1.50"]
 
+[dependency-groups]
+dev = ["pytest>=9.0", "ruff==0.14.6"]
+
 [tool.pytest.ini_options]
 minversion = "9.0"
 testpaths = ["tests"]

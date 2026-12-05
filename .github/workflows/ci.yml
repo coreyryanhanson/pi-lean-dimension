@@ -2,8 +2,9 @@
 #
 # Runs on every PR and push to main:
 #
-# - structural: markdown lint (lint:md), structural tests (test:ci),
-#   and Python bridge unit tests (test:py-bridge); no browser required.
+# - structural: lint/format gates (prettier, oxfmt, oxlint, and ruff
+#   via uv), structural tests (test:ci), and Python bridge unit tests
+#   (test:py-bridge); no browser required.
 # - miniwob: MiniWoB++ browser tests (test:miniwob) across chromium,
 #   firefox, and the Python bridge backends; individual backends
 #   auto-skip when prerequisites are absent.
@@ -74,6 +75,13 @@ jobs:
       - name: Install dependencies
         run: npm ci
 
+      # Python 3.12 is set up before any `uv run` step so the project
+      # venv (python-base) is created against the pinned interpreter.
+      - name: Setup Python 3.12
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
       # Markdown lint + format check over the whole tree
       # (lint:md = prettier --check + markdownlint-cli2). Runs before
       # the suites so a lint failure fails the job fast.
@@ -88,8 +96,9 @@ jobs:
       - name: Lint TypeScript (lint)
         run: npm run lint
 
-      # Python lint + format check (ruff, pinned via uvx; see ruff.toml).
-      - name: Setup uv (ruff runner)
+      # Python lint + format check (ruff, declared in python-base's
+      # dev dependency-group and provisioned by `uv run`; see ruff.toml).
+      - name: Setup uv (Python tooling runner)
         uses: astral-sh/setup-uv@v6
 
       - name: Lint Python (lint:py)
@@ -108,17 +117,11 @@ jobs:
       # suite (accessibility, bot-detection, transport, the
       # chromium-py/firefox-py routing layers, and the PlaywrightBridge
       # stealth-quirk flags). The tests use fakes/mocks — the `playwright`
-      # import is lazily guarded (`HAS_PLAYWRIGHT`) — so they need only
-      # `pytest` (>=9.0 per pyproject.toml), no Playwright wheel and no
-      # browser binaries. Runs on every PR alongside test:ci.
-      - name: Setup Python 3.12
-        uses: actions/setup-python@v5
-        with:
-          python-version: "3.12"
-
-      - name: Install pytest
-        run: python3 -m pip install --quiet "pytest>=9.0"
-
+      # import is lazily guarded (`HAS_PLAYWRIGHT`) — so no browser
+      # binaries are needed. pytest, ruff, and playwright all live in
+      # the project's declared dependencies/dev-group; `uv run`
+      # provisions the venv on first use. Runs on every PR alongside
+      # test:ci.
       - name: Run Python bridge tests (test:py-bridge)
         run: npm run test:py-bridge
 
@@ -169,13 +172,17 @@ jobs:
         with:
           python-version: "3.12"
 
-      - name: Setup Python venv for bridge backends
-        run: |
-          python3 -m venv packages/pi-lean-portal/backends/python-base/.venv
-          packages/pi-lean-portal/backends/python-base/.venv/bin/pip install \
-            --quiet playwright
-          packages/pi-lean-portal/backends/python-base/.venv/bin/python -m \
-            playwright install chromium firefox
+      # The bridge backends' Python env comes straight from the committed
+      # uv.lock (playwright + pytest + ruff), matching the env the
+      # structural job provisions.
+      - name: Setup uv (Python tooling runner)
+        uses: astral-sh/setup-uv@v6
+
+      - name: Sync bridge backend environment
+        run: uv sync --project packages/pi-lean-portal/backends/python-base
+
+      - name: Install bridge backend browsers (chromium, firefox)
+        run: uv run --project packages/pi-lean-portal/backends/python-base playwright install chromium firefox
 
       - name: Setup MiniWoB++ content
         run: npm run setup:miniwob
