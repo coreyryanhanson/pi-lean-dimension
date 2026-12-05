@@ -67,6 +67,9 @@ interface SearXNGResponse {
 	results: SearXNGResult[];
 	answers: SearXNGAnswer[];
 	suggestions: string[];
+	corrections?: string[];
+	// [engine, human-readable error] tuples; errors may carry "Suspended: "
+	unresponsive_engines?: [string, string][];
 }
 
 // ─── Answer rendering ────────────────────────────────────────────
@@ -182,6 +185,26 @@ function renderAnswers(answers: SearXNGAnswer[]): string {
 	}
 
 	return blocks.join("\n\n");
+}
+
+// Diagnostics for empty results: why upstream engines failed and whether
+// SearXNG suggested a corrected query. Both fields ride every JSON response.
+function emptyResultsHint(data: SearXNGResponse): string {
+	const lines: string[] = [];
+	// SearXNG reports one entry per failing engine with no server-side cap;
+	// cap here like suggestions/answers so a sick instance stays one short line.
+	const engines = data.unresponsive_engines ?? [];
+	const failed = engines
+		.slice(0, 3)
+		.map(([engine, err]) => `${engine} (${err})`);
+	const more = engines.length - failed.length;
+	if (failed.length)
+		lines.push(
+			`Upstream engines failed: ${failed.join(", ")}${more > 0 ? `, …+${more} more` : ""}`,
+		);
+	const correction = data.corrections?.[0];
+	if (correction) lines.push(`Did you mean: "${correction}"?`);
+	return lines.join("\n");
 }
 
 function answerDetail(a: SearXNGAnswer): {
@@ -483,12 +506,17 @@ export const webSearchTool = defineTool({
 			const answerBlocks = renderAnswers(renderedAnswers);
 
 			if (results.length === 0) {
+				const hint = emptyResultsHint(data);
+				const hintSuffix = hint ? `\n\n${hint}` : "";
 				if (answerBlocks) {
 					return {
 						content: [
 							{
 								type: "text" as const,
-								text: answerBlocks + `\n\nNo web results for "${query}".`,
+								text:
+									answerBlocks +
+									`\n\nNo web results for "${query}".` +
+									hintSuffix,
 							},
 						],
 						details: {
@@ -496,6 +524,7 @@ export const webSearchTool = defineTool({
 							query,
 							answers: renderedAnswers.map(answerDetail),
 							answerCount: renderedAnswers.length,
+							...(hint ? { hint } : {}),
 						},
 					};
 				}
@@ -503,10 +532,10 @@ export const webSearchTool = defineTool({
 					content: [
 						{
 							type: "text" as const,
-							text: `No web search results found for "${query}".`,
+							text: `No web search results found for "${query}".` + hintSuffix,
 						},
 					],
-					details: { results: [] },
+					details: { results: [], ...(hint ? { hint } : {}) },
 				};
 			}
 
@@ -627,15 +656,21 @@ export const webSearchTool = defineTool({
 				? answers.map((a) => theme.fg("accent", a.text)).join("\n")
 				: "";
 
+		const hint =
+			typeof details?.hint === "string" && details.hint
+				? `\n${theme.fg("warning", details.hint)}`
+				: "";
+
 		if (answerCount && (!results || results.length === 0)) {
 			let msg = `${theme.fg("muted", `💡 ${answerCount} answer(s) for `)}${theme.fg("accent", `"${query ?? "?"}"`)}`;
+			if (hint) msg += hint;
 			if (answerTexts) msg += `\n${answerTexts}`;
 			return new Text(msg, 0, 0);
 		}
 
 		if (!results || results.length === 0) {
 			const msg = query ? `No results for "${query}"` : "No results";
-			return new Text(theme.fg("dim", msg), 0, 0);
+			return new Text(theme.fg("dim", msg) + hint, 0, 0);
 		}
 
 		const answerBadge = answerCount

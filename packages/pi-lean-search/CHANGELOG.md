@@ -2,6 +2,13 @@
 
 ## [Unreleased]
 
+### Added
+
+- **`web-search` explains empty results** — when a search returns no results,
+  the tool now appends SearXNG's `unresponsive_engines` (failed engines and why)
+  and first `corrections` entry ("Did you mean: …") to its output, so a sick
+  instance is diagnosable instead of looking like a barren query.
+
 ## [0.7.2] - 2026-10-07
 
 ### Changed

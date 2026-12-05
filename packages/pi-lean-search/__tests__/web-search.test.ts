@@ -214,6 +214,23 @@ describe("webSearchTool", () => {
 			expect(answerIdx).toBeLessThan(resultIdx);
 		});
 
+		it("shows hint under the no-results line", () => {
+			const hint = 'Did you mean: "searxng"?';
+			const result = render({ results: [], query: "serxng", hint });
+			expect(result.text).toContain('No results for "serxng"');
+			expect(result.text).toContain(hint);
+		});
+
+		it("shows hint under the answers line", () => {
+			const result = render({
+				answerCount: 1,
+				query: "serxng",
+				hint: 'Did you mean: "searxng"?',
+			});
+			expect(result.text).toContain("1 answer(s)");
+			expect(result.text).toContain('Did you mean: "searxng"?');
+		});
+
 		it("shows answer text when expanded with no results", () => {
 			const result = render(
 				{
@@ -420,6 +437,80 @@ describe("execute answer rendering", () => {
 		expect(r.content[0].text).toContain("wind 18km/h");
 		// source
 		expect(r.content[0].text).toContain("open-meteo");
+	});
+
+	it("empty results surface unresponsive engines + correction hint", async () => {
+		mockFetch({
+			results: [],
+			answers: [],
+			suggestions: [],
+			corrections: ["searxng"],
+			unresponsive_engines: [
+				["google", "bot detected"],
+				["bing", "Suspended: connection timeout"],
+			],
+		});
+
+		const r = (await runSearch({ query: "serxng" })) as any;
+		expect(r.content[0].text).toContain(
+			"Upstream engines failed: google (bot detected), bing (Suspended: connection timeout)",
+		);
+		expect(r.content[0].text).toContain('Did you mean: "searxng"?');
+		expect(r.details.hint).toContain("google (bot detected)");
+	});
+
+	it("caps unresponsive engines at three with a more-count", async () => {
+		mockFetch({
+			results: [],
+			answers: [],
+			suggestions: [],
+			unresponsive_engines: [
+				["duckduckgo", "connection timeout"],
+				["google", "bot detected"],
+				["qwant", "Access denied"],
+				["bing", "unexpected crash"],
+				["brave", "Suspended: too many requests"],
+			],
+		});
+
+		const r = (await runSearch({ query: "nothing" })) as any;
+		expect(r.content[0].text).toContain(
+			"Upstream engines failed: duckduckgo (connection timeout), google (bot detected), qwant (Access denied), …+2 more",
+		);
+		expect(r.content[0].text).not.toContain("bing");
+		expect(r.details.hint).toContain("…+2 more");
+	});
+
+	it("empty results with answers keep hint after the answer blocks", async () => {
+		mockFetch({
+			results: [],
+			answers: [{ template: "answer/legacy.html", answer: "42" }],
+			suggestions: [],
+			corrections: ["searxng"],
+			unresponsive_engines: [["google", "bot detected"]],
+		});
+
+		const r = (await runSearch({ query: "serxng" })) as any;
+		expect(r.content[0].text).toContain("42");
+		expect(r.content[0].text).toContain(
+			"Upstream engines failed: google (bot detected)",
+		);
+		const answerIdx = r.content[0].text.indexOf("42");
+		const hintIdx = r.content[0].text.indexOf("Upstream engines failed");
+		expect(answerIdx).toBeGreaterThan(-1);
+		expect(hintIdx).toBeGreaterThan(answerIdx);
+		expect(r.details.answerCount).toBe(1);
+		expect(r.details.hint).toContain("google (bot detected)");
+	});
+
+	it("empty results without diagnostics stay bare", async () => {
+		mockFetch({ results: [], answers: [], suggestions: [] });
+
+		const r = (await runSearch({ query: "nothing" })) as any;
+		expect(r.content[0].text).toBe(
+			'No web search results found for "nothing".',
+		);
+		expect(r.details.hint).toBeUndefined();
 	});
 
 	it("unknown template falls back to legacy heuristic", async () => {
