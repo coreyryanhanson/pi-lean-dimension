@@ -4,11 +4,11 @@
 >
 > **This file owns monorepo-level truth only.** For portal internals (the
 > `BrowserPlugin` interface, router dispatch, status bar `browser` slot,
-> profile/cookie persistence mechanics, guides, key-tools table, engine parity,
-> snapshot cache, nav-settle, bot-detection, `BROWSER_DEBUG`, the `backends/` vs
-> `core/` boundary, per-file test lists, and the full constraints & debt list),
-> see [`packages/pi-lean-portal/AGENTS.md`](packages/pi-lean-portal/AGENTS.md).
-> For the search-owned `search` status bar slot, see
+> profile/cookie persistence mechanics, guides, engine parity, snapshot cache,
+> nav-settle, bot-detection, `BROWSER_DEBUG`, the `backends/` vs `core/`
+> boundary, portal test layout, and the full constraints & debt list), see
+> [`packages/pi-lean-portal/AGENTS.md`](packages/pi-lean-portal/AGENTS.md). For
+> the search-owned `search` status bar slot, see
 > [`packages/pi-lean-search/AGENTS.md`](packages/pi-lean-search/AGENTS.md). For
 > host internals (the `/api` subcommand semantics, toggle states & focus-mode
 > guard, guide schema & versioning, auth/secrets/oauth machinery, `api-guides/`
@@ -20,45 +20,38 @@
 
 An npm-workspaces monorepo containing four packages:
 
-- **`pi-lean-portal`** — Interactive web browsing (owns `/web` command). **12
-  tools + 1 command.**
+- **`pi-lean-portal`** — Interactive web browsing (owns `/web` command).
 - **`pi-lean-search`** — SearXNG search tool (`web-search`), wired into portal's
-  `/web` toggle. **1 tool + 1 command** (`/searxng-status`).
+  `/web` toggle (owns `/searxng-status`).
 - **`pi-lean-host`** — Declarative HTTP API client (`api-guide`, `api-fetch`,
   `api-learn`, `api-probe`, `api-scaffold`, `api-store`, `oauth-mint`, `/api`
-  namespace). **7 tools + 1 command.**
+  namespace).
 - **`pi-lean-dimension`** — Umbrella meta-package that bundles portal + search +
   host (codeless manifest).
 
 The MiniWoB++ evaluation harness was dissolved out of the workspaces and lives
 at `bench/miniwob/` — it is research tooling, not a pi extension.
 
-With search + host installed, the suite totals **20 tools + 3 commands** (portal
-12 + search 1 + host 7). Architecture: plugin-based dispatch via
-`PluginRegistry` + typed `BrowserPlugin` interface + stateless `web-fetch`
-tool + declarative HTTP API helpers (`pi-lean-host/core/resolve-op.ts` is the
-single shared guide-resolution → helper → transform → auth → dispatch sequence
-used by both `api-fetch` and `/api verify`). Portal entrypoint:
-`packages/pi-lean-portal/index.ts`. Host entrypoint:
-`packages/pi-lean-host/index.ts`. Search entrypoint:
+Architecture: plugin-based dispatch via `PluginRegistry` + typed `BrowserPlugin`
+interface + stateless `web-fetch` tool + declarative HTTP API helpers
+(`pi-lean-host/core/resolve-op.ts` is the single shared guide-resolution →
+helper → transform → auth → dispatch sequence used by both `api-fetch` and
+`/api verify`). Portal entrypoint: `packages/pi-lean-portal/index.ts`. Host
+entrypoint: `packages/pi-lean-host/index.ts`. Search entrypoint:
 `packages/pi-lean-search/index.ts`.
 
 ## Developer Commands
 
 ```bash
-npm test                                           # vitest run — all workspace tests (may hang if browser binaries missing)
-npm run test:ci                                     # Structural + contributed-backend contract tests (excludes chromium/firefox/bench). Runs contributed/* contract tests when backends are installed — expect 2-3 min on a dev machine with backends; use 300s+ timeout if wrapping.
-npm run test:py-bridge                              # Python bridge unit tests (pytest, 264 pure-logic tests under packages/pi-lean-portal/backends/python-base/tests/ — needs only `pytest>=9.0`, no browser). Uses the package-local .venv if present, else system `python3`.
-npm run test:miniwob                                # MiniWoB++ cross-engine test suite (host: 130 tasks × 4 backends + smoke, auto-skips)
-npm run setup:miniwob                               # one-time clone of MiniWoB++ content
-# (no dedicated venv needed — the driver uses the plugin's Python path)
-npx vitest run packages/pi-lean-portal/__tests__/router-dispatch.test.ts  # single test file (fast, ~1s)
-npx vitest run packages/pi-lean-portal/__tests__/cookie-persistence.test.ts  # Chromium persistence
-npx vitest run packages/pi-lean-portal/__tests__/firefox.test.ts  # Firefox contract tests
-npx vitest run bench/miniwob/suites/                # run all MiniWoB suites (see bench/AGENTS.md for the file list + preflight gate)
-npm run test:watch                                 # vitest in watch mode
-npm run publish:dry                                # dry-run publish (portal+search --dry-run + dimension --dry-run) — inspect tarballs
-npm run publish                                    # full publish (portal+search npm publish + dimension publish)
+npm test                                 # vitest run — all workspace tests (may hang if browser binaries missing)
+npm run test:ci                          # Structural + contributed-backend contract tests; 2-3 min with backends installed
+npm run test:py-bridge                   # Python bridge unit tests (pytest, no browser)
+npm run test:miniwob                     # MiniWoB++ cross-engine suite (auto-skips without browsers) — see bench/AGENTS.md
+npm run setup:miniwob                    # one-time clone of MiniWoB++ content
+npm run test:watch                       # vitest in watch mode
+npm run publish:dry                      # dry-run publish — inspect tarballs
+npm run publish                          # full publish
+npx vitest run <path/to/test.ts>         # single test file
 ```
 
 There is no build step (`noEmit: true` in tsconfig). The extension is loaded
@@ -78,7 +71,7 @@ pi-lean-dimension/                       (monorepo root)
 ├── package.json                         (name: pi-lean-portal-workspace, private, workspaces: ["packages/*"])
 ├── tsconfig.base.json
 ├── vitest.config.ts
-├── scripts/                             sync-versions.js, release.mjs, publish-dimension.mjs, run-py-bridge-tests.mjs, normalize-changelog.mjs
+├── scripts/                             sync-versions.js, release.mjs, publish-dimension.mjs, run-py-bridge-tests.mjs, normalize-changelog.mjs, __tests__/
 ├── AGENTS.md                            (this file — monorepo-level truth)
 ├── README.md                            (install matrix), CHANGELOG.md, LICENSE
 ├── bench/                               MiniWoB++ harness — see bench/AGENTS.md (not a workspace pkg; excluded from test:ci)
@@ -92,9 +85,9 @@ pi-lean-dimension/                       (monorepo root)
 
 ## Architecture (suite-level overview)
 
-Portal dispatches through a `PluginRegistry` + typed `BrowserPlugin` interface;
-`web-fetch` is stateless. All backends implement the same 19-method interface
-(18 required + 1 optional), so the 12 browser tools are backend-agnostic.
+Portal dispatches through a `PluginRegistry` + typed `BrowserPlugin` interface
+(`core/plugin-api.ts` is the method list); `web-fetch` is stateless. Every
+backend implements the whole set, so the browser tools are backend-agnostic.
 
 **Shipped backends (config-driven):** `chromium` (Node, enabled), `firefox`
 (Node, enabled), `chromium-py` (Python, opt-in), `firefox-py` (Python, opt-in) —
@@ -105,55 +98,29 @@ explicitly listed with an absolute `pythonPath` — see
 `packages/pi-lean-portal/AGENTS.md` ("Stealth backends") and
 `packages/pi-lean-portal/contributed/README.md`.
 
-> For the `BrowserPlugin` method list, router dispatch, the status bar `browser`
-> slot, profile/cookie persistence, guides, key-tools table, engine parity,
-> snapshot cache, nav-settle, bot-detection tiers, `browser-inspect` internals,
-> the `backends/` vs `core/` boundary, and the full constraints & debt list, see
-> [`packages/pi-lean-portal/AGENTS.md`](packages/pi-lean-portal/AGENTS.md). The
-> search-owned `search` status bar slot is documented in
-> [`packages/pi-lean-search/AGENTS.md`](packages/pi-lean-search/AGENTS.md).
+### Registered Tools
 
-### Registered Tools (20 total with search + host)
-
-**Portal (12):** web-fetch, browser-navigate, browser-snapshot, browser-click,
+**Portal:** web-fetch, browser-navigate, browser-snapshot, browser-click,
 browser-type, browser-scroll, browser-back, browser-press, browser-console,
 browser-inspect, web-guide, web-learn
 
-**Search (1):** web-search
+**Search:** web-search
 
-**Host (7):** api-guide, api-fetch, api-learn, api-probe, api-scaffold,
-api-store, oauth-mint
+**Host:** api-guide, api-fetch, api-learn, api-probe, api-scaffold, api-store,
+oauth-mint
 
 ### Registered Commands
 
-**Portal:** `/web on|off|learn|install|cookies|profile|status` — `/web on`
-(browsing only), `/web off` (all disabled), `/web learn` (browsing +
-guide-saving via web-learn), `/web install` (browser binaries via the bundled
-playwright CLI; `chromium|firefox` for a single engine, dialog in TUI, manual
-command printed elsewhere),
-`/web cookies list|clear|import [file]|export [file]|remove|forget`
-(inspect/clear/curate the resolved target profile's cookies — live jar when this
-conversation's session runs on it, saved state on disk otherwise; import a
-Netscape cookies.txt file into the resolved target profile — no file opens a
-TUI-only paste dialog; export the target's cookies back out as a Netscape
-cookies.txt file, or render the text with no file argument; `remove`/`forget`
-curate individual cookies or whole dot-blind domains, via TUI multi-select
-pickers with no argument or `remove <name>`/`forget <domain> --confirm`),
-`/web profile` (list/create/delete/clear saved profiles), `/web status`
-(backends + browsers + sessions + profiles), `/web` (show current state).
-`/web on|off|learn` co-activate search when `pi-lean-search` is installed.
+**Portal:** `/web` — subcommands `on`, `off`, `learn`, `install`, `cookies`,
+`profile`, `status`.
 
-**Search:** `/searxng-status` — test the full SearXNG search pipeline and update
-the status bar glyph.
+**Search:** `/searxng-status` — test the SearXNG pipeline, update the status bar
+glyph.
 
-**Host:**
-`/api on|off|learn|status|helpers|secrets|verify|delete|oauth|bootstrap` —
-`/api on` (API tools enabled), `/api learn` (authoring mode: adds api-learn +
-api-probe + api-scaffold + api-store + oauth-mint), `/api off` (all disabled).
-Subcommand semantics, toggle states & focus-mode guard, and the two-state
-cascade live in
-[`packages/pi-lean-host/AGENTS.md`](packages/pi-lean-host/AGENTS.md) ("Toggle
-states & focus-mode guard").
+**Host:** `/api` — subcommands `on`, `off`, `learn`, `status`, `helpers`,
+`secrets`, `verify`, `delete`, `oauth`, `bootstrap`. Subcommand semantics,
+toggle states & focus-mode guard, and the two-state cascade live in
+[`packages/pi-lean-host/AGENTS.md`](packages/pi-lean-host/AGENTS.md).
 
 **Defaults for new sessions** are resolved by the `pi-tool-masking` library, not
 portal/search/host code: `initBrowserToggle` and `initApiToggle` pass the
@@ -215,113 +182,43 @@ and search's glyph follows `changed`/`restored` on search's own id.
   (chromium, firefox, chromium-py, firefox-py, etc.) against the `BrowserPlugin`
   interface contract. Require their respective browser engine.
 
-### Test file summary
-
-| Category                | Location                                                     | Files (~) | Tests (~)                              | Requires browser?                             |
-| ----------------------- | ------------------------------------------------------------ | --------- | -------------------------------------- | --------------------------------------------- |
-| Portal structural       | `pi-lean-portal/__tests__/` + package root (`ship-manifest`) | 38        | ~875                                   | No                                            |
-| Python bridge unit      | `pi-lean-portal/backends/python-base/tests/`                 | 7         | 264                                    | No (pytest only)                              |
-| Portal contract/backend | `pi-lean-portal/__tests__/`                                  | 10        | varies                                 | Per-backend (auto-skip)                       |
-| MiniWoB behavioral      | `bench/miniwob/suites/`                                      | 8         | 130 tasks × 4 + user-backends + smoke* | Chromium + Firefox + Python + MiniWoB content |
-| Search                  | `pi-lean-search/`                                            | 2         | 35                                     | No                                            |
-| Host structural         | `pi-lean-host/__tests__/`                                    | 45        | ~1155                                  | No                                            |
-| Host recipe-validity    | `pi-lean-host/api-guides/<domain>/*.test.ts`                 | 15        | ~51                                    | No                                            |
-| Script tests            | `scripts/__tests__/`                                         | 1         | 13                                     | No                                            |
-
-Per-file detail for the portal-owned test lists (structural, python bridge,
-per-backend contract, shared test utilities) lives in
+Portal test detail (the split principle is above) lives in
 [`packages/pi-lean-portal/AGENTS.md`](packages/pi-lean-portal/AGENTS.md)
-("Testing (portal detail)"). Host-owned test detail lives in
+("Testing"). Host-owned test detail lives in
 [`packages/pi-lean-host/AGENTS.md`](packages/pi-lean-host/AGENTS.md). MiniWoB
 suite detail (preflight gate, prerequisites, env overrides, suite files,
 coverage ceiling) lives in [`bench/AGENTS.md`](bench/AGENTS.md).
 
 ### MiniWoB Integration
 
-Behavioral MiniWoB++ evaluation lives under `bench/` — **see
-[`bench/AGENTS.md`](bench/AGENTS.md)** for commands, the preflight gate (don't
-bypass), prerequisites, env overrides, suite files, the `registerMiniwobSuite`
-extension point, and the coverage ceiling. It is research tooling, not a
-workspace package: excluded from `npm run test:ci` and runs only under
-`npm run test:miniwob`. The BrowserGym-removal / host setup decision record is
+Behavioral MiniWoB++ evaluation lives under `bench/` — research tooling, not a
+workspace package: excluded from `npm run test:ci`, runs only under
+`npm run test:miniwob`. See [`bench/AGENTS.md`](bench/AGENTS.md) for commands,
+the preflight gate (don't bypass it), prerequisites, env overrides, suite files
+and the coverage ceiling. Decision record:
 [`docs/decisions/miniwob-and-host-setup.md`](docs/decisions/miniwob-and-host-setup.md).
 
 ## CI Pipeline
 
-The repository includes a GitHub Actions workflow at `.github/workflows/ci.yml`
-that runs on every PR and push to `main`, split into three jobs, two gated by
-inputs on `workflow_dispatch` (both default to **off** so a bare manual run only
-hits structural; push/PR always runs both `structural` + `miniwob`):
+`.github/workflows/ci.yml` runs three jobs; the workflow file is the source of
+truth for the step lists.
 
-**`structural` job (fast, no browser):** runs on every PR/push and on manual
-dispatch.
+- **`structural`** — every PR/push and manual dispatch. Fast, no browser: md
+  lint, `npm run test:ci`, Python bridge unit tests (Python 3.12 + `pytest`).
+- **`miniwob`** — always on push/PR, opt-in on `workflow_dispatch`. Depends on
+  `structural`; installs Chromium + Firefox + a Python `playwright` venv, then
+  runs the remote-attach contract suites and `npm run test:miniwob` over
+  `bench/miniwob/suites/`. Each suite auto-skips without its browser prereqs,
+  which keeps bare CI green without path filtering.
+- **`contributed`** — opt-in only, depends on `structural`. Installs the pinned
+  Camoufox stack from `packages/pi-lean-portal/contributed/camoufox-py/pin.json`
+  and runs its contract + user-backends suites. The pinned stack and its upgrade
+  procedure live in `packages/pi-lean-portal/contributed/README.md` ("Pinned CI
+  stack").
 
-1. **Checkout** the repository
-2. **Setup Node.js 22** with npm caching
-3. **Install dependencies** via `npm ci`
-4. **Lint markdown** via `npm run lint:md` (prettier --check + markdownlint-cli2
-   over the changelogs)
-5. **Run structural tests** via `npm run test:ci` (excludes
-   `**/chromium*.test.ts`, `**/firefox*.test.ts`, `**/bench/**`)
-6. **Setup Python 3.12** + install `pytest>=9.0`
-7. **Run Python bridge unit tests** via `npm run test:py-bridge` (264 pure-logic
-   pytest tests under `packages/pi-lean-portal/backends/python-base/tests/` — no
-   Playwright wheel or browser binaries required)
-
-**`miniwob` job (cross-engine browser tests, depends on structural):**
-
-- On push/PR: always runs.
-- On `workflow_dispatch`: runs only when the **miniwob** input is toggled on.
-
-1. **Checkout** + **Setup Node.js 22** + `npm ci`
-2. **Install Playwright Chromium** (drives Node chromium, chromium-py, and
-   chromium-remote suites)
-3. **Install Playwright Firefox** (drives Node firefox, firefox-py, and
-   firefox-remote suites)
-4. **Run remote-attach contract suites** via `npx vitest run`
-   (`chromium-remote.test.ts` + `firefox-remote.test.ts` — excluded from
-   `test:ci` by their engine prefixes; attach to locally launched browsers, no
-   Docker required)
-5. **Setup Python 3.12 + venv** with `playwright` pip package (drives
-   chromium-py + firefox-py suites)
-6. **Clone MiniWoB++ content** via `npm run setup:miniwob`
-7. **Run all MiniWoB browser tests** via `npm run test:miniwob` (runs
-   `bench/miniwob/suites/`, covering all 8 suite files)
-8. **Upload test artifacts on failure** (vitest output, Playwright traces)
-
-**Auto-skip gates:** each suite file auto-skips when its browser prereqs are
-absent — see [`bench/AGENTS.md`](bench/AGENTS.md). This keeps `npm test` /
-`npm run test:ci` green in bare CI without path-filtering logic.
-
-**`contributed` job (opt-in, Camoufox user-backends validation):**
-
-`workflow_dispatch`-only — does NOT run on every PR. Trigger manually from the
-Actions tab and toggle the **contributed** input on. Depends on `structural`
-passing.
-
-1. **Checkout** + **Setup Node.js 22** + `npm ci`
-2. **Install Firefox system deps** via `npx playwright install-deps firefox`
-3. **Setup Python 3.12 + user-backends venv** using the pinned versions in
-   `packages/pi-lean-portal/contributed/camoufox-py/pin.json` (the CI workflow
-   reads package + binary + playwright from that sidecar via `jq`; PyPI package
-   pinned since Jul 14 2026, binary re-pinned to the current release
-   `159.0-beta.43` and playwright pinned to `1.64.1` on Nov 30 2026 — see
-   `packages/pi-lean-portal/contributed/README.md` "Pinned CI stack" for the
-   upgrade procedure)
-4. **Copy Camoufox bridge template** and pin manifest from
-   `packages/pi-lean-portal/contributed/camoufox-py/` (`bridge.py` + `pin.json`)
-   into the user-backends tree
-5. **Clone MiniWoB++ content** via `npm run setup:miniwob`
-6. **Start MiniWoB static server** on port 8080
-7. **Run Camoufox contract tests** + the `miniwob-user-backends.test.ts` suite
-   (which discovers the installed Camoufox backend)
-8. **Upload test artifacts on failure** (vitest output, Playwright traces)
-
-**Manual trigger:** The workflow also supports `workflow_dispatch` for
-re-running jobs from the Actions tab without pushing a new commit. The
-**miniwob** and **contributed** inputs both default to **off**; turn them on to
-run the respective jobs. When both are off, only the `structural` job runs
-(fast, no browser required).
+Both `workflow_dispatch` inputs (**miniwob**, **contributed**) default to off,
+so a bare manual run only exercises `structural`. Never bypass the MiniWoB
+preflight gate — see [`bench/AGENTS.md`](bench/AGENTS.md).
 
 ## TypeScript Quirks
 
