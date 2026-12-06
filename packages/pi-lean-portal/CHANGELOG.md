@@ -2,6 +2,8 @@
 
 ## [Unreleased]
 
+## [0.8.0] - 2026-12-06
+
 ### New Features
 
 - **Remote browser backends** — attach to a browser someone else started instead
