@@ -17,6 +17,7 @@
 		"**/.venv/**",
 		"**/.pytest_cache/**",
 		"**/.ruff_cache/**",
-		"**/.pi-subagents/**"
+		"**/.pi-subagents/**",
+		"packages/pi-lean-dimension/CHANGELOG.md"
 	]
 }

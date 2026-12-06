@@ -59,6 +59,7 @@ npm run test:miniwob                     # MiniWoB++ cross-engine suite (auto-sk
 npm run setup:miniwob                    # one-time clone of MiniWoB++ content
 npm run test:watch                       # vitest in watch mode
 npm run release -- <pi-lean-portal|pi-lean-host|pi-lean-search> <patch|minor|major|x.y.z> [--dry-run] [--stage]   # release one child (--stage uses `npm stage publish`, approve by hand)
+npm run release:dimension [--dry-run] [--stage]   # release the pi-lean-dimension bundle (train resolved from manifests + releases.json)
 npx vitest run <path/to/test.ts>         # single test file
 ```
 
@@ -69,9 +70,15 @@ prettier and linted with markdownlint-cli2 (`npm run lint:md`; enforced by a
 `scripts/release.mjs`, which bumps one workspace, promotes its `## [Unreleased]`
 changelog section, packs and publishes it; there is no enforced lockstep and no
 per-child git tags — the release commit (`release(<child>): <version>`) is the
-durable record. The `pi-lean-dimension` bundle is released by hand until its own
-automation lands; until then nothing keeps its child dependency ranges current,
-so do not publish the bundle.
+durable record. The `pi-lean-dimension` bundle is released via
+`npm run release:dimension` (`scripts/release-dimension.mjs`), which resolves
+the train from the worktree manifests and the ledger (`releases.json`), composes
+the bundle changelog from the published child tarballs
+(`scripts/compose-changelog.mjs`), and commits the manifest + ledger row before
+packing and publishing, then tags `v<train version>` and pushes main + the tag
+atomically — the bundle (only) carries a release tag (`--dry-run`/`--stage`
+supported; see
+[`packages/pi-lean-dimension/AGENTS.md`](packages/pi-lean-dimension/AGENTS.md)).
 
 ## Directory Layout
 
@@ -83,7 +90,8 @@ pi-lean-dimension/                       (monorepo root)
 ├── package.json                         (name: pi-lean-portal-workspace, private, workspaces: the three children listed explicitly — dimension is not a workspace)
 ├── tsconfig.base.json
 ├── vitest.config.ts
-├── scripts/                             release.mjs (per-child releaser), lib/ (shared release plumbing), normalize-changelog.mjs, __tests__/
+├── scripts/                             release.mjs (per-child releaser), release-dimension.mjs (bundle releaser), compose-changelog.mjs (bundle changelog composer), lib/ (shared release plumbing), normalize-changelog.mjs, __tests__/
+├── releases.json                        bundle release ledger — one row per train (date + per-child versions); release:dimension appends
 ├── AGENTS.md                            (this file — monorepo-level truth)
 ├── README.md                            (install matrix), LICENSE
 ├── bench/                               MiniWoB++ harness — see bench/AGENTS.md (not a workspace pkg; excluded from test:ci)

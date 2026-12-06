@@ -20,26 +20,24 @@
 	},
 	"files": [
 		"LICENSE",
-		"README.md"
+		"README.md",
+		"extensions/",
+		"CHANGELOG.md"
 	],
 	"scripts": {
+		"prepack": "cp ../../LICENSE ./LICENSE && cp ../../README.md ./README.md",
 		"test": "vitest run"
 	},
 	"pi": {
 		"extensions": [
-			"./node_modules/pi-lean-portal/index.ts",
-			"./node_modules/pi-lean-search/index.ts",
-			"./node_modules/pi-lean-host/index.ts"
+			"./extensions/portal.ts",
+			"./extensions/host.ts",
+			"./extensions/search.ts"
 		]
 	},
 	"dependencies": {
 		"pi-lean-portal": "^0.7.2",
 		"pi-lean-search": "^0.7.2",
 		"pi-lean-host": "^0.7.2"
-	},
-	"bundledDependencies": [
-		"pi-lean-portal",
-		"pi-lean-search",
-		"pi-lean-host"
-	]
+	}
 }

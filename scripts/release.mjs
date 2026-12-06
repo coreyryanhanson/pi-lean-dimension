@@ -33,68 +33,28 @@ import {
 	tightenSpacing,
 } from "./normalize-changelog.mjs";
 import {
+	CHILD_ORDER,
+	SEMVER_RE,
 	assertCleanTree,
 	assertMainSynced,
 	assertOnMain,
+	assertTarballBasics,
+	bumpVersion,
 	capture,
+	compareVersions,
 	fail,
-	findForbiddenMembers,
 	packToStage,
 	publishAndPush,
 	readJson,
 	registryProbe,
 	run,
+	whoami,
 } from "./lib/release-runtime.mjs";
 
-const CHILDREN = new Set(["pi-lean-portal", "pi-lean-host", "pi-lean-search"]);
+const CHILDREN = new Set(CHILD_ORDER);
 const BUMP_TYPES = new Set(["major", "minor", "patch"]);
-const SEMVER_RE = /^\d+\.\d+\.\d+$/;
 const USAGE =
 	"Usage: node scripts/release.mjs <pi-lean-portal|pi-lean-host|pi-lean-search> <patch|minor|major|x.y.z> [--dry-run] [--stage]";
-
-// ---------------------------------------------------------------------------
-// Pure helpers (unit-tested in scripts/__tests__/release.test.ts)
-// ---------------------------------------------------------------------------
-
-/** The target version `npm version <bump>` computes from `current`. */
-export function bumpVersion(current, bump) {
-	const [major, minor, patch] = current.split(".").map(Number);
-	if (bump === "major") return `${major + 1}.0.0`;
-	if (bump === "minor") return `${major}.${minor + 1}.0`;
-	return `${major}.${minor}.${patch + 1}`;
-}
-
-/** Numeric semver comparison: negative when a < b, positive when a > b, 0 when equal. */
-export function compareVersions(a, b) {
-	const left = a.split(".").map(Number);
-	const right = b.split(".").map(Number);
-	for (let i = 0; i < 3; i++) {
-		const diff = (left[i] ?? 0) - (right[i] ?? 0);
-		if (diff !== 0) return diff;
-	}
-	return 0;
-}
-
-/**
- * files[] entries a tarball member list does not cover. Members carry the
- * `package/` prefix, which is stripped before matching. `!`-prefixed
- * negations are skipped (npm applies them best-effort; the exclusions they
- * stand for are asserted positively via findForbiddenMembers instead).
- * A trailing-`/` entry needs at least one member with that prefix; every
- * other entry must appear verbatim.
- */
-export function missingFilesEntries(members, files) {
-	const stripped = members.map((m) => m.replace(/^package\//, ""));
-	const missing = [];
-	for (const entry of files) {
-		if (entry.startsWith("!")) continue;
-		const covered = entry.endsWith("/")
-			? stripped.some((m) => m.startsWith(entry))
-			: stripped.includes(entry);
-		if (!covered) missing.push(entry);
-	}
-	return missing;
-}
 
 // ---------------------------------------------------------------------------
 // Preflight
@@ -213,16 +173,6 @@ function preflight({ child, bump, dryRun }) {
 	return { changelogPath, target, name };
 }
 
-function whoami() {
-	try {
-		return capture("npm", ["whoami"]).trim();
-	} catch (err) {
-		fail(
-			`Refusing: npm whoami failed — run \`npm login\` and retry.\n${err.message}`,
-		);
-	}
-}
-
 // ---------------------------------------------------------------------------
 // Steps
 // ---------------------------------------------------------------------------
@@ -323,18 +273,7 @@ function packAndAssert(child, name, version, date) {
 	);
 
 	const files = readJson(join("packages", child, "package.json")).files ?? [];
-	const missing = missingFilesEntries(members, files);
-	if (missing.length > 0) {
-		throw new Error(
-			`Tarball is missing files[] entries: ${missing.join(", ")}`,
-		);
-	}
-	const forbidden = findForbiddenMembers(members);
-	if (forbidden.length > 0) {
-		throw new Error(
-			`Tarball contains forbidden paths: ${forbidden.join(", ")}`,
-		);
-	}
+	assertTarballBasics(members, files);
 
 	if (!members.includes("package/CHANGELOG.md")) {
 		throw new Error("Tarball does not contain CHANGELOG.md.");

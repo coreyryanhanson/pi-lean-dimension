@@ -12,21 +12,11 @@
 ## What this package is
 
 **A codeless manifest package.** It bundles `pi-lean-portal`, `pi-lean-search`,
-and `pi-lean-host` into a single `pi install` command via
-`bundledDependencies` + `node_modules/...` paths in `pi.extensions`:
-
-```jsonc
-{
-	"pi": {
-		"extensions": [
-			"./node_modules/pi-lean-portal/index.ts",
-			"./node_modules/pi-lean-search/index.ts",
-			"./node_modules/pi-lean-host/index.ts"
-		]
-	},
-	"bundledDependencies": ["pi-lean-portal", "pi-lean-search", "pi-lean-host"]
-}
-```
+and `pi-lean-host` into a single `pi install` command: the children are plain
+`dependencies` (pinned to exact released versions by the releaser), and
+`pi.extensions` names one wrapper file per child under `extensions/`, each a
+one-line re-export of that child's runtime entry point (e.g.
+`extensions/portal.ts` is `export { default } from "pi-lean-portal";`).
 
 One `pi install npm:pi-lean-dimension` loads all three extensions under a single
 settings entry. `/web` registers **once** (owned by the bundled `pi-lean-portal`
@@ -35,12 +25,33 @@ requires a running SearXNG server + URL config for search to function (the
 browser works immediately; `web-search` self-documents its setup on first call
 if SearXNG isn't configured).
 
+## Release
+
+The bundle ships via `npm run release:dimension`
+(`scripts/release-dimension.mjs`): it resolves the train from the worktree
+manifests and the ledger, refuses unless the newest ledger key equals this
+package's manifest version (a missing train row must be repaired, not skipped),
+appends the train's row to `releases.json` (repo root — the sole date and
+attribution source), composes `CHANGELOG.md` from the published child tarballs
+(`scripts/compose-changelog.mjs`), commits manifest + ledger row, then packs,
+verifies (tarball integrity, wrapper re-exports, registry state), publishes, and
+finally tags `v<train version>` and pushes main + the tag atomically (the push
+only after the registry serves the version; if the tag or push fails, the
+printed instructions finish it by hand). `--dry-run` and `--stage`
+(`npm stage publish`, approve by hand) are supported. The committed manifest is
+the source of truth for the child pins; the tarball's
+`CHANGELOG.md`/`LICENSE`/`README.md` are generated at pack time and are not part
+of the release commit.
+
 ## Files
 
-- `package.json` — the manifest. No code, no dependencies beyond the bundled
-  children.
-- `README.md` — user-facing docs (install, prerequisites, full tool list).
+- `package.json` — the manifest: `pi.extensions` wrapper targets, exact child
+  pins after a release, `files[]`.
+- `extensions/` — one wrapper per child, re-exporting the child's runtime entry.
+- `__tests__/` — structural guards over the manifest and wrappers
+  (`manifest.test.ts`, `host-deps.test.ts`), run in `test:ci`.
+- `AGENTS.md` — this file.
 
-There is nothing to maintain here beyond the manifest. Changes to the suite
-happen in the bundled children; this package only ships when the bundled set or
-version range changes.
+Everything else in the published tarball is generated at pack time. Changes to
+the suite happen in the bundled children; this package only ships when the
+bundled set or a child version changes.

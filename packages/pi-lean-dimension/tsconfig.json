@@ -1,7 +1,12 @@
 {
 	"extends": "../../tsconfig.base.json",
 	"compilerOptions": {
-		"types": ["node", "vitest/globals"]
+		"types": ["node", "vitest/globals"],
+		// portal's types condition (core/plugin-api.ts) has no default export,
+		// so the wrapper's re-export needs the runtime entry point instead.
+		"paths": {
+			"pi-lean-portal": ["../pi-lean-portal/index.ts"]
+		}
 	},
 	"include": ["**/*.ts"],
 	"exclude": ["node_modules"]

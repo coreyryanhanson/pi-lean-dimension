@@ -1,11 +1,11 @@
 /**
- * Tests for the release tooling's pure helpers: the semver arithmetic and
- * registry probes shared by the release scripts (scripts/lib/
- * release-runtime.mjs) and the child releaser's tarball files[]-coverage
- * assertion. Changelog promotion lives in normalize-changelog.mjs and is
- * tested in normalize-changelog.test.ts. The CLI pipeline itself is not
- * unit-tested; it is verified by a --dry-run rehearsal against the staged
- * tarball.
+ * Tests for the release tooling's pure helpers in scripts/lib/
+ * release-runtime.mjs: the semver arithmetic and vocabulary shared by the
+ * release scripts, the registry probes, and the child releaser's tarball
+ * files[]-coverage assertion. Changelog promotion lives in
+ * normalize-changelog.mjs and is tested in normalize-changelog.test.ts. The
+ * CLI pipeline itself is not unit-tested; it is verified by a --dry-run
+ * rehearsal against the staged tarball.
  */
 import { chmodSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -14,10 +14,8 @@ import { describe, expect, it } from "vitest";
 import {
 	bumpVersion,
 	compareVersions,
-	missingFilesEntries,
-} from "../release.mjs";
-import {
 	findForbiddenMembers,
+	missingFilesEntries,
 	registryLatest,
 	registryProbe,
 } from "../lib/release-runtime.mjs";
@@ -146,6 +144,7 @@ describe("findForbiddenMembers", () => {
 		["package/core/AGENTS.md"],
 		["package/tsconfig.json"],
 		["package/contributed/camoufox-py/bridge.py"],
+		["package/node_modules/pi-lean-portal/index.ts"],
 	])("flags %s", (member) => {
 		expect(findForbiddenMembers([member])).toEqual([
 			member.replace(/^package\//, ""),
