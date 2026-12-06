@@ -80,5 +80,11 @@
 		"pi-lean-portal": "0.7.2",
 		"pi-lean-host": "0.7.2",
 		"pi-lean-search": "0.7.2"
+	},
+	"0.8.0": {
+		"date": "2026-12-06",
+		"pi-lean-portal": "0.8.0",
+		"pi-lean-host": "0.8.0",
+		"pi-lean-search": "0.8.1"
 	}
 }
