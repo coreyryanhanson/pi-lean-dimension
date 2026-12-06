@@ -12,8 +12,12 @@
  * finally block.
  *
  * Usage:
- *   node scripts/release.mjs <pi-lean-portal|pi-lean-host|pi-lean-search> <patch|minor|major|x.y.z> [--dry-run]
+ *   node scripts/release.mjs <pi-lean-portal|pi-lean-host|pi-lean-search> <patch|minor|major|x.y.z> [--dry-run] [--stage]
  *   npm run release -- pi-lean-search minor
+ *
+ * --stage submits the tarball via `npm stage publish` instead of publishing
+ * directly: staging never prompts for 2FA, so automated runs work on accounts
+ * with 2FA in auth-and-writes mode; a human then runs `npm stage approve`.
  *
  * The pipeline steps map onto the functions below, cheapest refusals first.
  */
@@ -36,7 +40,7 @@ import {
 	fail,
 	findForbiddenMembers,
 	packToStage,
-	publishTarball,
+	publishAndPush,
 	readJson,
 	registryProbe,
 	run,
@@ -46,7 +50,7 @@ const CHILDREN = new Set(["pi-lean-portal", "pi-lean-host", "pi-lean-search"]);
 const BUMP_TYPES = new Set(["major", "minor", "patch"]);
 const SEMVER_RE = /^\d+\.\d+\.\d+$/;
 const USAGE =
-	"Usage: node scripts/release.mjs <pi-lean-portal|pi-lean-host|pi-lean-search> <patch|minor|major|x.y.z> [--dry-run]";
+	"Usage: node scripts/release.mjs <pi-lean-portal|pi-lean-host|pi-lean-search> <patch|minor|major|x.y.z> [--dry-run] [--stage]";
 
 // ---------------------------------------------------------------------------
 // Pure helpers (unit-tested in scripts/__tests__/release.test.ts)
@@ -98,7 +102,8 @@ export function missingFilesEntries(members, files) {
 
 function parseArgs(argv) {
 	const dryRun = argv.includes("--dry-run");
-	const positional = argv.filter((a) => a !== "--dry-run");
+	const stage = argv.includes("--stage");
+	const positional = argv.filter((a) => a !== "--dry-run" && a !== "--stage");
 	if (positional.length !== 2)
 		fail(`${USAGE}\nA bare release needs a package and a bump.`);
 	const [child, bump] = positional;
@@ -106,7 +111,7 @@ function parseArgs(argv) {
 	if (!BUMP_TYPES.has(bump) && !SEMVER_RE.test(bump)) {
 		fail(`Invalid bump '${bump}'.\n${USAGE}`);
 	}
-	return { child, bump, dryRun };
+	return { child, bump, dryRun, stage };
 }
 
 function readManifest(child) {
@@ -382,24 +387,8 @@ function commit(child, version) {
 	}
 }
 
-function publishAndPush(tgz) {
-	console.log("\nPublishing the staged tarball...");
-	publishTarball(tgz);
-	console.log("\nPushing the release commit...");
-	try {
-		run("git", ["push", "origin", "main"]);
-	} catch (err) {
-		console.error(
-			"Publish succeeded but the push failed; retry `git push origin main`, " +
-				"or if it was rejected as non-fast-forward, " +
-				"`git pull --rebase origin main && git push origin main`.",
-		);
-		throw err;
-	}
-}
-
 function main(argv) {
-	const { child, bump, dryRun } = parseArgs(argv);
+	const { child, bump, dryRun, stage } = parseArgs(argv);
 	const { changelogPath, target, name } = preflight({ child, bump, dryRun });
 	const date = new Date().toISOString().split("T")[0];
 
@@ -431,10 +420,18 @@ function main(argv) {
 		);
 		throw err;
 	}
-	const { stage, tgz } = packed;
-	publishAndPush(tgz);
-	rmSync(stage, { recursive: true, force: true });
-	console.log(`\n=== Released ${child}@${version} ===`);
+	const { stage: stageDir, tgz } = packed;
+	const outcome = publishAndPush(tgz, { stage });
+	rmSync(stageDir, { recursive: true, force: true });
+	if (outcome === "staged") {
+		console.log(
+			`\n=== Staged ${child}@${version}; approve by hand with ` +
+				`\`npm stage list ${child}\` then ` +
+				`\`npm stage approve <stage-id>\` (prompts for 2FA) ===`,
+		);
+	} else {
+		console.log(`\n=== Released ${child}@${version} ===`);
+	}
 }
 
 const invokedDirectly =

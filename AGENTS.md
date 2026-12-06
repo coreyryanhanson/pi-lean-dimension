@@ -58,7 +58,7 @@ npm run test:py-bridge                   # Python bridge unit tests (pytest, no 
 npm run test:miniwob                     # MiniWoB++ cross-engine suite (auto-skips without browsers) — see bench/AGENTS.md
 npm run setup:miniwob                    # one-time clone of MiniWoB++ content
 npm run test:watch                       # vitest in watch mode
-npm run release -- <pi-lean-portal|pi-lean-host|pi-lean-search> <patch|minor|major|x.y.z> [--dry-run]   # release one child package
+npm run release -- <pi-lean-portal|pi-lean-host|pi-lean-search> <patch|minor|major|x.y.z> [--dry-run] [--stage]   # release one child (--stage uses `npm stage publish`, approve by hand)
 npx vitest run <path/to/test.ts>         # single test file
 ```
 

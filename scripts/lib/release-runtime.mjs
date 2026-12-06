@@ -162,14 +162,52 @@ export function packToStage(packArgs, name, version) {
 	return { stage, tgz, members: tarballMembers(tgz) };
 }
 
-export function publishTarball(tgz) {
+/**
+ * Publish (or, with `stage`, submit to npm's staging area) the packed tarball,
+ * then push the release commit. Returns "released" or "staged" so callers can
+ * print their final summary; release policy stays with the callers. With
+ * `stage`, the tarball goes through `npm stage publish` — never an OTP prompt
+ * — and publishing happens when a human runs `npm stage approve`.
+ */
+export function publishAndPush(tgz, { stage = false } = {}) {
+	console.log(
+		stage ? "\nStaging the tarball..." : "\nPublishing the tarball...",
+	);
+	publishTarball(tgz, { stage });
+	console.log("\nPushing the release commit...");
 	try {
-		run("npm", ["publish", tgz, "--access", "public"]);
+		run("git", ["push", "origin", "main"]);
 	} catch (err) {
 		console.error(
-			`Publish failed; the release commit already exists. Either publish the ` +
-				`staged tarball by hand (\`npm publish ${tgz} --access public\`) or undo ` +
-				`the commit with \`git reset --hard HEAD~1\`.`,
+			(stage ? "Staging" : "Publishing") +
+				" succeeded but the push failed; retry `git push origin main`, " +
+				"or if it was rejected as non-fast-forward, " +
+				"`git pull --rebase origin main && git push origin main`.",
+		);
+		throw err;
+	}
+	return stage ? "staged" : "released";
+}
+
+/** Publish or stage a tarball. */
+export function publishTarball(tgz, { stage = false } = {}) {
+	try {
+		run(
+			"npm",
+			stage
+				? ["stage", "publish", tgz, "--access", "public"]
+				: ["publish", tgz, "--access", "public"],
+		);
+	} catch (err) {
+		console.error(
+			stage
+				? `Staging failed; the release commit already exists. Either stage the ` +
+						`tarball by hand (\`npm stage publish ${tgz} --access public\`), reject ` +
+						`any partial stage with \`npm stage reject <stage-id>\`, or undo the ` +
+						`commit with \`git reset --hard HEAD~1\`.`
+				: `Publish failed; the release commit already exists. Either publish the ` +
+						`staged tarball by hand (\`npm publish ${tgz} --access public\`) or undo ` +
+						`the commit with \`git reset --hard HEAD~1\`.`,
 		);
 		throw err;
 	}
