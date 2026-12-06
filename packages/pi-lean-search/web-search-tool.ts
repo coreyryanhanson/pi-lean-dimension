@@ -4,7 +4,7 @@
  */
 
 import { defineTool } from "@earendil-works/pi-coding-agent";
-import { Type, StringEnum } from "@earendil-works/pi-ai";
+import { Type } from "typebox";
 import { Text } from "@earendil-works/pi-tui";
 import { readSearxngUrl } from "./search-config.js";
 
@@ -318,17 +318,23 @@ export const webSearchTool = defineTool({
 			}),
 		),
 		safesearch: Type.Optional(
-			StringEnum(["0", "1", "2"], {
-				description: "Filtering: off=0, moderate=1, strict=2",
-			}),
+			Type.Union(
+				["0", "1", "2"].map((v) => Type.Literal(v)),
+				{
+					description: "Filtering: off=0, moderate=1, strict=2",
+				},
+			),
 		),
 		time_range: Type.Optional(
-			StringEnum(["day", "week", "month", "year"], {
-				description: "Recency filter: day, week, month, or year",
-			}),
+			Type.Union(
+				["day", "week", "month", "year"].map((v) => Type.Literal(v)),
+				{
+					description: "Recency filter: day, week, month, or year",
+				},
+			),
 		),
 		category: Type.Optional(
-			StringEnum(
+			Type.Union(
 				[
 					"general",
 					"news",
@@ -338,7 +344,7 @@ export const webSearchTool = defineTool({
 					"files",
 					"it",
 					"social media",
-				],
+				].map((v) => Type.Literal(v)),
 				{
 					description: "Result category (e.g. news, science, images)",
 				},

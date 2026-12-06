@@ -3,7 +3,7 @@
  */
 
 import { defineTool } from "@earendil-works/pi-coding-agent";
-import { Type } from "@earendil-works/pi-ai";
+import { Type } from "typebox";
 import { Text } from "@earendil-works/pi-tui";
 import * as router from "../core/router.js";
 import { contentText, executeInteractionTool } from "./utils.js";

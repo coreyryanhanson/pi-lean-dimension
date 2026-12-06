@@ -31,7 +31,7 @@
  */
 
 import { defineTool } from "@earendil-works/pi-coding-agent";
-import { Type } from "@earendil-works/pi-ai";
+import { Type } from "typebox";
 import { Text } from "@earendil-works/pi-tui";
 import { appendFooter, contentText } from "./utils.js";
 import { listDomains, listNames } from "../core/secrets-store.js";

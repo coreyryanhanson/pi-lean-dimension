@@ -3,7 +3,7 @@
  */
 
 import { defineTool } from "@earendil-works/pi-coding-agent";
-import { Type, StringEnum } from "@earendil-works/pi-ai";
+import { Type } from "typebox";
 import { Text } from "@earendil-works/pi-tui";
 import * as router from "../core/router.js";
 import { contentText, executeInteractionTool } from "./utils.js";
@@ -14,9 +14,12 @@ export const browserScrollTool = defineTool({
 	description:
 		"Scroll the page up or down by approximately one viewport height.",
 	parameters: Type.Object({
-		direction: StringEnum(["up", "down"] as const, {
-			description: "Scroll direction",
-		}),
+		direction: Type.Union(
+			["up", "down"].map((v) => Type.Literal(v)),
+			{
+				description: "Scroll direction",
+			},
+		),
 	}),
 
 	async execute(_toolCallId, params, _signal, _onUpdate, ctx) {

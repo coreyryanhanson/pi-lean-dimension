@@ -20,7 +20,7 @@
 import { defineTool } from "@earendil-works/pi-coding-agent";
 import type { ExtensionContext } from "@earendil-works/pi-coding-agent";
 import { confirmTokenUrl } from "../core/oauth-flow.js";
-import { Type } from "@earendil-works/pi-ai";
+import { Type } from "typebox";
 import { Text } from "@earendil-works/pi-tui";
 import {
 	fetchUrl,
