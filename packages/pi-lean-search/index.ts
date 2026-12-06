@@ -97,9 +97,9 @@ async function probe(
 	}
 }
 
-/** Lightweight server probe — SearXNG root page, HTTP response only. */
+/** Lightweight server probe — `/healthz`, HTTP response only. */
 function checkServerReachable(url: string, signal?: AbortSignal) {
-	return probe(url, 2000, signal);
+	return probe(`${normalizeBaseUrl(url)}/healthz`, 2000, signal);
 }
 
 /** Full-pipeline probe — `/search?q=ping&format=json`, JSON body required. */

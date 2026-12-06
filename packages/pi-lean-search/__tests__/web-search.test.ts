@@ -655,6 +655,9 @@ describe("session_start glyph", () => {
 		const { setStatus, notify } = await fireSessionStart("startup");
 
 		expect(setStatus).toHaveBeenCalledWith("search", "accent:● searxng");
+		expect(vi.mocked(fetch).mock.calls[0]?.[0]).toBe(
+			"http://localhost:8888/healthz",
+		);
 		expect(notify).toHaveBeenCalledWith(
 			expect.stringContaining("available"),
 			"info",

@@ -2,6 +2,11 @@
 
 ## [Unreleased]
 
+### Changed
+
+- The server-reachability probe now hits `/healthz` instead of the root HTML
+  page.
+
 ## [0.8.0] - 2026-12-06
 
 ### Added
