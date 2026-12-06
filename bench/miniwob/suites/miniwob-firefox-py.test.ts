@@ -10,7 +10,7 @@
  * see the `registerMiniwobBackend` doc comment in `miniwob-suite-helper.ts`.
  *
  * Prerequisites:
- *   - Python venv at backends/python-base/.venv with playwright installed
+ *   - Python venv at the repo root (.venv, from `uv sync`) with playwright installed
  *   - Playwright Firefox browsers installed (playwright install firefox)
  *
  * Run: npx vitest run bench/miniwob/suites/miniwob-firefox-py.test.ts
@@ -39,10 +39,7 @@ const BRIDGE_SCRIPT = resolve(
 	"../../../packages/pi-lean-portal/backends/firefox-py/bridge.py",
 );
 
-const VENV_PYTHON = resolve(
-	__dirname,
-	"../../../packages/pi-lean-portal/backends/python-base/.venv/bin/python3",
-);
+const VENV_PYTHON = resolve(__dirname, "../../../.venv/bin/python3");
 
 // ─── Environment check ───────────────────────────────────────────────
 

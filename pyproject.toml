@@ -1,0 +1,20 @@
+[project]
+name = "pi-lean-dimension"
+version = "0.0.0"
+description = "Python tooling workspace for the pi-lean-dimension monorepo"
+requires-python = ">=3.10"
+dependencies = ["pi-browser-bridge"]
+
+[tool.uv]
+# Repo-root project exists only to host the workspace lockfile and the
+# shared tooling venv (ruff, pytest) — it is not a buildable package.
+package = false
+
+[tool.uv.workspace]
+members = ["packages/pi-lean-portal/backends/python-base"]
+
+[tool.uv.sources]
+pi-browser-bridge = { workspace = true }
+
+[dependency-groups]
+dev = ["pytest>=9.0", "ruff==0.14.6"]

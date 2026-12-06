@@ -42,7 +42,8 @@ class FirefoxPyBridge(PlaywrightBridge):
     _capture_user_agent: bool = True
     _install_hint: str = (
         "Firefox browser not installed. "
-        "Run: playwright install firefox (inside backends/python-base/.venv)"
+        "Run: playwright install firefox (into the interpreter running "
+        "this backend)"
     )
 
     def _launch_browser(self):

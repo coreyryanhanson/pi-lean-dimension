@@ -41,7 +41,7 @@ export interface PyBackendTestHarnessResult {
  * ```
  *
  * Paths resolve relative to `__tests__/helpers/` using the conventional
- * monorepo layout: `backends/<name>/bridge.py`, `backends/python-base/.venv/bin/python3`.
+ * monorepo layout: `backends/<name>/bridge.py`, repo-root `.venv/bin/python3`.
  *
  * @param bridgeName  Backend directory name (e.g. `"chromium-py"`, `"firefox-py"`).
  * @param options     Optional engine check.
@@ -54,10 +54,7 @@ export function createPyBackendTestHarness(
 		__dirname,
 		`../../backends/${bridgeName}/bridge.py`,
 	);
-	const pythonPath = resolve(
-		__dirname,
-		"../../backends/python-base/.venv/bin/python3",
-	);
+	const pythonPath = resolve(__dirname, "../../../../.venv/bin/python3");
 
 	const pythonAvailable = (() => {
 		if (!existsSync(pythonPath)) return false;

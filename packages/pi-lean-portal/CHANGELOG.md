@@ -2,6 +2,12 @@
 
 ## [Unreleased]
 
+### Fixed
+
+- **Install guidance for the `-py` backends** — the README and the
+  browser-not-installed hints no longer reference the monorepo's `.venv`;
+  install Playwright into the backend's interpreter (`python3` by default).
+
 ## [0.8.0] - 2026-12-06
 
 ### New Features

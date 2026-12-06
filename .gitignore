@@ -153,8 +153,8 @@ __pycache__
 .pytest_cache
 .ruff_cache
 
-# Python virtual environments (incl. the root-level symlink to
-# packages/pi-lean-portal/backends/python-base/.venv used for pyright discovery)
+# Python virtual environments (the repo-root .venv, created by `uv sync`,
+# is used for pyright discovery)
 .venv
 
 # Egg info

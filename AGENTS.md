@@ -258,13 +258,12 @@ ruff-format default).
   `npm run lint` cover the whole tree.
 - **markdown, JSON, and YAML** stay on prettier (`.prettierrc.json`, `lint:md`,
   `lint:json` (also covers yml/yaml), lint-staged).
-- **Python** is formatted and linted by **ruff** (pinned as an official dev
-  dependency in `packages/pi-lean-portal/backends/python-base/pyproject.toml`
-  `[dependency-groups]`; invoked everywhere via
-  `uv run --project packages/pi-lean-portal/backends/python-base`; config in
-  `ruff.toml` — E712 is ignored under `**/tests/**` where `== True/False` pytest
-  assertions are deliberate). Requires `uv` on PATH. The same venv carries ruff
-  and pytest so pi-lens finds them in `.venv/bin`.
+- **Python** is formatted and linted by **ruff** (pinned as a dev dependency in
+  the root `pyproject.toml` `[dependency-groups]`, a uv workspace whose lockfile
+  lives at the repo root; invoked everywhere via `uv run`; config in `ruff.toml`
+  — E712 is ignored under `**/tests/**` where `== True/False` pytest assertions
+  are deliberate). Requires `uv` on PATH. The same venv carries ruff and pytest
+  so pi-lens finds them in `.venv/bin`.
 - **pi-lens auto-format is disabled** (`.pi-lens.json` `format.enabled: false`):
   its formatter detection would pick prettier for `.ts` (prettier's config file
   sorts ahead of oxfmt's in pi-lens selection), fighting oxfmt at the pre-commit

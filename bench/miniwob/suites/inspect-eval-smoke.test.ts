@@ -57,10 +57,7 @@ const FIREFOX_PY_BRIDGE = resolve(
 	__dirname,
 	"../../../packages/pi-lean-portal/backends/firefox-py/bridge.py",
 );
-const FIREFOX_PY_VENV = resolve(
-	__dirname,
-	"../../../packages/pi-lean-portal/backends/python-base/.venv/bin/python3",
-);
+const FIREFOX_PY_VENV = resolve(__dirname, "../../../.venv/bin/python3");
 const CONTENT_AVAILABLE =
 	Boolean(process.env.MINIWOB_URL) || existsSync(resolve(HTML_ROOT));
 const ensureBaseUrl = createSharedMiniwobServer();

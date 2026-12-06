@@ -83,8 +83,8 @@ jobs:
       - name: Install dependencies
         run: npm ci
 
-      # Python 3.12 is set up before any `uv run` step so the project
-      # venv (python-base) is created against the pinned interpreter.
+      # Python 3.12 is set up before any `uv run` step so the root
+      # project venv is created against the pinned interpreter.
       - name: Setup Python 3.12
         uses: actions/setup-python@v5
         with:
@@ -115,8 +115,9 @@ jobs:
       - name: Format check JSON/YAML (lint:json)
         run: npm run lint:json
 
-      # Python lint + format check (ruff, declared in python-base's
-      # dev dependency-group and provisioned by `uv run`; see ruff.toml).
+      # Python lint + format check (ruff, declared in the root
+      # pyproject.toml dev dependency-group and provisioned by `uv run`;
+      # see ruff.toml).
       - name: Setup uv (Python tooling runner)
         uses: astral-sh/setup-uv@v6
         with:
@@ -125,8 +126,7 @@ jobs:
       # Assert the committed uv.lock is in sync with pyproject.toml so
       # the UV_FROZEN runs below always install exactly the locked set.
       - name: Check uv.lock is up to date
-        run:
-          uv lock --check --project packages/pi-lean-portal/backends/python-base
+        run: uv lock --check
 
       - name: Lint Python (lint:py)
         run: npm run lint:py
@@ -146,7 +146,7 @@ jobs:
       # stealth-quirk flags). The tests use fakes/mocks — the `playwright`
       # import is lazily guarded (`HAS_PLAYWRIGHT`) — so no browser
       # binaries are needed. pytest, ruff, and playwright all live in
-      # the project's declared dependencies/dev-group; `uv run`
+      # the root project's declared dependencies/dev-group; `uv run`
       # provisions the venv on first use. Runs on every PR alongside
       # test:ci.
       - name: Run Python bridge tests (test:py-bridge)
@@ -212,12 +212,10 @@ jobs:
           enable-cache: true
 
       - name: Sync bridge backend environment
-        run: uv sync --project packages/pi-lean-portal/backends/python-base
+        run: uv sync
 
       - name: Install bridge backend browsers (chromium, firefox)
-        run:
-          uv run --project packages/pi-lean-portal/backends/python-base
-          playwright install chromium firefox
+        run: uv run playwright install chromium firefox
 
       - name: Setup MiniWoB++ content
         run: npm run setup:miniwob

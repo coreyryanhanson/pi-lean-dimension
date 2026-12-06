@@ -124,8 +124,8 @@ PATH) and no `launch` object:
 
 A supplied array replaces the default list wholesale, so re-list any defaults
 you still want (as above). Select the backend with `strategy: "chromium-py"` on
-`browser-navigate`. The Python runtime needs Playwright installed inside
-`backends/python-base/.venv` — no binary fetch, no separate venv per engine.
+`browser-navigate`. The Python runtime needs Playwright installed inside the
+repo-root `.venv` — no binary fetch, no separate venv per engine.
 
 ## Install flow (Camoufox)
 

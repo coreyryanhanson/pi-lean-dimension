@@ -267,7 +267,10 @@ parameter.
 
 > **Install Firefox:** run `/web install firefox` inside pi to download the
 > Firefox binary for the Node `firefox` backend. For the Python parity backends,
-> install Playwright inside `backends/python-base/.venv`.
+> install Playwright into the Python interpreter that runs the backend
+> (`python3` by default): `python3 -m playwright install firefox`, or set
+> `pythonPath` on the backend's `browser.plugins[]` entry to a venv interpreter
+> that already has it.
 
 All shipped backends support screenshots (viewport-sized, not full-page),
 console capture, JS evaluation, bot detection, and dialog auto-dismissal. The
@@ -281,8 +284,8 @@ user-agent — the attached browser's honest UA and client hints pass through.
 > select it with `strategy: "chromium-py"` on `browser-navigate`; the worked
 > registration example lives in
 > [`contributed/README.md`](https://github.com/coreyryanhanson/pi-lean-dimension/blob/main/packages/pi-lean-portal/contributed/README.md)
-> ("Shipped `-py` backends"). They need Playwright installed inside
-> `backends/python-base/.venv`, and no `pythonPath`.
+> ("Shipped `-py` backends"). They need Playwright installed inside the Python
+> interpreter that runs the backend (`python3` by default), and no `pythonPath`.
 
 The remote-attach backends are configured under
 [Remote-Attach Backends](#remote-attach-backends-chromium-remote--firefox-remote)

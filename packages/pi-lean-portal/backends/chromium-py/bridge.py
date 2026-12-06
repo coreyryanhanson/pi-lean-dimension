@@ -43,7 +43,8 @@ class ChromiumPyBridge(PlaywrightBridge):
     )
     _install_hint: str = (
         "Chromium browser not installed. "
-        "Run: playwright install chromium (inside backends/python-base/.venv)"
+        "Run: playwright install chromium (into the interpreter running "
+        "this backend)"
     )
 
     def _launch_browser(self):

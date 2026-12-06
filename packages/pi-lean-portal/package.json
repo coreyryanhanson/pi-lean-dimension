@@ -41,7 +41,6 @@
 		"!**/.venv/",
 		"!**/__pycache__/",
 		"!**/*.pyc",
-		"!backends/python-base/uv.lock",
 		"!backends/python-base/tests/",
 		"!**/*.egg-info/",
 		"core/",
