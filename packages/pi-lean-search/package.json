@@ -27,6 +27,9 @@
 		"README.md",
 		"CHANGELOG.md"
 	],
+	"exports": {
+		".": "./index.ts"
+	},
 	"pi": {
 		"extensions": [
 			"./index.ts"
