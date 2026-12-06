@@ -55,6 +55,10 @@ combination from the table below, or the full suite via
 | [`pi-lean-host`](https://github.com/coreyryanhanson/pi-lean-dimension/tree/main/packages/pi-lean-host)     | Declarative API tools + `/api` command     | none                            |
 | [`pi-lean-search`](https://github.com/coreyryanhanson/pi-lean-dimension/tree/main/packages/pi-lean-search) | `web-search` + `/searxng-status`           | a SearXNG server[^2]            |
 
+Each package is versioned and released independently; its notes live in the
+per-package changelog (`packages/<pkg>/CHANGELOG.md`) rather than a repo-root
+changelog.
+
 [^1]:
     **Browser binaries aren't downloaded during `npm install`.** Run
     `/web install` inside pi to fetch them (or `/web install chromium|firefox`

@@ -21,6 +21,10 @@
  * With --tighten, blank lines between consecutive list items are dropped
  * (see tightenSpacing), giving changelog sections a uniform tight bullet
  * run; opt-in so general markdown keeps its author's spacing.
+ *
+ * The module also exports the promotion helpers the release scripts build
+ * on (findUnreleased, hasUnreleasedEntries, promoteUnreleased), so all
+ * changelog-structure logic lives here.
  */
 
 import { readFileSync, writeFileSync } from "node:fs";
@@ -73,6 +77,42 @@ export function splitBlocks(src) {
 	}
 	if (header !== null || body.length > 0) blocks.push([header ?? "", body]);
 	return blocks;
+}
+
+/** Body lines of the `## [Unreleased]` block, or null when it is absent. */
+export function findUnreleased(src) {
+	for (const [header, body] of splitBlocks(src)) {
+		if (header === "## [Unreleased]") return body;
+	}
+	return null;
+}
+
+/** True when the `## [Unreleased]` block carries at least one entry line. */
+export function hasUnreleasedEntries(src) {
+	const body = findUnreleased(src);
+	if (body === null) return false;
+	return body.some((line) => line.trim() !== "");
+}
+
+/**
+ * Replace the `## [Unreleased]` heading with a fresh empty Unreleased block
+ * followed by `## [version] - date`. Returns new lines, or null when the
+ * changelog has no `## [Unreleased]` heading.
+ */
+export function promoteUnreleased(src, version, date) {
+	// splitBlocks is verbatim-lossless and fence-aware, so reassembling its
+	// blocks reproduces src exactly; the Unreleased block's header is swapped
+	// for a fresh empty Unreleased plus the promoted heading.
+	const blocks = splitBlocks(src);
+	const at = blocks.findIndex(([header]) => header === "## [Unreleased]");
+	if (at === -1) return null;
+	return blocks.flatMap(([header, body], i) =>
+		i === at
+			? ["## [Unreleased]", "", `## [${version}] - ${date}`, ...body]
+			: header
+				? [header, ...body]
+				: body,
+	);
 }
 
 /**

@@ -1,10 +1,11 @@
 /**
  * Tests for scripts/normalize-changelog.mjs: the --sections normalizer
- * (canonical ordering, duplicate merging, and the fail-closed guards) and
- * --tighten spacing. The suite also pins the three package changelogs as
- * already normalized and tightened, so structural edits must go through
- * the script to keep the suite green; prose wrapping is pinned by prettier
- * --check in `lint:md` instead.
+ * (canonical ordering, duplicate merging, and the fail-closed guards),
+ * --tighten spacing, and the promotion helpers the release scripts build on
+ * (findUnreleased, hasUnreleasedEntries, promoteUnreleased). The suite also
+ * pins the three package changelogs as already normalized and tightened, so
+ * structural edits must go through the script to keep the suite green; prose
+ * wrapping is pinned by prettier --check in `lint:md` instead.
  */
 import { execFileSync } from "node:child_process";
 import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
@@ -13,7 +14,10 @@ import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import {
+	findUnreleased,
+	hasUnreleasedEntries,
 	normalizeSections,
+	promoteUnreleased,
 	splitBlocks,
 	tightenSpacing,
 } from "../normalize-changelog.mjs";
@@ -22,6 +26,23 @@ const SCRIPT = fileURLToPath(
 	new URL("../normalize-changelog.mjs", import.meta.url),
 );
 const REPO_ROOT = fileURLToPath(new URL("../..", import.meta.url));
+
+const SAMPLE = [
+	"# Changelog",
+	"",
+	"## [Unreleased]",
+	"",
+	"### Fixed",
+	"",
+	"- fix bullet",
+	"",
+	"## [0.7.2] - 2026-10-07",
+	"",
+	"### Changed",
+	"",
+	"- raised the floor",
+	"",
+];
 
 describe("splitBlocks", () => {
 	it("does not split at ## headings inside fences", () => {
@@ -36,6 +57,72 @@ describe("splitBlocks", () => {
 		];
 		const blocks = splitBlocks(src);
 		expect(blocks).toHaveLength(2); // preamble + the one real version
+	});
+});
+
+describe("findUnreleased / hasUnreleasedEntries", () => {
+	it("finds the Unreleased body and its entries", () => {
+		const body = findUnreleased(SAMPLE);
+		expect(body).not.toBeNull();
+		expect(body.join("\n")).toContain("- fix bullet");
+		expect(hasUnreleasedEntries(SAMPLE)).toBe(true);
+	});
+
+	it("treats a blank-only Unreleased body as empty", () => {
+		const src = ["## [Unreleased]", "", "## [0.1.0] - 2026-01-01"];
+		expect(hasUnreleasedEntries(src)).toBe(false);
+	});
+
+	it("returns null when there is no Unreleased heading", () => {
+		expect(findUnreleased(["## [0.1.0] - 2026-01-01"])).toBeNull();
+		expect(findUnreleased(["just a doc"])).toBeNull();
+	});
+});
+
+describe("promoteUnreleased", () => {
+	it("replaces the heading and inserts a fresh empty Unreleased above", () => {
+		const out = promoteUnreleased(SAMPLE, "0.8.0", "2026-11-01");
+		expect(out).not.toBeNull();
+		const text = (out ?? []).join("\n");
+		expect(text).toContain("## [Unreleased]\n\n## [0.8.0] - 2026-11-01");
+		expect(text.match(/## \[Unreleased\]/g)).toHaveLength(1);
+		expect(text).toContain("- fix bullet");
+		expect(text).toContain("## [0.7.2] - 2026-10-07");
+	});
+
+	it("returns null when the heading is missing", () => {
+		expect(
+			promoteUnreleased(["## [0.1.0] - 2026-01-01"], "0.2.0", "2026-01-02"),
+		).toBeNull();
+	});
+
+	it("ignores an Unreleased heading inside a code fence", () => {
+		const src = [
+			"## [0.1.0] - 2026-01-01",
+			"",
+			"```md",
+			"## [Unreleased]",
+			"```",
+		];
+		expect(promoteUnreleased(src, "0.2.0", "2026-01-02")).toBeNull();
+	});
+
+	it("promotes each shipped changelog and stays normalizer-clean", () => {
+		for (const pkg of ["pi-lean-search", "pi-lean-host", "pi-lean-portal"]) {
+			const path = `${REPO_ROOT}/packages/${pkg}/CHANGELOG.md`;
+			const lines = readFileSync(path, "utf-8").split("\n");
+			if (lines[lines.length - 1] === "") lines.pop();
+			const promoted = promoteUnreleased(lines, "0.8.0", "2026-11-01");
+			expect(promoted, `${pkg} has an Unreleased heading`).not.toBeNull();
+			expect(
+				normalizeSections(promoted),
+				`${pkg} promoted sections clean`,
+			).toBeNull();
+			expect(
+				tightenSpacing(promoted),
+				`${pkg} promoted spacing clean`,
+			).toBeNull();
+		}
 	});
 });
 

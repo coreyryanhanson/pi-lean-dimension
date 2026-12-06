@@ -58,16 +58,20 @@ npm run test:py-bridge                   # Python bridge unit tests (pytest, no 
 npm run test:miniwob                     # MiniWoB++ cross-engine suite (auto-skips without browsers) — see bench/AGENTS.md
 npm run setup:miniwob                    # one-time clone of MiniWoB++ content
 npm run test:watch                       # vitest in watch mode
-npm run publish:dry                      # dry-run publish — inspect tarballs
-npm run publish                          # full publish
+npm run release -- <pi-lean-portal|pi-lean-host|pi-lean-search> <patch|minor|major|x.y.z> [--dry-run]   # release one child package
 npx vitest run <path/to/test.ts>         # single test file
 ```
 
 There is no build step (`noEmit: true` in tsconfig). The extension is loaded
 directly by pi from the source TypeScript files. Markdown is formatted with
 prettier and linted with markdownlint-cli2 (`npm run lint:md`; enforced by a
-`lint-staged` pre-commit hook). Lockstep versioning via
-`scripts/sync-versions.js`; release pipeline in `scripts/release.mjs`.
+`lint-staged` pre-commit hook). Children are released independently via
+`scripts/release.mjs`, which bumps one workspace, promotes its `## [Unreleased]`
+changelog section, packs and publishes it; there is no enforced lockstep and no
+per-child git tags — the release commit (`release(<child>): <version>`) is the
+durable record. The `pi-lean-dimension` bundle is released by hand until its own
+automation lands; until then nothing keeps its child dependency ranges current,
+so do not publish the bundle.
 
 ## Directory Layout
 
@@ -76,12 +80,12 @@ here. Pointers below are for locating the child file.
 
 ```text
 pi-lean-dimension/                       (monorepo root)
-├── package.json                         (name: pi-lean-portal-workspace, private, workspaces: ["packages/*"])
+├── package.json                         (name: pi-lean-portal-workspace, private, workspaces: the three children listed explicitly — dimension is not a workspace)
 ├── tsconfig.base.json
 ├── vitest.config.ts
-├── scripts/                             sync-versions.js, release.mjs, publish-dimension.mjs, normalize-changelog.mjs, __tests__/
+├── scripts/                             release.mjs (per-child releaser), lib/ (shared release plumbing), normalize-changelog.mjs, __tests__/
 ├── AGENTS.md                            (this file — monorepo-level truth)
-├── README.md                            (install matrix), CHANGELOG.md, LICENSE
+├── README.md                            (install matrix), LICENSE
 ├── bench/                               MiniWoB++ harness — see bench/AGENTS.md (not a workspace pkg; excluded from test:ci)
 ├── docker/                              Reference browser environments — see docker/remote-browser/README.md (not a workspace pkg; not in the npm tarball; the extension never auto-builds/starts containers)
 └── packages/

@@ -1,235 +1,443 @@
 #!/usr/bin/env node
 /**
- * Release script for pi-lean-portal monorepo
+ * Per-child release script: bumps one workspace, promotes its changelog's
+ * ## [Unreleased] to a released section, packs the exact verified bytes and
+ * publishes them.
+ *
+ * Invariants the code cannot show: the tarball is packed once and the staged
+ * bytes are what gets published (never re-packed); the release commit is
+ * created before the pack, so the published tarball is provably HEAD's bytes
+ * (no per-child tag — `release(<child>): <version>` is the durable record);
+ * --dry-run is an offline rehearsal that reverts the bump and promotion in a
+ * finally block.
  *
  * Usage:
- *   node scripts/release.mjs <major|minor|patch>
- *   node scripts/release.mjs <x.y.z>
+ *   node scripts/release.mjs <pi-lean-portal|pi-lean-host|pi-lean-search> <patch|minor|major|x.y.z> [--dry-run]
+ *   npm run release -- pi-lean-search minor
  *
- * Before running:
- *   Draft [Unreleased] entries in CHANGELOG.md.
- *
- * Steps:
- * 1. Check for uncommitted changes
- * 2. Warn if [Unreleased] section is empty
- * 3. Bump version via npm run version:xxx (lockstep across all packages)
- * 4. Promote root CHANGELOG: [Unreleased] -> [version] - date
- * 5. Commit and tag
- * 6. Publish to npm (portal + search via workspace; dimension via isolated pack)
- * 7. Reinstate [Unreleased] section in CHANGELOG
- * 8. Commit the [Unreleased] reinstatement
- * 9. Push main + tag
+ * The pipeline steps map onto the functions below, cheapest refusals first.
  */
 
-import { execSync } from "node:child_process";
-import { readFileSync, writeFileSync } from "node:fs";
+import { readFileSync, rmSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
+import { pathToFileURL } from "node:url";
+import {
+	findUnreleased,
+	hasUnreleasedEntries,
+	normalizeSections,
+	promoteUnreleased,
+	tightenSpacing,
+} from "./normalize-changelog.mjs";
+import {
+	assertCleanTree,
+	assertMainSynced,
+	assertOnMain,
+	capture,
+	fail,
+	findForbiddenMembers,
+	packToStage,
+	publishTarball,
+	readJson,
+	registryProbe,
+	run,
+} from "./lib/release-runtime.mjs";
 
-const RELEASE_TARGET = process.argv[2];
+const CHILDREN = new Set(["pi-lean-portal", "pi-lean-host", "pi-lean-search"]);
 const BUMP_TYPES = new Set(["major", "minor", "patch"]);
 const SEMVER_RE = /^\d+\.\d+\.\d+$/;
+const USAGE =
+	"Usage: node scripts/release.mjs <pi-lean-portal|pi-lean-host|pi-lean-search> <patch|minor|major|x.y.z> [--dry-run]";
 
-if (
-	!RELEASE_TARGET ||
-	(!BUMP_TYPES.has(RELEASE_TARGET) && !SEMVER_RE.test(RELEASE_TARGET))
-) {
-	console.error("Usage: node scripts/release.mjs <major|minor|patch|x.y.z>");
-	process.exit(1);
+// ---------------------------------------------------------------------------
+// Pure helpers (unit-tested in scripts/__tests__/release.test.ts)
+// ---------------------------------------------------------------------------
+
+/** The target version `npm version <bump>` computes from `current`. */
+export function bumpVersion(current, bump) {
+	const [major, minor, patch] = current.split(".").map(Number);
+	if (bump === "major") return `${major + 1}.0.0`;
+	if (bump === "minor") return `${major}.${minor + 1}.0`;
+	return `${major}.${minor}.${patch + 1}`;
 }
 
-function run(cmd, options = {}) {
-	console.log(`$ ${cmd}`);
-	try {
-		return execSync(cmd, {
-			encoding: "utf-8",
-			stdio: options.silent ? "pipe" : "inherit",
-			...options,
-		});
-	} catch {
-		if (!options.ignoreError) {
-			console.error(`Command failed: ${cmd}`);
-			process.exit(1);
-		}
-		return null;
-	}
-}
-
-function getVersion() {
-	try {
-		const pkg = JSON.parse(
-			readFileSync("packages/pi-lean-portal/package.json", "utf-8"),
-		);
-		return pkg.version;
-	} catch (e) {
-		console.error(
-			`Error reading packages/pi-lean-portal/package.json: ${e.message}`,
-		);
-		process.exit(1);
-	}
-}
-
-function compareVersions(a, b) {
-	const aParts = a.split(".").map(Number);
-	const bParts = b.split(".").map(Number);
+/** Numeric semver comparison: negative when a < b, positive when a > b, 0 when equal. */
+export function compareVersions(a, b) {
+	const left = a.split(".").map(Number);
+	const right = b.split(".").map(Number);
 	for (let i = 0; i < 3; i++) {
-		const diff = (aParts[i] || 0) - (bParts[i] || 0);
+		const diff = (left[i] ?? 0) - (right[i] ?? 0);
 		if (diff !== 0) return diff;
 	}
 	return 0;
 }
 
-function shellQuote(value) {
-	return `'${value.replace(/'/g, `'\\''`)}'`;
+/**
+ * files[] entries a tarball member list does not cover. Members carry the
+ * `package/` prefix, which is stripped before matching. `!`-prefixed
+ * negations are skipped (npm applies them best-effort; the exclusions they
+ * stand for are asserted positively via findForbiddenMembers instead).
+ * A trailing-`/` entry needs at least one member with that prefix; every
+ * other entry must appear verbatim.
+ */
+export function missingFilesEntries(members, files) {
+	const stripped = members.map((m) => m.replace(/^package\//, ""));
+	const missing = [];
+	for (const entry of files) {
+		if (entry.startsWith("!")) continue;
+		const covered = entry.endsWith("/")
+			? stripped.some((m) => m.startsWith(entry))
+			: stripped.includes(entry);
+		if (!covered) missing.push(entry);
+	}
+	return missing;
 }
 
-function stageChangedFiles() {
-	const output = run("git ls-files -m -o -d --exclude-standard", {
-		silent: true,
-	});
-	const paths = [
-		...new Set(
-			(output || "")
-				.split("\n")
-				.map((line) => line.trim())
-				.filter(Boolean),
-		),
-	];
-	if (paths.length === 0) return;
-	run(`git add -- ${paths.map(shellQuote).join(" ")}`);
+// ---------------------------------------------------------------------------
+// Preflight
+// ---------------------------------------------------------------------------
+
+function parseArgs(argv) {
+	const dryRun = argv.includes("--dry-run");
+	const positional = argv.filter((a) => a !== "--dry-run");
+	if (positional.length !== 2)
+		fail(`${USAGE}\nA bare release needs a package and a bump.`);
+	const [child, bump] = positional;
+	if (!CHILDREN.has(child)) fail(`Unknown package '${child}'.\n${USAGE}`);
+	if (!BUMP_TYPES.has(bump) && !SEMVER_RE.test(bump)) {
+		fail(`Invalid bump '${bump}'.\n${USAGE}`);
+	}
+	return { child, bump, dryRun };
 }
 
-function bumpOrSetVersion(target) {
-	const currentVersion = getVersion();
-
-	if (BUMP_TYPES.has(target)) {
-		console.log(`Bumping version (${target})...`);
-		run(`npm run version:${target}`);
-		return getVersion();
+function readManifest(child) {
+	try {
+		return readJson(join("packages", child, "package.json"));
+	} catch (err) {
+		fail(`Error reading packages/${child}/package.json: ${err.message}`);
 	}
+}
 
-	if (compareVersions(target, currentVersion) <= 0) {
-		console.error(
-			`Error: explicit version ${target} must be greater than current version ${currentVersion}.`,
-		);
-		process.exit(1);
-	}
-
-	console.log(`Setting explicit version (${target})...`);
-	run(
-		`npm version ${target} -ws --no-git-tag-version && node scripts/sync-versions.js && npx shx rm -rf node_modules packages/*/node_modules package-lock.json && npm install`,
+function preflight({ child, bump, dryRun }) {
+	console.log(
+		`node ${process.version} / npm ${capture("npm", ["--version"]).trim()}`,
 	);
-	return getVersion();
+
+	const { name, version } = readManifest(child);
+	if (!SEMVER_RE.test(version)) {
+		fail(
+			`Refusing: packages/${child} version '${version}' is not x.y.z; ` +
+				`fix the manifest before releasing.`,
+		);
+	}
+	const changelogPath = join("packages", child, "CHANGELOG.md");
+
+	// Cheapest refusals first: arguments and worktree only, no slow gates.
+	const changelog = readFileSync(changelogPath, "utf-8").split("\n");
+	if (findUnreleased(changelog) === null) {
+		fail(
+			`Refusing: packages/${child}/CHANGELOG.md has no ## [Unreleased] heading.`,
+		);
+	}
+	if (!hasUnreleasedEntries(changelog)) {
+		fail(
+			`Refusing: packages/${child}/CHANGELOG.md ## [Unreleased] is empty.\n` +
+				"A bump with nothing to say is not a release; add a housekeeping bullet if needed.",
+		);
+	}
+
+	const target = BUMP_TYPES.has(bump) ? bumpVersion(version, bump) : bump;
+	if (SEMVER_RE.test(bump) && compareVersions(bump, version) <= 0) {
+		fail(
+			`Refusing: explicit version ${bump} must be greater than the current version ${version}.`,
+		);
+	}
+	console.log(`${child}: ${version} → ${target}${dryRun ? " (dry-run)" : ""}`);
+
+	// Environment checks.
+	assertCleanTree();
+	assertOnMain(dryRun);
+
+	if (dryRun) {
+		// A rehearsal never publishes, so it has no business touching the
+		// registry: no whoami, no version probe.
+		console.log(
+			"[dry-run] Rehearsal: skipping the main sync, whoami and the registry probe.",
+		);
+	} else {
+		assertMainSynced();
+
+		console.log(`Registry account: ${whoami()}`);
+
+		const probe = registryProbe(name, target);
+		if (probe.published) {
+			fail(
+				`Refusing: ${child}@${target} is already on the registry (EPUBLISHCONFLICT).`,
+			);
+		}
+		if (probe.error !== undefined) {
+			fail(
+				`Refusing: registry probe for ${child}@${target} failed; refusing to guess.\n${probe.error}`,
+			);
+		}
+		// A dangling release commit (its publish failed and the operator moved
+		// on) leaves the local version ahead of the registry; releasing past it
+		// would ship a changelog history claiming a version that never existed.
+		if (
+			probe.latest !== undefined &&
+			compareVersions(version, probe.latest) > 0
+		) {
+			fail(
+				`Refusing: local ${child} is at ${version} but the registry's 'latest' is ${probe.latest}; ` +
+					`an earlier release commit never published. Undo it (revert or reset) or publish ` +
+					`that version's tarball by hand, then retry.`,
+			);
+		}
+		if (
+			probe.latest !== undefined &&
+			compareVersions(target, probe.latest) <= 0
+		) {
+			fail(
+				`Refusing: ${child}@${target} would not advance 'latest' (registry is at ${probe.latest}); pass a greater explicit version.`,
+			);
+		}
+
+		console.log("Running test:ci gate...");
+		run("npm", ["run", "test:ci"]);
+	}
+
+	return { changelogPath, target, name };
 }
 
-const ROOT_CHANGELOG = "CHANGELOG.md";
+function whoami() {
+	try {
+		return capture("npm", ["whoami"]).trim();
+	} catch (err) {
+		fail(
+			`Refusing: npm whoami failed — run \`npm login\` and retry.\n${err.message}`,
+		);
+	}
+}
 
-function updateChangelogsForRelease(version) {
+// ---------------------------------------------------------------------------
+// Steps
+// ---------------------------------------------------------------------------
+
+function revertPathsFor(child) {
+	return [`packages/${child}`, "package-lock.json"];
+}
+
+function bumpAndAssertLock(child, bump, target) {
+	const revertCmd = `git checkout -- ${revertPathsFor(child).join(" ")}`;
+	console.log(
+		`\nIf anything below fails mid-run, revert with:\n  ${revertCmd}`,
+	);
+
+	console.log("\nBumping version...");
+	run("npm", [
+		"version",
+		bump,
+		"--ignore-scripts",
+		"-w",
+		`packages/${child}`,
+		"--no-git-tag-version",
+	]);
+	const version = readManifest(child).version;
+	if (version !== target) {
+		throw new Error(
+			`Version drift: npm version produced ${version}, but preflight probed ${target}.`,
+		);
+	}
+
+	console.log("\nAsserting the lock survived the bump...");
+	run("npm", [
+		"ci",
+		"--dry-run",
+		"--ignore-scripts",
+		"--no-audit",
+		"--no-fund",
+	]);
+	const lockEntry =
+		readJson("package-lock.json").packages?.[`packages/${child}`]?.version;
+	if (lockEntry !== version) {
+		throw new Error(
+			`Lock/workspace version drift: package-lock.json has ${lockEntry ?? "no entry"}, ` +
+				`package.json has ${version}.`,
+		);
+	}
+	console.log(`  Lock entry for packages/${child} is ${version}`);
+	return version;
+}
+
+function promoteChangelog(child, changelogPath, version, date) {
+	console.log("\nPromoting ## [Unreleased]...");
+	const src = readFileSync(changelogPath, "utf-8").split("\n");
+	if (src[src.length - 1] === "") src.pop();
+	const promoted = promoteUnreleased(src, version, date);
+	if (promoted === null) {
+		// preflight already refused this; throw (not exit) so a dry-run's
+		// finally-block revert still runs
+		throw new Error(
+			`Refusing: no ## [Unreleased] heading in ${changelogPath}.`,
+		);
+	}
+	writeFileSync(changelogPath, `${promoted.join("\n")}\n`);
+
+	console.log("Formatting and linting the release bytes...");
+	run("npx", [
+		"prettier",
+		"--write",
+		join("packages", child, "package.json"),
+		changelogPath,
+	]);
+	run("npx", ["markdownlint-cli2", changelogPath]);
+
+	// The promoted file must stay a no-op for both normalizer passes:
+	// normalize-changelog.test.ts pins the shipped changelogs as clean and
+	// runs in test:ci, so a non-normal shape here would turn main red only
+	// after the irreversible publish.
+	const lines = readFileSync(changelogPath, "utf-8").split("\n");
+	if (lines[lines.length - 1] === "") lines.pop();
+	if (normalizeSections(lines) !== null) {
+		throw new Error(
+			"Promoted changelog is not normalizeSections-clean; refusing.",
+		);
+	}
+	if (tightenSpacing(lines) !== null) {
+		throw new Error(
+			"Promoted changelog is not tightenSpacing-clean; refusing.",
+		);
+	}
+}
+
+function packAndAssert(child, name, version, date) {
+	console.log("\nPacking into a fresh stage directory...");
+	const { stage, tgz, members } = packToStage(
+		["-w", `packages/${child}`],
+		name,
+		version,
+	);
+
+	const files = readJson(join("packages", child, "package.json")).files ?? [];
+	const missing = missingFilesEntries(members, files);
+	if (missing.length > 0) {
+		throw new Error(
+			`Tarball is missing files[] entries: ${missing.join(", ")}`,
+		);
+	}
+	const forbidden = findForbiddenMembers(members);
+	if (forbidden.length > 0) {
+		throw new Error(
+			`Tarball contains forbidden paths: ${forbidden.join(", ")}`,
+		);
+	}
+
+	if (!members.includes("package/CHANGELOG.md")) {
+		throw new Error("Tarball does not contain CHANGELOG.md.");
+	}
+	const packedChangelog = capture("tar", [
+		"-xzf",
+		tgz,
+		"-O",
+		"package/CHANGELOG.md",
+	]);
+	const packedHeading = `## [${version}] - ${date}`;
+	if (!packedChangelog.includes(packedHeading)) {
+		throw new Error(
+			`Tarball changelog is missing the promoted heading '${packedHeading}'.`,
+		);
+	}
+	const packedUnreleased = findUnreleased(packedChangelog.split("\n"));
+	if (
+		packedUnreleased === null ||
+		packedUnreleased.some((line) => line.trim() !== "")
+	) {
+		throw new Error(
+			"Tarball changelog's ## [Unreleased] is missing or not empty.",
+		);
+	}
+
+	console.log(`\nStaged tarball: ${tgz}`);
+	console.log("Tarball contents:");
+	for (const member of members) console.log(`  ${member}`);
+	console.log(`Install for inspection: pi install ${tgz}`);
+	return { stage, tgz };
+}
+
+function commit(child, version) {
+	console.log("\nCommitting (no tag — tags come with the bundle release)...");
+	run("git", [
+		"add",
+		`packages/${child}/package.json`,
+		`packages/${child}/CHANGELOG.md`,
+		"package-lock.json",
+	]);
+	run("git", ["commit", "-m", `release(${child}): ${version}`]);
+	const dirty = capture("git", ["status", "--porcelain"]);
+	if (dirty.trim()) {
+		throw new Error(
+			"The pre-commit hook left changes in the tree; the committed bytes would " +
+				"diverge from the packed bytes. Revert and fix the hook.\n" +
+				dirty,
+		);
+	}
+}
+
+function publishAndPush(tgz) {
+	console.log("\nPublishing the staged tarball...");
+	publishTarball(tgz);
+	console.log("\nPushing the release commit...");
+	try {
+		run("git", ["push", "origin", "main"]);
+	} catch (err) {
+		console.error(
+			"Publish succeeded but the push failed; retry `git push origin main`, " +
+				"or if it was rejected as non-fast-forward, " +
+				"`git pull --rebase origin main && git push origin main`.",
+		);
+		throw err;
+	}
+}
+
+function main(argv) {
+	const { child, bump, dryRun } = parseArgs(argv);
+	const { changelogPath, target, name } = preflight({ child, bump, dryRun });
 	const date = new Date().toISOString().split("T")[0];
-	const content = readFileSync(ROOT_CHANGELOG, "utf-8");
 
-	if (!content.includes("## [Unreleased]")) {
-		console.log(`  Skipping ${ROOT_CHANGELOG}: no [Unreleased] section`);
+	if (dryRun) {
+		try {
+			const version = bumpAndAssertLock(child, bump, target);
+			promoteChangelog(child, changelogPath, version, date);
+			packAndAssert(child, name, version, date);
+		} finally {
+			console.log("\n[dry-run] Reverting bump and promotion...");
+			run("git", ["checkout", "--", ...revertPathsFor(child)]);
+			console.log(
+				"[dry-run] Tree restored; the stage directory above is kept for inspection.",
+			);
+		}
 		return;
 	}
 
-	const updated = content.replace(
-		"## [Unreleased]",
-		`## [${version}] - ${date}`,
-	);
-	writeFileSync(ROOT_CHANGELOG, updated);
-	console.log(`  Updated ${ROOT_CHANGELOG}`);
+	const version = bumpAndAssertLock(child, bump, target);
+	promoteChangelog(child, changelogPath, version, date);
+	commit(child, version);
+	let packed;
+	try {
+		packed = packAndAssert(child, name, version, date);
+	} catch (err) {
+		console.error(
+			"Packing or tarball assertions failed after the release commit; undo " +
+				"it with `git reset --hard HEAD~1`, fix and retry.",
+		);
+		throw err;
+	}
+	const { stage, tgz } = packed;
+	publishAndPush(tgz);
+	rmSync(stage, { recursive: true, force: true });
+	console.log(`\n=== Released ${child}@${version} ===`);
 }
 
-// Insert "## [Unreleased]" above the first "## [" heading
-function addUnreleasedSection() {
-	const content = readFileSync(ROOT_CHANGELOG, "utf-8");
-	const updated = content.replace(/^(## \[)/m, "## [Unreleased]\n\n$1");
-	writeFileSync(ROOT_CHANGELOG, updated);
-	console.log(`  Added [Unreleased] to ${ROOT_CHANGELOG}`);
-}
-
-function getUnreleasedBody(changelogPath) {
-	const content = readFileSync(changelogPath, "utf-8");
-	const start = content.indexOf("## [Unreleased]");
-	if (start === -1) return null;
-	const after = content.slice(start + "## [Unreleased]".length);
-	const nextHeader = after.search(/^## \[/m);
-	const body = nextHeader === -1 ? after : after.slice(0, nextHeader);
-	return body;
-}
-
-function hasUnreleasedEntries() {
-	const body = getUnreleasedBody(ROOT_CHANGELOG);
-	if (body && /^- /m.test(body)) return true;
-	return false;
-}
-
-// Main
-console.log("\n=== pi-lean-portal Release ===\n");
-
-console.log("Reminder: draft [Unreleased] entries before releasing.\n");
-
-console.log("Checking for uncommitted changes...");
-const status = run("git status --porcelain", { silent: true });
-if (status?.trim()) {
-	console.error("Error: Uncommitted changes detected. Commit or stash first.");
-	console.error(status);
-	process.exit(1);
-}
-console.log("  Working directory clean\n");
-
-console.log("Checking [Unreleased] section...");
-if (hasUnreleasedEntries()) {
-	console.log("  The [Unreleased] section has entries\n");
-} else {
-	console.log("  Warning: the [Unreleased] section is empty.");
-	console.log(
-		"  Proceeding — this is valid for a no-user-visible-change lockstep bump.\n",
-	);
-}
-
-console.log("Running test suite...");
-run("npm test");
-console.log();
-
-const version = bumpOrSetVersion(RELEASE_TARGET);
-console.log(`  New version: ${version}\n`);
-
-console.log("Promoting [Unreleased] to release version...");
-updateChangelogsForRelease(version);
-console.log();
-
-console.log("Committing and tagging...");
-stageChangedFiles();
-run(`git commit -m "Release v${version}"`);
-run(`git tag v${version}`);
-console.log();
-
-console.log("Publishing to npm...\n");
-
-console.log("  Publishing portal + search + host (targeted workspaces)...");
-run(
-	"npm publish -w packages/pi-lean-portal -w packages/pi-lean-search -w packages/pi-lean-host --access public",
-);
-console.log();
-
-console.log(
-	"  Publishing dimension (isolated pack for bundledDependencies)...",
-);
-run("node scripts/publish-dimension.mjs");
-console.log();
-
-console.log("Reinstating [Unreleased] section for next cycle...");
-addUnreleasedSection();
-console.log();
-
-console.log("Committing changelog updates...");
-stageChangedFiles();
-run(`git commit -m "Add [Unreleased] section for next cycle"`);
-console.log();
-
-console.log("Pushing to remote...");
-run("git push origin main");
-run(`git push origin v${version}`);
-console.log();
-
-console.log(`=== Released v${version} ===`);
+const invokedDirectly =
+	process.argv[1] !== undefined &&
+	import.meta.url === pathToFileURL(process.argv[1]).href;
+if (invokedDirectly) main(process.argv.slice(2));
