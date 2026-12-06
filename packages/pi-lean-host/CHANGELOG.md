@@ -2,6 +2,8 @@
 
 ## [Unreleased]
 
+## [0.8.0] - 2026-12-06
+
 ### New Features
 
 - **Byte downloads** — a guide flags a `restGet` op `download: true` and the
