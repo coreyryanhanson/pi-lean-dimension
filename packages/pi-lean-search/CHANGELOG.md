@@ -2,6 +2,8 @@
 
 ## [Unreleased]
 
+## [0.8.0] - 2026-12-06
+
 ### Added
 
 - **`web-search` explains empty results** — when a search returns no results,
