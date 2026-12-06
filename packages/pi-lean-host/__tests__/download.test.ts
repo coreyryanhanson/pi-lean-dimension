@@ -27,7 +27,8 @@
  *    star-slash-star Accept header; an explicit accept is honored verbatim
  *  - resolve-op: a saveTo call on a `transform: true` op loads no
  *    transform (no no-helper warning); a `helper: true` local helper
- *    still builds the call's params
+ *    still builds the call's params; a saveTo call on a paginate op is
+ *    rejected by resolve-op before the helper and any request
  */
 
 import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
@@ -787,5 +788,91 @@ describe("resolve-op on download-class calls", () => {
 		});
 		const call = vi.mocked(fetchUrl).mock.calls.at(-1)!;
 		expect(String(call[0])).toContain("q=fromHelper");
+	});
+});
+
+// ═══════════════════════════════════════════════════════════════════
+// saveTo + paginate — rejected by the pipeline itself, before every
+// side effect (pre-call helper, auth resolution, dispatch)
+// ═══════════════════════════════════════════════════════════════════
+
+describe("resolve-op rejects saveTo on a paginate op", () => {
+	let guidesDir: string;
+
+	// A paginate op plus a pre-call helper whose only job is to record that
+	// it ran (a marker file). The guard must fire before callHelper, so the
+	// marker's absence — alongside fetchUrl silence — pins the placement;
+	// a fetchUrl-only assertion would also pass for a guard regressed to
+	// sit between the helper and the executor.
+	function writePaginateFixture(dir: string): void {
+		const fixtureDir = join(dir, "fixture");
+		mkdirSync(fixtureDir, { recursive: true });
+		const marker = join(fixtureDir, "helper-ran");
+		writeFileSync(
+			join(fixtureDir, "helper.ts"),
+			`import { writeFileSync } from "node:fs";\n` +
+				`export default (params: Record<string, unknown>) => {\n` +
+				`\twriteFileSync(${JSON.stringify(marker)}, "1");\n` +
+				`\treturn params;\n` +
+				`};\n`,
+			"utf-8",
+		);
+		writeFileSync(
+			join(fixtureDir, "guide.md"),
+			makeRecipe(
+				[
+					`  - name: paginateOp`,
+					`    via: paginate`,
+					`    path: /list`,
+					`    helper: true`,
+					`    pagination:`,
+					`      style: offset-limit`,
+					`      itemsPath: items`,
+					`      pageParam: p`,
+					`      pageSizeParam: perPage`,
+					`    params:`,
+					`      p:`,
+					`        description: page number`,
+					`      perPage:`,
+					`        description: page size`,
+					`        default: 10`,
+					`        required: false`,
+				].join("\n"),
+			),
+			"utf-8",
+		);
+	}
+
+	beforeEach(() => {
+		guidesDir = mkdtempSync(join(tmpdir(), "dl-guides-"));
+		writePaginateFixture(guidesDir);
+		setUserGuidesDir(guidesDir);
+	});
+
+	afterEach(() => {
+		rmSync(guidesDir, { recursive: true, force: true });
+		invalidateCache();
+	});
+
+	it("saveTo on a paginate op → HelperError from the pipeline, before the pre-call helper and any request", async () => {
+		const loaded = loadApiGuidesFromDir(guidesDir);
+		const [dirName, guide] = Object.entries(loaded.guides)[0]!;
+		const op = guide.operations.find((o) => o.name === "paginateOp")!;
+		const marker = join(guidesDir, "fixture", "helper-ran");
+
+		await expect(
+			resolveOpForExecution(guide, op, dirName, {
+				userParams: { p: 1 },
+				saveTo: saveToPath("out.bin"),
+			}),
+		).rejects.toMatchObject({
+			name: "HelperError",
+			field: "saveTo",
+			fix: "Drop saveTo, or call a non-paginated operation.",
+			message: expect.stringContaining("no single body to save"),
+		});
+
+		expect(vi.mocked(fetchUrl)).not.toHaveBeenCalled();
+		expect(existsSync(marker)).toBe(false);
 	});
 });

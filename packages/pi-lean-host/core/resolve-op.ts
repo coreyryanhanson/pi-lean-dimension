@@ -18,6 +18,7 @@
  */
 
 import {
+	HelperError,
 	restGet,
 	paginate,
 	type RestGetResult,
@@ -66,8 +67,9 @@ export interface ResolveOpOptions {
 	signal?: AbortSignal | undefined;
 	/** Destination for a download-class call (a `download: true` op, or any
 	 *  op called with saveTo — explicit caller intent wins). Forwarded to
-	 *  the executor; a paginate op with saveTo is rejected at the tool
-	 *  layer (a walk has no single body to save). */
+	 *  the executor; a paginate op with saveTo is rejected by this function
+	 *  before the pre-call helper and auth resolution (a walk has no single
+	 *  body to save). */
 	saveTo?: string | undefined;
 	/** Byte-budget stop bound for the /api verify download probe — the
 	 *  counting Transform stops cleanly at the budget instead of consulting
@@ -131,6 +133,18 @@ export async function resolveOpForExecution(
 	helperDirName: string,
 	opts?: ResolveOpOptions,
 ): Promise<ResolveOpResult> {
+	// Must precede the isDownloadClass gate — with saveTo set, the call is
+	// download-class and a paginate walk would silently lose its transform.
+	if (opts?.saveTo !== undefined && op.via === "paginate") {
+		throw new HelperError(
+			"saveTo",
+			"saveTo cannot be combined with a paginated operation — a paginate walk has no single body to save",
+			"a restGet operation",
+			`via: ${op.via}`,
+			"Drop saveTo, or call a non-paginated operation.",
+		);
+	}
+
 	// The canonical secret-store key: `guide.domains[0]` (the plain browsable
 	// domain), independent of the routing `domain` the caller was given.
 	const storeDomain = canonicalStoreDomain(guide);

@@ -1542,6 +1542,7 @@ Prose.
 			saveTo: join(dlWorkDir, "x.bin"),
 		});
 		expect(contentText(r)).toContain("no single body to save");
+		expect(r.details).toMatchObject({ error: "helper_error", field: "saveTo" });
 	});
 
 	it("nested saveTo is stripped from a passthrough op's query string (and forces the download arm)", async () => {

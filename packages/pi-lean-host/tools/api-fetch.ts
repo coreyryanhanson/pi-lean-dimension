@@ -206,18 +206,6 @@ export const apiFetchTool = defineTool({
 		// /api verify both route through it so the sequence can't drift.
 		let outcome: ResolveOpResult;
 		try {
-			// saveTo + paginate — explicit combo rejection before dispatch (a
-			// paginate walk has no single body to save; gatherAll is paginate
-			// machinery and needs no separate rule).
-			if (saveTo !== undefined && op.via === "paginate") {
-				throw new HelperError(
-					"saveTo",
-					"saveTo cannot be combined with a paginated operation — a paginate walk has no single body to save",
-					"a restGet operation",
-					`via: ${op.via}`,
-					"Drop saveTo, or call a non-paginated operation.",
-				);
-			}
 			const execOpts: ResolveOpOptions = { skipSsrfGuard: _bypassUrlSafety };
 			if (userParams) execOpts.userParams = userParams;
 			if (gatherAll !== undefined) execOpts.gatherAll = gatherAll;
