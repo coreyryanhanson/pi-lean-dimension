@@ -243,6 +243,58 @@ describe("/api command dispatch", () => {
 });
 
 // ==================================================================
+//  Case-strict dispatch
+// ==================================================================
+describe("/api case-strict dispatch", () => {
+	it("mis-cased verb reports unknown subcommand instead of actuating", async () => {
+		const { pi } = mockPi([]);
+		initApiToggle(pi);
+
+		// Exact-case control: lowercase "on" actuates.
+		await captureApiHandler(pi)("on", mockCtx());
+		expect(pi.setActiveTools).toHaveBeenCalled();
+
+		(pi.setActiveTools as any).mockClear();
+		const ctx = mockCtx();
+		await captureApiHandler(pi)("ON", ctx);
+
+		expect(pi.setActiveTools).not.toHaveBeenCalled();
+		expect(ctx.ui.notify).toHaveBeenCalledWith(
+			expect.stringContaining('Unknown /api subcommand: "ON".'),
+			"info",
+		);
+	});
+
+	it("no-argument subcommands reject trailing tokens", async () => {
+		const { pi } = mockPi([]);
+		initApiToggle(pi);
+
+		(pi.setActiveTools as any).mockClear();
+		const ctx = mockCtx();
+		await captureApiHandler(pi)("on please", ctx);
+
+		expect(pi.setActiveTools).not.toHaveBeenCalled();
+		expect(ctx.ui.notify).toHaveBeenCalledWith(
+			expect.stringContaining('Unknown /api subcommand: "on please".'),
+			"info",
+		);
+	});
+
+	it("bare /api still shows the plain menu without the unknown line", async () => {
+		const { pi } = mockPi([]);
+		initApiToggle(pi);
+		const ctx = mockCtx();
+
+		await captureApiHandler(pi)("", ctx);
+
+		expect(ctx.ui.notify).toHaveBeenCalledWith(
+			expect.not.stringContaining("Unknown /api subcommand"),
+			"info",
+		);
+	});
+});
+
+// ==================================================================
 //  getApiToggleState / learn-state getter
 // ==================================================================
 describe("getApiToggleState / learn-state getter", () => {

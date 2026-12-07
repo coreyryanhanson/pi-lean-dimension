@@ -48,6 +48,10 @@ the `saveTo` download param).
 **`/api` subcommands:**
 `on|off|learn|status|helpers|secrets|verify|delete|oauth|bootstrap`.
 
+Command casing is deliberate: dispatch is case-strict — don't re-add keyword
+folding. The guide short-name selector stays case-insensitive and the
+guide-domain lookup stays exact (`guide-catalog.ts`, `guide-store.ts`).
+
 - `verify <domain> [guide] [--force]` — runs every runnable op against the live
   API and stamps `verified: today` into frontmatter **only when all runnable ops
   pass** (skips ≠ failures; transform failures are non-blocking). A
@@ -142,9 +146,11 @@ while `pi-tool-masking` holds allowlist focus — the library throws
 `AllowlistModeError` before any write, and `refuseOnAllowlist` in
 `core/api-toggle.ts` catches it **by `err.name`, never `instanceof`** (the
 shared registry may hand the toggle a different library copy), rendering a
-single warning per command. Read-only subcommands (`status`, `helpers`,
-`secrets`, `verify`, `delete`, bare `/api`) stay unguarded; `bootstrap` is
-guarded only when it flips learn (scoped inside its handler).
+single warning per command. Subcommands that never actuate a toolset (`status`,
+`helpers`, `secrets`, `oauth`, `verify`, `delete`, bare `/api`) stay unguarded —
+several of them write non-toolset state (the secrets/token store, `verified`
+stamps, guide directories); `bootstrap` is guarded only when it flips learn
+(scoped inside its handler).
 
 ## Key architectural properties
 

@@ -142,6 +142,12 @@ glyph.
 toggle states & focus-mode guard, and the two-state cascade live in
 [`packages/pi-lean-host/AGENTS.md`](packages/pi-lean-host/AGENTS.md).
 
+Command dispatch in `/web` and `/api` is deliberate: case-strict — don't re-add
+keyword folding — and no-argument verbs (`on`/`off`/`learn`/`status`) reject
+trailing tokens: a trailing token is a misfire, not payload, and routes to the
+unknown-subcommand renderer. The rule is implemented per package; host cannot
+import portal (pinned by `host-only-boundary.test.ts`).
+
 **Defaults for new sessions** are resolved by the `pi-tool-masking` library, not
 portal/search/host code: `initBrowserToggle` and `initApiToggle` pass the
 packaged `ToolsetSpec` (with its own `defaultEnabled`) straight to

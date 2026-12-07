@@ -191,100 +191,121 @@ export default function initBrowserToggle(pi: ExtensionAPI) {
 			"Enable/disable browser automation tools. " +
 			"Usage: /web on | off | learn | profile | cookies | install | status",
 		handler: async (args, ctx) => {
-			// Two strings: `raw` keeps payload case (file paths, profile names),
-			// `cmd` is the lowercased form the keyword dispatch compares against.
 			const raw = args.trim();
-			const cmd = raw.toLowerCase();
+			const sep = raw.search(/\s/);
+			const verb = sep < 0 ? raw : raw.slice(0, sep);
+			const sub = sep < 0 ? "" : raw.slice(sep).trim();
+			// on/learn/off/status take no arguments: trailing tokens are a
+			// misfire, not payload — routed to the unknown-subcommand renderer.
+			const noArgJunk =
+				["on", "learn", "off", "status"].includes(verb) && sub !== "";
 
-			if (cmd === "on") {
-				// One batch = the whole web workflow: web on, search dragged
-				// along unconditionally, learn explicitly off — the requires
-				// cascade does not imply it.
-				const { ran, searchDelta } = applyWebBatch(pi, ctx, [
-					{ id: WEB_TOOLSET_ID, desired: true },
-					{ id: SEARCH_TOOLSET_ID, desired: true },
-					{ id: LEARN_TOOLSET_ID, desired: false },
-				]);
-				if (!ran) return;
-				ctx.ui.notify(
-					"🌐 Browser tools enabled. /web learn to make web-learn available." +
-						(searchDelta === "on" ? " Search re-enabled." : ""),
-					"info",
-				);
-			} else if (cmd === "learn") {
-				// web-learn's requires cascades web on; search co-activates
-				// unconditionally (no drift required).
-				const { ran, searchDelta } = applyWebBatch(pi, ctx, [
-					{ id: LEARN_TOOLSET_ID, desired: true },
-					{ id: SEARCH_TOOLSET_ID, desired: true },
-				]);
-				if (!ran) return;
-				ctx.ui.notify(
-					"📖 web-learn tool is now available. Agent will save/update guides when asked." +
-						(searchDelta === "on" ? " Search re-enabled." : ""),
-					"info",
-				);
-			} else if (cmd === "off") {
-				// web-learn follows web off via its requires cascade inside
-				// the batch.
-				const { ran, searchDelta } = applyWebBatch(pi, ctx, [
-					{ id: WEB_TOOLSET_ID, desired: false },
-					{ id: SEARCH_TOOLSET_ID, desired: false },
-				]);
-				if (!ran) return;
-				ctx.ui.notify(
-					"🌐 Browser tools disabled. /web on to re-enable." +
-						(searchDelta === "off" ? " Search disabled." : ""),
-					"info",
-				);
-			} else if (cmd === "profile" || cmd.startsWith("profile ")) {
-				const sub = raw.slice("profile".length).trim();
-				const { handleProfileSubcommand } =
-					await import("./browser-profile.js");
-				await handleProfileSubcommand(sub, ctx, (profile: string) => {
-					// "none" round-trips as a value so a settings default can't
-					// silently override an explicit /web profile none.
-					setConversationDefaultProfile(profile);
-					persistProfile(pi, profile);
-					// Repaint the status bar's profile component with this
-					// handler's live ctx — not getLastCtx(), which can hold a
-					// stale prior session's ctx across teardown / /resume.
-					updateFooterStatus(ctx);
-				});
-			} else if (cmd === "cookies" || cmd.startsWith("cookies ")) {
-				const sub = raw.slice("cookies".length).trim();
-				const { handleCookiesSubcommand } =
-					await import("./browser-cookies.js");
-				await handleCookiesSubcommand(sub, ctx);
-			} else if (cmd === "install" || cmd.startsWith("install ")) {
-				const sub = cmd.slice("install".length).trim();
-				const { handleInstallSubcommand } =
-					await import("./browser-install.js");
-				await handleInstallSubcommand(sub, ctx);
-			} else if (cmd === "status") {
-				const { handleStatusSubcommand } = await import("./browser-status.js");
-				handleStatusSubcommand(
-					ctx,
-					webToolset.isEnabled(pi),
-					learnToolset.isEnabled(pi),
-				);
-			} else {
-				// Default: show status
-				const webOn = webToolset.isEnabled(pi) ? "✅ on" : "❌ off";
-				const learnOn = learnToolset.isEnabled(pi) ? "✅ on" : "❌ off";
-				ctx.ui.notify(
-					`🌐 Browser tools: ${webOn}\n` +
-						`📖 Learn mode: ${learnOn}\n` +
-						`   /web profile     manage browser profiles\n` +
-						`   /web cookies     inspect, curate, export, import, or clear session cookies\n` +
-						`   /web install     install browser binaries (bundled playwright CLI)\n` +
-						`   /web off         disable all browser tools\n` +
-						`   /web on          enable browsing only\n` +
-						`   /web learn       enable browsing + guide-saving\n` +
-						`   /web status      detailed runtime status (sessions, plugins, profiles)\n` +
+			switch (noArgJunk ? "" : verb) {
+				case "on": {
+					// One batch = the whole web workflow: web on, search dragged
+					// along unconditionally, learn explicitly off — the requires
+					// cascade does not imply it.
+					const { ran, searchDelta } = applyWebBatch(pi, ctx, [
+						{ id: WEB_TOOLSET_ID, desired: true },
+						{ id: SEARCH_TOOLSET_ID, desired: true },
+						{ id: LEARN_TOOLSET_ID, desired: false },
+					]);
+					if (!ran) return;
+					ctx.ui.notify(
+						"🌐 Browser tools enabled. /web learn to make web-learn available." +
+							(searchDelta === "on" ? " Search re-enabled." : ""),
+						"info",
+					);
+					return;
+				}
+				case "learn": {
+					// web-learn's requires cascades web on; search co-activates
+					// unconditionally (no drift required).
+					const { ran, searchDelta } = applyWebBatch(pi, ctx, [
+						{ id: LEARN_TOOLSET_ID, desired: true },
+						{ id: SEARCH_TOOLSET_ID, desired: true },
+					]);
+					if (!ran) return;
+					ctx.ui.notify(
+						"📖 web-learn tool is now available. Agent will save/update guides when asked." +
+							(searchDelta === "on" ? " Search re-enabled." : ""),
+						"info",
+					);
+					return;
+				}
+				case "off": {
+					// web-learn follows web off via its requires cascade inside
+					// the batch.
+					const { ran, searchDelta } = applyWebBatch(pi, ctx, [
+						{ id: WEB_TOOLSET_ID, desired: false },
+						{ id: SEARCH_TOOLSET_ID, desired: false },
+					]);
+					if (!ran) return;
+					ctx.ui.notify(
+						"🌐 Browser tools disabled. /web on to re-enable." +
+							(searchDelta === "off" ? " Search disabled." : ""),
+						"info",
+					);
+					return;
+				}
+				case "profile": {
+					const { handleProfileSubcommand } =
+						await import("./browser-profile.js");
+					await handleProfileSubcommand(sub, ctx, (profile: string) => {
+						// "none" round-trips as a value so a settings default can't
+						// silently override an explicit /web profile none.
+						setConversationDefaultProfile(profile);
+						persistProfile(pi, profile);
+						// Repaint the status bar's profile component with this
+						// handler's live ctx — not getLastCtx(), which can hold a
+						// stale prior session's ctx across teardown / /resume.
+						updateFooterStatus(ctx);
+					});
+					return;
+				}
+				case "cookies": {
+					const { handleCookiesSubcommand } =
+						await import("./browser-cookies.js");
+					await handleCookiesSubcommand(sub, ctx);
+					return;
+				}
+				case "install": {
+					const { handleInstallSubcommand } =
+						await import("./browser-install.js");
+					await handleInstallSubcommand(sub, ctx);
+					return;
+				}
+				case "status": {
+					const { handleStatusSubcommand } =
+						await import("./browser-status.js");
+					handleStatusSubcommand(
+						ctx,
+						webToolset.isEnabled(pi),
+						learnToolset.isEnabled(pi),
+					);
+					return;
+				}
+				default: {
+					// Show the menu; a non-empty unrecognized verb gets a loud
+					// rejection line above it (mirrors /api's unknown-subcommand idiom,
+					// echoing the whole remainder rather than only the first token).
+					const lines = [
+						`🌐 Browser tools: ${webToolset.isEnabled(pi) ? "✅ on" : "❌ off"}\n` +
+							`📖 Learn mode: ${learnToolset.isEnabled(pi) ? "✅ on" : "❌ off"}`,
+						`   /web profile     manage browser profiles`,
+						`   /web cookies     inspect, curate, export, import, or clear session cookies`,
+						`   /web install     install browser binaries (bundled playwright CLI)`,
+						`   /web off         disable all browser tools`,
+						`   /web on          enable browsing only`,
+						`   /web learn       enable browsing + guide-saving`,
+						`   /web status      detailed runtime status (sessions, plugins, profiles)`,
 						`   /web             show this status`,
-					"info",
-				);
+					];
+					if (raw !== "") {
+						lines.unshift(`Unknown /web subcommand: "${raw}".`, "");
+					}
+					ctx.ui.notify(lines.join("\n"), "info");
+				}
 			}
 		},
 	});

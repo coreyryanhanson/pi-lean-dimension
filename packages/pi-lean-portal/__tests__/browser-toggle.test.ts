@@ -184,16 +184,52 @@ describe("initBrowserToggle", () => {
 //  /web command dispatch
 // ==================================================================
 describe("/web command dispatch", () => {
-	it("handles unknown or empty args — shows status, no state change", async () => {
+	it("empty args — plain menu, no state change", async () => {
 		const { pi } = mockPi([]);
 		browserToggle(pi);
 
-		for (const args of ["xyz", ""]) {
-			(pi.setActiveTools as any).mockClear();
-			await captureWebHandler(pi)(args, mockCtx());
+		(pi.setActiveTools as any).mockClear();
+		const ctx = mockCtx();
+		await captureWebHandler(pi)("", ctx);
 
-			expect(pi.setActiveTools).not.toHaveBeenCalled();
-		}
+		expect(pi.setActiveTools).not.toHaveBeenCalled();
+		expect(ctx.ui.notify).not.toHaveBeenCalledWith(
+			expect.stringContaining("Unknown /web subcommand"),
+			expect.anything(),
+		);
+	});
+
+	it("'/web ON' gets the unknown-subcommand line above the menu; bare '/web' shows the plain menu", async () => {
+		const { pi } = mockPi([]);
+		browserToggle(pi);
+
+		const on = mockCtx();
+		await captureWebHandler(pi)("ON", on);
+		const onMsg = on.ui.notify.mock.calls[0]?.[0] as string;
+		expect(onMsg).toContain('Unknown /web subcommand: "ON".');
+		expect(onMsg).toContain("/web status      detailed runtime status");
+
+		const bare = mockCtx();
+		await captureWebHandler(pi)("", bare);
+		expect(bare.ui.notify).not.toHaveBeenCalledWith(
+			expect.stringContaining("Unknown /web subcommand"),
+			expect.anything(),
+		);
+	});
+
+	it("no-argument verbs reject trailing tokens", async () => {
+		const { pi } = mockPi([]);
+		browserToggle(pi);
+
+		(pi.setActiveTools as any).mockClear();
+		const ctx = mockCtx();
+		await captureWebHandler(pi)("on please", ctx);
+
+		expect(pi.setActiveTools).not.toHaveBeenCalled();
+		expect(ctx.ui.notify).toHaveBeenCalledWith(
+			expect.stringContaining('Unknown /web subcommand: "on please".'),
+			"info",
+		);
 	});
 });
 
@@ -218,18 +254,16 @@ async function dispatchWithPi(args: string): Promise<{
 	return { ctx, entryCalls };
 }
 
-// The /web dispatcher keeps two strings: `raw` (case-preserved payload —
-// file paths, profile names) and `cmd` (lowercased, keyword dispatch only).
+// The /web dispatcher is case-strict: verbs and flags match exact-case;
+// payload case (file paths, profile names) is preserved.
 describe("/web cookies dispatch", () => {
 	beforeEach(() => {
 		vi.clearAllMocks();
 	});
 
-	// The literals arrive case-preserved and are matched on a lowered kw
-	// local.
-	it("treats bare '', 'list', 'LIST' as the list alias — dispatched to the cookie handler, off the router", async () => {
+	it("treats bare '' and 'list' as the list alias — dispatched to the cookie handler, off the router", async () => {
 		const { getCookies } = (await import("../core/router.js")) as any;
-		for (const args of ["cookies", "cookies list", "cookies LIST"]) {
+		for (const args of ["cookies", "cookies list"]) {
 			(getCookies as ReturnType<typeof vi.fn>).mockClear();
 			const { ctx } = await dispatchWithPi(args);
 			// The alias reaches the handler, which answers from the resolved
@@ -332,11 +366,13 @@ describe("/web profile dispatch", () => {
 		expect(persisted).toBeDefined();
 	});
 
-	it("compound literals match case-insensitively: 'Clear-all --confirm' reaches clear-all", async () => {
+	it("compound literals are strict: 'profile Clear-all --confirm' matches no verb and warns", async () => {
 		const ctx = await dispatch("profile Clear-all --confirm");
 		expect(ctx.ui.notify).toHaveBeenCalledWith(
-			expect.stringContaining("No profiles to clear"),
-			"info",
+			expect.stringContaining(
+				'Unknown profile sub-command: "Clear-all --confirm"',
+			),
+			"warning",
 		);
 	});
 
@@ -354,6 +390,22 @@ describe("/web profile dispatch", () => {
 		const ctx = await dispatch("profile create None");
 		expect(ctx.ui.notify).toHaveBeenCalledWith(
 			expect.stringContaining("reserved profile name"),
+			"warning",
+		);
+	});
+
+	it("'profile WORK' reaches the single-word fallback and reports the missing profile", async () => {
+		const ctx = await dispatch("profile WORK");
+		expect(ctx.ui.notify).toHaveBeenCalledWith(
+			expect.stringContaining("Profile 'WORK' does not exist."),
+			"warning",
+		);
+	});
+
+	it("'profile LIST' lands in the reserved-name refusal — strict dispatch does not reinstate folding", async () => {
+		const ctx = await dispatch("profile LIST");
+		expect(ctx.ui.notify).toHaveBeenCalledWith(
+			expect.stringContaining("is a reserved profile name"),
 			"warning",
 		);
 	});

@@ -2,6 +2,14 @@
 
 ## [Unreleased]
 
+### Changed
+
+- **Subcommand keywords and flags are now case-sensitive** (`/api ON` reports
+  the unknown-subcommand line instead of actuating). Payloads (domains, secret
+  names) were and remain case-sensitive. No-argument subcommands (`on`, `off`,
+  `learn`, `status`) now reject trailing tokens (`/api on please` reports the
+  unknown-subcommand line instead of enabling).
+
 ## [0.8.0] - 2026-12-06
 
 ### New Features

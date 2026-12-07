@@ -39,8 +39,12 @@ describe("splitConfirm", () => {
 			confirm: false,
 		});
 	});
-	it("is case-insensitive on the flag and preserves argument case", () => {
+	it("treats a mis-cased flag as part of the argument; only exact '--confirm' splits", () => {
 		expect(splitConfirm("Session-ID --CONFIRM")).toEqual({
+			arg: "Session-ID --CONFIRM",
+			confirm: false,
+		});
+		expect(splitConfirm("Session-ID --confirm")).toEqual({
 			arg: "Session-ID",
 			confirm: true,
 		});

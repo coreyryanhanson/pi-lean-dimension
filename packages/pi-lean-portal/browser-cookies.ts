@@ -89,15 +89,14 @@ export async function handleCookiesSubcommand(
 	sub: string,
 	ctx: ExtensionContext,
 ): Promise<void> {
-	// Keywords are case-insensitive; the payload (import file path) keeps its case.
-	const kw = sub.toLowerCase();
-	if (kw === "" || kw === "list") {
+	// Keywords are case-strict (CLI convention); payload slices keep their case.
+	if (sub === "" || sub === "list") {
 		await listCookies(ctx);
-	} else if (/^clear(\s+--confirm)?$/.test(kw)) {
+	} else if (/^clear(\s+--confirm)?$/.test(sub)) {
 		// Whitespace-normalized to match remove/forget's `\s+--confirm` —
 		// but only here: import/export payloads are file paths, whose inner
 		// whitespace must stay verbatim.
-		if (kw === "clear") {
+		if (sub === "clear") {
 			// The pre-confirm warning names the resolved target — the same
 			// profile the confirmed clear will act on.
 			const target = resolveCookieTarget(ctx, "fallback-none");
@@ -118,16 +117,16 @@ export async function handleCookiesSubcommand(
 			return;
 		}
 		await clearSavedCookies(ctx);
-	} else if (kw === "remove" || kw.startsWith("remove ")) {
+	} else if (sub === "remove" || sub.startsWith("remove ")) {
 		await curateCookies("remove", sub.slice("remove".length).trim(), ctx);
-	} else if (kw === "forget" || kw.startsWith("forget ")) {
+	} else if (sub === "forget" || sub.startsWith("forget ")) {
 		await curateCookies("forget", sub.slice("forget".length).trim(), ctx);
-	} else if (kw === "export" || kw.startsWith("export ")) {
+	} else if (sub === "export" || sub.startsWith("export ")) {
 		// The whole remainder after the verb is the file path (optional) —
 		// the same no-quoting-needed rule as import.
 		const arg = sub === "export" ? "" : sub.slice("export ".length).trim();
 		await exportCookies(arg, ctx);
-	} else if (kw === "import" || kw.startsWith("import ")) {
+	} else if (sub === "import" || sub.startsWith("import ")) {
 		// The whole remainder after the verb is the file path — profile names
 		// can never contain spaces but file paths can, so no quoting is needed.
 		const arg = sub === "import" ? "" : sub.slice("import ".length).trim();

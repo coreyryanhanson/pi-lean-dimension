@@ -375,6 +375,16 @@ describe("handleInstallSubcommand — routing", () => {
 		expect(spawnMock).not.toHaveBeenCalled();
 	});
 
+	it("mis-cased engine name 'Chromium' → usage warning echoing the original case", async () => {
+		const ctx = mockCtx();
+		await handleInstallSubcommand("Chromium", ctx);
+		expect(ctx.ui.notify).toHaveBeenCalledWith(
+			expect.stringContaining('Unknown install sub-command: "Chromium"'),
+			"warning",
+		);
+		expect(spawnMock).not.toHaveBeenCalled();
+	});
+
 	it("resolution failure → generic manual command, no throw, no spawn", async () => {
 		requireState.impl = () => {
 			throw new Error("ERR_MODULE_NOT_FOUND");

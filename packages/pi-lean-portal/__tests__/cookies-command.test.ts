@@ -1,10 +1,10 @@
 /**
  * Tests for /web cookies subcommands (list, clear, import) and the
- * handler-side keyword lowering (case-insensitive sub-command matching
- * against the kw local).
+ * case-strict sub-command dispatch (keywords and flags match exact-case;
+ * payload case is preserved).
  *
- * Dispatcher-level casing pins (payload case survival, keyword lowering at
- * the /web dispatch step) live in browser-toggle.test.ts.
+ * Dispatcher-level casing pins (payload case survival, strictness at the
+ * /web dispatch step) live in browser-toggle.test.ts.
  */
 
 import { describe, it, expect, beforeEach, afterEach, vi } from "vitest";
@@ -330,13 +330,15 @@ describe("/web cookies import", () => {
 		expect(existsSync(profileFilePath("p"))).toBe(false);
 	});
 
-	it("keyword case is tolerated: 'IMPORT <path>' imports", async () => {
+	it("keyword case is strict: 'IMPORT <path>' lands in the unknown-subcommand error", async () => {
 		const p = writeFixture(`${nsLine("example.com", "sid", "v1")}\n`);
 		const profile = uniqueName("p");
 		const ctx = mockCtx();
 		await runCookiesSubcommand(`IMPORT ${p}`, ctx, profile);
-		expect(lastNotify(ctx)).toContain("Imported 1 cookie(s)");
-		expect(readState(profile).cookies).toHaveLength(1);
+		expect(lastNotify(ctx)).toContain(
+			`Unknown cookies sub-command: "IMPORT ${p}"`,
+		);
+		expect(existsSync(profileFilePath(profile))).toBe(false);
 	});
 
 	// ── Profile resolution ──
@@ -844,12 +846,11 @@ describe("/web cookies import", () => {
 		return ctx;
 	}
 
-	it("bare IMPORT (any casing) opens the dialog under the TUI mock", async () => {
+	it("bare IMPORT (mis-cased) is an unknown subcommand under the TUI mock", async () => {
 		const ctx = mockCtx();
 		await runCookiesSubcommand("IMPORT", ctx, "p");
-		expect(ctx.ui.editor).toHaveBeenCalledWith(
-			"Paste a Netscape cookies.txt export",
-		);
+		expect(lastNotify(ctx)).toContain('Unknown cookies sub-command: "IMPORT"');
+		expect(ctx.ui.editor).not.toHaveBeenCalled();
 	});
 
 	it("a cancelled editor writes nothing and notifies nothing", async () => {
@@ -1680,13 +1681,39 @@ describe("/web cookies remove", () => {
 		expect(readState(profile).cookies).toHaveLength(1);
 	});
 
-	it("the subcommand keyword is case-insensitive while the name keeps its case", async () => {
-		const profile = uniqueName("work");
-		saveCookies(profile, [savedCookie("Sid")]);
-		const ctx = mockCtx();
-		await runCookiesSubcommand("REMOVE Sid --confirm", ctx, profile);
-		expect(lastNotify(ctx)).toContain("Removed 1 cookie(s) named 'Sid'");
-		expect(readState(profile).cookies).toHaveLength(0);
+	describe("subcommand case-strictness", () => {
+		it("'LIST' and 'CLEAR --CONFIRM' are unknown subcommands echoing the original case", async () => {
+			const listCtx = mockCtx();
+			await runCookiesSubcommand("LIST", listCtx, uniqueName("p"));
+			expect(lastNotify(listCtx)).toContain(
+				'Unknown cookies sub-command: "LIST"',
+			);
+			const clearCtx = mockCtx();
+			await runCookiesSubcommand("CLEAR --CONFIRM", clearCtx, uniqueName("p"));
+			expect(lastNotify(clearCtx)).toContain(
+				'Unknown cookies sub-command: "CLEAR --CONFIRM"',
+			);
+		});
+
+		it("a mis-cased --CONFIRM flag removes nothing and reports no match (fail-closed)", async () => {
+			const profile = uniqueName("work");
+			saveCookies(profile, [savedCookie("X")]);
+			const ctx = mockCtx();
+			await runCookiesSubcommand("remove X --CONFIRM", ctx, profile);
+			expect(lastNotify(ctx)).toContain(
+				`No cookies named 'X --CONFIRM' in profile '${profile}'.`,
+			);
+			expect(readState(profile).cookies).toHaveLength(1);
+		});
+
+		it("positive control: exact-case 'remove X --confirm' removes the cookie", async () => {
+			const profile = uniqueName("work");
+			saveCookies(profile, [savedCookie("X")]);
+			const ctx = mockCtx();
+			await runCookiesSubcommand("remove X --confirm", ctx, profile);
+			expect(lastNotify(ctx)).toContain("Removed 1 cookie(s) named 'X'");
+			expect(readState(profile).cookies).toHaveLength(0);
+		});
 	});
 
 	it("a multi-match remove refuses listing the matching domains and removes nothing — with or without --confirm (non-TUI)", async () => {

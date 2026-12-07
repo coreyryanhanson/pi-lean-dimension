@@ -427,6 +427,8 @@ flag declarations.
   `pi-tool-masking` **by `err.name`, never `instanceof`** (the shared registry
   may hand the toggle a different copy of the library), `/web learn` is off on a
   fresh session, and the agent never calls `web-learn` unprompted.
+- **Command casing is deliberate.** Dispatch is case-strict — don't re-add
+  keyword folding.
 - **Install errors.** Backends tag executable-missing failures
   `errorKind: "not-installed"` on `NavigateResult`; `tools/browser-navigate.ts`
   keeps the generic message and adds a `/web install` notify (`INSTALL_HINT` in

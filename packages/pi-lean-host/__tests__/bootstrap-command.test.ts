@@ -166,6 +166,12 @@ describe("bootstrap — usage errors", () => {
 		expect(sendUserMessage).not.toHaveBeenCalled();
 	});
 
+	it("mis-cased mode is not the oauth mode → unknown, no injection", async () => {
+		const { ctx, sendUserMessage } = await runBootstrap("OAUTH x y");
+		expect(out.call(null, ctx)).toContain('Unknown bootstrap mode: "OAUTH"');
+		expect(sendUserMessage).not.toHaveBeenCalled();
+	});
+
 	it("missing spec → usage error (F2: both required)", async () => {
 		const { ctx, sendUserMessage } = await runBootstrap(
 			"oauth api.example.org",

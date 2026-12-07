@@ -159,6 +159,9 @@ function renderApiGlyph(
 	ctx.ui.setStatus("api", `${dot} api`);
 }
 
+/** Subcommands that take no arguments; trailing tokens are rejected. */
+const NO_ARG_SUBS = new Set(["on", "off", "learn", "status"]);
+
 // ---- /api status command ------------------------------------------
 
 /** The /api subcommand menu — one source shared by `/api status` and the
@@ -332,7 +335,7 @@ async function handleBootstrapSubcommand(
 	ctx: ExtensionCommandContext,
 ): Promise<void> {
 	const parts = args.trim().split(/\s+/).filter(Boolean);
-	const mode = parts[0]?.toLowerCase();
+	const mode = parts[0];
 	if (!mode) {
 		ctx.ui.notify(
 			`Usage: /api bootstrap <mode> <args…>\n\n${BOOTSTRAP_USAGE}`,
@@ -423,14 +426,17 @@ export default function initApiToggle(pi: ExtensionAPI): void {
 		handler: async (args: string, ctx: ExtensionCommandContext) => {
 			const trimmed = args.trim();
 			const parts = trimmed.split(/\s+/);
-			const sub = parts[0]?.toLowerCase() ?? "";
+			const sub = parts[0] ?? "";
 			const rest = parts.slice(1).join(" ");
+			// on/off/learn/status take no arguments: trailing tokens are a
+			// misfire, not payload — routed to the unknown-subcommand renderer.
+			const noArgJunk = NO_ARG_SUBS.has(sub) && rest !== "";
 
 			// Focus-mode handling: allowlist refusals are caught by
 			// refuseOnAllowlist — a caught AllowlistModeError means "refused,
 			// nothing changed". Non-actuating subcommands (status/helpers/bare
 			// /api) never toggle, so they need no guard.
-			switch (sub) {
+			switch (noArgJunk ? "" : sub) {
 				case "on": {
 					if (
 						!refuseOnAllowlist(ctx, () => {
@@ -551,8 +557,9 @@ export default function initApiToggle(pi: ExtensionAPI): void {
 						`   /api              show this status`,
 					];
 
-					if (sub) {
-						lines.unshift(`Unknown /api subcommand: "${sub}".`, "");
+					const echo = noArgJunk ? trimmed : sub;
+					if (echo) {
+						lines.unshift(`Unknown /api subcommand: "${echo}".`, "");
 					}
 
 					ctx.ui.notify(lines.join("\n"), "info");

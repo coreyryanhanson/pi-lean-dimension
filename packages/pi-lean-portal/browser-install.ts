@@ -402,7 +402,7 @@ export async function handleInstallSubcommand(
 	sub: string,
 	ctx: ExtensionContext,
 ): Promise<void> {
-	const arg = sub.trim().toLowerCase();
+	const arg = sub.trim();
 	const direct: Engine[] | null =
 		arg === "chromium" || arg === "firefox" ? [arg] : null;
 	if (arg !== "" && !direct) {

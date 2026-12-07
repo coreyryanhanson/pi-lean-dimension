@@ -2,6 +2,14 @@
 
 ## [Unreleased]
 
+### Changed
+
+- **Subcommand keywords and flags are now case-sensitive** (an unrecognized
+  top-level `/web` verb gets `Unknown /web subcommand: "…"` above the menu
+  instead of the previously silent bare menu). Payloads (profile names, file
+  paths) were and remain case-sensitive. `/web profile LIST` reports the
+  reserved-profile-name refusal rather than a missing-profile error — by design.
+
 ### Fixed
 
 - **Install guidance for the `-py` backends** — the README and the

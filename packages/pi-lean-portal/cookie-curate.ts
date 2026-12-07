@@ -19,8 +19,8 @@ import type { SweepSessionOutcome } from "./core/live-jars.js";
  * `--confirm` flag. The trailing `--confirm` token is the flag; the
  * remainder (trimmed) is the case-preserved name or domain. */
 export function splitConfirm(rest: string): { arg: string; confirm: boolean } {
-	if (/^--confirm$/i.test(rest)) return { arg: "", confirm: true };
-	const m = rest.match(/^(.*?)\s+--confirm$/i);
+	if (/^--confirm$/.test(rest)) return { arg: "", confirm: true };
+	const m = rest.match(/^(.*?)\s+--confirm$/);
 	if (m) return { arg: m[1]?.trim() ?? "", confirm: true };
 	return { arg: rest.trim(), confirm: false };
 }
