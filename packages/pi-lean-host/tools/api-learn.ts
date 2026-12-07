@@ -11,7 +11,7 @@
  *  - `{domain, dir}` → reads the staged directory (guide.md required,
  *    helper.ts / verify.json siblings mirrored), validates via
  *    `parseApiGuide()`, writes to
- *    `~/.pi/agent/pi-lean-host/api-guides/<slug(shortName)>/` —
+ *    `<agent dir>/pi-lean-host/api-guides/<slug(shortName)>/` —
  *    the write target is a function of the guide's own `shortName`, never
  *    the `domain` arg (the arg is cosmetic on the save branch).
  *
@@ -937,7 +937,7 @@ export const apiLearnTool = defineTool({
 				{
 					type: "text",
 					text:
-						`📖 Guide saved to ~/.pi/agent/pi-lean-host/api-guides/${slugged}/guide.md\n` +
+						`📖 Guide saved to ${join(getUserGuidesDir(), slugged, "guide.md")}\n` +
 						`  Directory: ${slugged}\n` +
 						`  Operations: ${opCount} — ${opNames}\n` +
 						`  ${authSummary(parsed.guide.auth)}\n` +

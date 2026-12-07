@@ -109,6 +109,12 @@ Portal dispatches through a `PluginRegistry` + typed `BrowserPlugin` interface
 (`core/plugin-api.ts` is the method list); `web-fetch` is stateless. Every
 backend implements the whole set, so the browser tools are backend-agnostic.
 
+Agent-dir paths are owned per package: every data root goes through that
+package's resolver (`pi-lean-portal/core/shared/paths.ts`,
+`pi-lean-host/core/host-paths.ts`, `pi-lean-search/search-config.ts`), so the
+roots cannot diverge. `getAgentDir()` must never be cached at module load: pi
+applies `--agent-dir` by setting `PI_CODING_AGENT_DIR` after modules load.
+
 **Shipped backends (config-driven):** `chromium` (Node, enabled), `firefox`
 (Node, enabled), `chromium-py` (Python, opt-in), `firefox-py` (Python, opt-in) —
 the `-py` parity backends and the remote-attach backends are never registered by

@@ -272,7 +272,7 @@ export type AuthConfig = NoneAuth | StaticKeyAuth | OAuth2Auth;
 // report of the form "wrong scope / sibling guide gets the other guide's
 // token" on one domain + same grant. The fix is then `tokenKey` (slot becomes
 // `<grant>__<hash>__<tokenKey>`) — additive, non-breaking, tokens re-mint on
-// first use. Do not re-litigate the slot-key design; see AGENTS.md.
+// first use. Do not re-litigate the slot-key design.
 
 // ═══════════════════════════════════════════════════════════════════
 // Pagination

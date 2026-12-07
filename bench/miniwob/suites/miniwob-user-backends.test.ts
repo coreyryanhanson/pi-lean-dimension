@@ -2,7 +2,7 @@
  * MiniWoB++ suite — **generic user-backends runner** (repo/dev artifact).
  *
  * Discovers any user-managed Python stealth backend installed under
- * `~/.pi/agent/pi-lean-portal/user-backends/` (or `PI_USER_BACKENDS_DIR`)
+ * `<agent dir>/pi-lean-portal/user-backends/` (or `PI_USER_BACKENDS_DIR`)
  * and registers the full 130-task MiniWoB++ suite against it via the
  * public `probeUserBackend` + `registerMiniwobSuite` APIs.
  *
@@ -14,8 +14,8 @@
  *
  * Behavior:
  * - At load time, read the user-backends root via the
- *   `userBackendsDir()` helper (honors `PI_USER_BACKENDS_DIR` else
- *   defaults to `~/.pi/agent/pi-lean-portal/user-backends/`).
+ *   `userBackendsRoot()` helper (honors `PI_USER_BACKENDS_DIR` else
+ *   defers to core's `userBackendsDir()` — `<agent dir>/.../user-backends/`).
  * - If the root is absent or contains no `<name>-py/` directory with a
  *   `bridge.py`, the file is a **no-op** (the normal bare-CI state — no
  *   describe block is registered at all, so nothing is reported as
@@ -39,9 +39,9 @@
  * `packages/pi-lean-portal/__tests__/run-contributed-suites.test.ts`)
  * should set `capabilities.engine` explicitly in its own factory.
  *
- * **Why `userBackendsDir()` is imported from `pi-lean-portal/__tests__/helpers/`**
+ * **Why `userBackendsRoot()` is imported from `pi-lean-portal/__tests__/helpers/`**
  * (not from `pi-lean-portal/core/shared/paths.js`): the env override
- * (`PI_USER_BACKENDS_DIR`) that the portal constant does not offer is
+ * (`PI_USER_BACKENDS_DIR`) that core's `userBackendsDir()` does not offer is
  * handy for pointing this runner at a scratch tree. The helper lives in
  * `__tests__/helpers/` because it is only ever called from tests (and the
  * user-backends parity template).
@@ -61,7 +61,7 @@ import type { BrowserPlugin } from "../../../packages/pi-lean-portal/core/plugin
 import {
 	probeUserBackend,
 	discoverUserBackends,
-	userBackendsDir,
+	userBackendsRoot,
 } from "../../../packages/pi-lean-portal/__tests__/helpers/probe-user-backend.js";
 import {
 	registerMiniwobSuite,
@@ -102,7 +102,7 @@ const ensureBaseUrl: () => Promise<string> = createSharedMiniwobServer();
 
 // ─── Registration ────────────────────────────────────────────────
 
-const root = userBackendsDir();
+const root = userBackendsRoot();
 const discovered = discoverUserBackends(root);
 
 // The normal bare-CI state: no user-backends root, or an empty one.

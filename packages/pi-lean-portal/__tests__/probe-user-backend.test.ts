@@ -20,12 +20,13 @@ import {
 	rmSync,
 	writeFileSync,
 } from "node:fs";
-import { homedir, tmpdir } from "node:os";
+import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { getAgentDir } from "@earendil-works/pi-coding-agent";
 
 import {
 	probeUserBackend,
-	userBackendsDir,
+	userBackendsRoot,
 } from "./helpers/probe-user-backend.js";
 
 // ─── Helpers ──────────────────────────────────────────────────────
@@ -91,35 +92,23 @@ afterEach(() => {
 	touchedPythonKeys = [];
 });
 
-// ─── userBackendsDir ──────────────────────────────────────────────
+// ─── userBackendsRoot ──────────────────────────────────────────────
 
-describe("userBackendsDir", () => {
+describe("userBackendsRoot", () => {
 	it("honors PI_USER_BACKENDS_DIR when set", () => {
-		expect(userBackendsDir()).toBe(tempRoot);
+		expect(userBackendsRoot()).toBe(tempRoot);
 	});
 
-	it("falls back to ~/.pi/agent/pi-lean-portal/user-backends when unset", () => {
+	it("falls back to the core user-backends dir when unset", () => {
 		Reflect.deleteProperty(process.env, "PI_USER_BACKENDS_DIR");
-		const expected = join(
-			homedir(),
-			".pi",
-			"agent",
-			"pi-lean-portal",
-			"user-backends",
-		);
-		expect(userBackendsDir()).toBe(expected);
+		const expected = join(getAgentDir(), "pi-lean-portal", "user-backends");
+		expect(userBackendsRoot()).toBe(expected);
 	});
 
 	it("treats an empty PI_USER_BACKENDS_DIR as unset", () => {
 		process.env.PI_USER_BACKENDS_DIR = "   ";
-		const expected = join(
-			homedir(),
-			".pi",
-			"agent",
-			"pi-lean-portal",
-			"user-backends",
-		);
-		expect(userBackendsDir()).toBe(expected);
+		const expected = join(getAgentDir(), "pi-lean-portal", "user-backends");
+		expect(userBackendsRoot()).toBe(expected);
 	});
 });
 

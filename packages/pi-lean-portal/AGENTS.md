@@ -84,7 +84,7 @@ first: explicit `profile` tool param > conversation default
 
 ## Storage state (`core/shared/storage-state.ts`)
 
-`~/.pi/agent/pi-lean-portal/browser-state/<profile>/storage-state.json`.
+`<agent dir>/pi-lean-portal/browser-state/<profile>/storage-state.json`.
 `PI_PORTAL_PROFILE_DIR` relocates the whole tree (tests use it; doing so in
 production orphans saved state).
 
@@ -199,7 +199,7 @@ Per-subcommand detail:
 
 5 builtin pattern guides (`bot-detection`, `cookie-consent`, `pagination`,
 `raw-capture`, `search`) plus user-authored site guides: a `.md` file with YAML
-frontmatter in `~/.pi/agent/pi-lean-portal/web-guides/`, auto-registered by its
+frontmatter in `<agent dir>/pi-lean-portal/web-guides/`, auto-registered by its
 `domains` field. `web-learn` invalidates the cache. Matching guides surface
 together in the footer and badge — within a category `kind:"api"` orders before
 `kind:"web"` (host-first: API access is cheaper in context), but both always
@@ -253,6 +253,9 @@ conversation-default setter.
   `core/` — framework: plugin API, registry, config loader, router.
   `core/shared/` — used by both. Plugins and the router import
   `../../core/plugin-api.js` and `../../core/shared/*.js`.
+  `core/shared/paths.ts` is the single resolver for portal-owned data roots
+  (`pi-lean-portal/`, `web-guides/`, `user-backends/`, `sessions/`), resolved
+  per call (never cached at module load) so the roots cannot diverge.
 - Package-root modules are command handlers, not plugins; cookie source
   acquisition (paste dialog, file read, `resolveInputPath`) lives in
   `core/shared/cookie-source.ts`, next to the parser it feeds.
@@ -265,15 +268,15 @@ Shipped and enabled: `chromium`, `firefox`. Opt-in through `browser.plugins[]`:
 backends and must not emit validation errors for plugins nobody asked for
 (`__tests__/plugin-config-browser.test.ts`).
 
-- `browser.plugins` (`~/.pi/agent/settings.json`, merged with
+- `browser.plugins` (`<agent dir>/settings.json`, merged with
   `.pi/settings.json`) is `{name, dir, enabled, config}[]`; `dir` maps to
   `backends/<dir>/` and the entry point is auto-detected.
 - `detectPluginType(dir, roots)` (`core/plugin-config.ts`) tries an absolute
-  path, then package `backends/`, then `USER_BACKENDS_DIR`
-  (`~/.pi/agent/pi-lean-portal/user-backends/`); the first root with an
+  path, then package `backends/`, then `userBackendsDir()`
+  (`<agent dir>/pi-lean-portal/user-backends/`); the first root with an
   unambiguous entry point (`index.ts` XOR `bridge.py`) wins. `config.pythonPath`
   must be **absolute** — a relative one is not resolved against
-  `USER_BACKENDS_DIR`.
+  `userBackendsDir()`.
 - **No post-launch hook** for third-party subclasses; shipped backends launch
   their own browser
   ([rationale](../../docs/decisions/miniwob-and-host-setup.md)). Attaching to an
@@ -307,7 +310,7 @@ the venv, fetches the binary. Install flow and engine choice —
 [`contributed/CHOOSING.md`](contributed/CHOOSING.md).
 
 ```text
-~/.pi/agent/pi-lean-portal/user-backends/<name>-py/
+<agent dir>/pi-lean-portal/user-backends/<name>-py/
 ├── bridge.py        (user copies from contributed/)
 └── .venv/           (engine pip package + playwright)
 ```
@@ -417,7 +420,7 @@ flag declarations.
   `dialogDetected` is computed from that parsed cache (`role="dialog"` /
   `"alertdialog"`), so truncation cannot hide a dialog — unlike a string scan.
 - **Guides have no builtin site content.** Everything is user-authored in
-  `~/.pi/agent/pi-lean-portal/web-guides/`; a user file overrides a builtin by
+  `<agent dir>/pi-lean-portal/web-guides/`; a user file overrides a builtin by
   filename (a `bot-detection.md` shadows the builtin pattern). Output carries
   `updated` and `currentDate`.
 - **Toggle specifics.** Co-activation, packaged defaults and the focus-mode

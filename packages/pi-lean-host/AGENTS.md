@@ -27,7 +27,7 @@ the `saveTo` download param).
 - `api-learn` — stages a guide (fresh template or fetch-recipe) to
   `/tmp/pi-lean-host/<slug(shortName)>/`; a save call
   (`api-learn({ domain, dir })`) then **mirror-saves** every staged file to
-  `~/.pi/agent/pi-lean-host/api-guides/<slug(shortName)>/` — `domain` is
+  `<agent dir>/pi-lean-host/api-guides/<slug(shortName)>/` — `domain` is
   cosmetic on save, the target is self-keyed by `shortName`. Refuses an
   unconfirmed sibling wipe (`confirmDeletions`, undescribed by design) and a
   `helper`/`transform` guide with no staged `helper.ts` (self-contained
@@ -59,7 +59,7 @@ guide-domain lookup stays exact (`guide-catalog.ts`, `guide-store.ts`).
   isolating that member (non-group params carried on every run), all runs must
   pass for the op to count. `--force` stamps with no HTTP (human-attested). An
   opt-in param sidecar
-  `~/.pi/agent/pi-lean-host/api-guides/<dirName>/verify.json`
+  `<agent dir>/pi-lean-host/api-guides/<dirName>/verify.json`
   (`{ "<opName>": { "<param>": "<value>" } }`) supplies inputs for ops with
   unsatisfiable params (path `{token}` unless store-filled via `secretPathRefs`,
   or a required query param with no default). Runs in `on` mode — not
@@ -79,7 +79,7 @@ guide-domain lookup stays exact (`guide-catalog.ts`, `guide-store.ts`).
   output is that one message — it never fetches the spec, mints, or supervises.
   Refuses headless (the downstream `oauth-mint` prompts need `ctx.hasUI`).
 - `secrets [domain [name]]` — the per-domain secrets store
-  (`~/.pi/agent/pi-lean-host/secrets/<domain>.json`, 0600,
+  (`<agent dir>/pi-lean-host/secrets/<domain>.json`, 0600,
   lazy-mkdir-on-write-only). Names only, never values; headless invocation
   prints direct-file-write instructions; `--help` shows usage and the storage
   format. Assisted `<domain>` entry is guide-aware: one declared secret prompts
@@ -302,9 +302,10 @@ module-level state.
   `response-spill.ts`); auth (`auth.ts`, `secrets-store.ts`, `oauth-store.ts`,
   `oauth-flow.ts`) — `oauth-store.ts` stays free of any `auth.ts` import, and
   both stores sit behind a swappable `SecretStore` / `TokenStore` interface over
-  the 0600 file backend; `fs-0600.ts` (the shared 0600 JSON writer); `/api`
-  subcommand handlers (`*-command.ts`, `api-toggle.ts`, `select-picker.ts`,
-  `guide-picker.ts`); `portal-projection.ts`, `staging.ts`.
+  the 0600 file backend; path resolution (`host-paths.ts`) — the single resolver
+  every store's directory root goes through; `fs-0600.ts` (the shared 0600 JSON
+  writer); `/api` subcommand handlers (`*-command.ts`, `api-toggle.ts`,
+  `select-picker.ts`, `guide-picker.ts`); `portal-projection.ts`, `staging.ts`.
 - `tools/` — one file per tool, plus `utils.ts`.
 - `__tests__/` — structural tests, no network, mocked transport (`fixtures/`
   holds `axis/`, `mediawiki/`, `oai/`).

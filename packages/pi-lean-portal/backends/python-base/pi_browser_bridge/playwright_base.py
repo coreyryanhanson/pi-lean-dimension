@@ -184,8 +184,6 @@ class PlaywrightBridge:
     # clobber a fingerprint-managed browser context.  All default to ``off``
     # so the shipped ``chromium-py`` / ``firefox-py`` bridges are bit-identical.
     #
-    # See the portal AGENTS.md quirks table for the concrete
-    # correctness problem each flag fixes.
 
     #: When True, ``create_browser_context()`` does NOT pass ``viewport`` or
     #: ``user_agent`` to ``new_context`` — the fingerprint package (e.g.
@@ -879,7 +877,7 @@ class PlaywrightBridge:
         return result
 
     def _ref_debug_info(self, task_id: str, ref: str) -> tuple[str, str]:
-        key = ref[1:] if ref.startswith("@") else ref
+        key = ref.removeprefix("@")
         cache = self.get_element_cache(task_id)
         node = cache.elements.get(key) if cache else None
         return (
@@ -901,7 +899,7 @@ class PlaywrightBridge:
         Raises:
             RuntimeError: if the ref is not in the cache.
         """
-        key = ref[1:] if ref.startswith("@") else ref
+        key = ref.removeprefix("@")
         cache = self.get_element_cache(task_id)
         if cache is None:
             raise RuntimeError(

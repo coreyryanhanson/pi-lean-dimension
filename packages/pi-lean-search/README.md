@@ -50,8 +50,9 @@ when unreachable).
 
 Set the URL of your SearXNG instance in your Pi settings file:
 
-**`~/.pi/agent/settings.json`** (global) or **`.pi/settings.json`**
-(project-local):
+**`<agent dir>/settings.json`** (global) or **`.pi/settings.json`**
+(project-local, merged per key over global for trusted projects). The agent dir
+defaults to `~/.pi/agent` and relocates with pi's `--agent-dir`.
 
 ```json
 {

@@ -13,11 +13,11 @@
  * Resolution mirrors the user-backend discovery in `detectPluginType` in
  * `pi-lean-portal/core/plugin-config.ts` so this probe and the runtime
  * loader agree on where a backend lives:
- * - `bridgePath` defaults to `${userBackendsDir()}/${name}/bridge.py`;
+ * - `bridgePath` defaults to `${userBackendsRoot()}/${name}/bridge.py`;
  *   an absolute `opts.bridgePath` short-circuits (the power-user escape
  *   hatch, mirroring the absolute-`dir` short-circuit).
  * - `venvPython` defaults to
- *   `${userBackendsDir()}/${name}/.venv/bin/python3`; overridable via
+ *   `${userBackendsRoot()}/${name}/.venv/bin/python3`; overridable via
  *   `PI_USER_BACKEND_<UPPERNAME>_PYTHON` so a user can point at a
  *   non-`user-backends` venv without editing the test/template.
  *
@@ -31,8 +31,8 @@
 
 import { spawnSync } from "node:child_process";
 import { existsSync, readdirSync, statSync } from "node:fs";
-import { homedir } from "node:os";
 import { isAbsolute, join } from "node:path";
+import { userBackendsDir } from "../../core/shared/paths.js";
 
 // ─── User-backends root ───────────────────────────────────────────
 
@@ -40,15 +40,15 @@ import { isAbsolute, join } from "node:path";
  * Resolve the user-backends root directory.
  *
  * Honors `PI_USER_BACKENDS_DIR` (an absolute path override) when set
- * and non-empty; otherwise defaults to
- * `~/.pi/agent/pi-lean-portal/user-backends/`.
+ * and non-empty; otherwise defers to core's `userBackendsDir()` — the
+ * same resolution `detectPluginType` uses.
  *
  * Vendored locally — reused by the contributed test runner for consistency.
  */
-export function userBackendsDir(): string {
+export function userBackendsRoot(): string {
 	const env = process.env.PI_USER_BACKENDS_DIR;
 	if (env !== undefined && env.trim() !== "") return env;
-	return join(homedir(), ".pi", "agent", "pi-lean-portal", "user-backends");
+	return userBackendsDir();
 }
 
 // ─── Backend discovery ──────────────────────────────────────────
@@ -95,7 +95,7 @@ export function discoverUserBackends(root: string): string[] {
 export interface ProbeUserBackendOptions {
 	/**
 	 * Absolute path to the backend's `bridge.py`, overriding the default
-	 * `${userBackendsDir()}/${name}/bridge.py` resolution. Mirrors the
+	 * `${userBackendsRoot()}/${name}/bridge.py` resolution. Mirrors the
 	 * absolute-`dir` short-circuit in `detectPluginType`: when this is an
 	 * absolute path it wins; any other value is ignored in favor of the
 	 * default resolution.
@@ -149,7 +149,7 @@ export function probeUserBackend(
 	name: string,
 	opts?: ProbeUserBackendOptions,
 ): ProbeUserBackendResult {
-	const root = userBackendsDir();
+	const root = userBackendsRoot();
 
 	const bridgePath =
 		opts?.bridgePath !== undefined && isAbsolute(opts.bridgePath)

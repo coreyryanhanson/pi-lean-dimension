@@ -45,7 +45,7 @@ import { runPersistenceSuite } from "./helpers/persistence-suite.js";
 import {
 	probeUserBackend,
 	discoverUserBackends,
-	userBackendsDir,
+	userBackendsRoot,
 } from "./helpers/probe-user-backend.js";
 import {
 	startTestServer,
@@ -94,7 +94,7 @@ function mergeCapabilities(override: unknown): PluginCapabilities {
 // user-backends/ is absent/empty.
 
 if (CONTRIB_RUN) {
-	const root = userBackendsDir();
+	const root = userBackendsRoot();
 	const discovered = discoverUserBackends(root);
 
 	if (discovered.length > 0) {

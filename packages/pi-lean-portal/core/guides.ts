@@ -10,7 +10,7 @@
 
 import { readFileSync, readdirSync, existsSync, statSync } from "node:fs";
 import { join } from "node:path";
-import { PORTAL_DATA_DIR } from "./shared/paths.js";
+import { userGuidesDir } from "./shared/paths.js";
 
 // ═══════════════════════════════════════════════════════════════════
 // Types
@@ -207,19 +207,12 @@ export const BUILTIN_GUIDES: Record<string, Guide> = {
 
 // ═══════════════════════════════════════════════════════════════════
 // File Loader (user-authored guides)
+//
+// Loads from userGuidesDir() (paths.ts): only top-level .md files with
+// valid YAML frontmatter; directories (.git/, subfolders) and non-markdown
+// files are safely skipped. No shipped site guides exist in the package —
+// all curated patterns are in BUILTIN_GUIDES (code).
 // ═══════════════════════════════════════════════════════════════════
-
-/**
- * Directory for user-authored web navigation guides.
- * Lives under the portal-owned subtree so it survives package upgrades
- * and is user-writable. No shipped site guides exist in the package —
- * all curated patterns are in BUILTIN_GUIDES (code).
- *
- * Users who git-track this directory for version control should be aware:
- * only top-level .md files with valid YAML frontmatter are loaded;
- * directories (.git/, subfolders) and non-markdown files are safely skipped.
- */
-export const USER_GUIDES_DIR = join(PORTAL_DATA_DIR, "web-guides");
 
 /**
  * Parse a raw guide file content string with YAML frontmatter.
@@ -296,14 +289,14 @@ export function parseGuideFile(
 export function loadUserGuides(): Record<string, Guide> {
 	const result: Record<string, Guide> = {};
 	try {
-		if (!existsSync(USER_GUIDES_DIR)) return result;
-		const entries = readdirSync(USER_GUIDES_DIR);
+		if (!existsSync(userGuidesDir())) return result;
+		const entries = readdirSync(userGuidesDir());
 		for (const filename of entries) {
 			// Only top-level .md files. Directories (.git/, subfolders) and
 			// non-markdown files are skipped — safe for users who git-track
 			// this directory for version control.
 			if (!filename.endsWith(".md")) continue;
-			const filepath = join(USER_GUIDES_DIR, filename);
+			const filepath = join(userGuidesDir(), filename);
 			if (!statSync(filepath).isFile()) continue;
 			const parsed = parseGuideFile(filepath, filename);
 			if (parsed) {
@@ -435,7 +428,7 @@ export function formatGuideList(): string {
 		"",
 	);
 	sections.push(
-		'Source: "builtin" = shipped with extension, "user" = loaded from ~/.pi/agent/pi-lean-portal/web-guides/.',
+		`Source: "builtin" = shipped with extension, "user" = loaded from ${userGuidesDir()}/.`,
 		'Call web-guide guide="<name>" for guidance.',
 	);
 	return sections.join("\n");

@@ -59,7 +59,7 @@ From a fresh install you have no guides yet, so the next step is to get one:
   [docs/authoring.md](docs/authoring.md).
 - **Or copy a reference recipe** (see
   [Reference Recipes (caritas)](#reference-recipes-caritas)) into
-  `~/.pi/agent/pi-lean-host/api-guides/<slug(shortName)>/` — it loads
+  `<agent dir>/pi-lean-host/api-guides/<slug(shortName)>/` — it loads
   immediately.
 
 ---
@@ -67,7 +67,7 @@ From a fresh install you have no guides yet, so the next step is to get one:
 ## The Big Idea: Recipes, Not a Runtime
 
 The single most important discipline: **only files you place in
-`~/.pi/agent/pi-lean-host/` execute.** An API guide is a markdown file with YAML
+`<agent dir>/pi-lean-host/` execute.** An API guide is a markdown file with YAML
 frontmatter declaring endpoints, auth, pagination, and response shape. A managed
 tool (`api-fetch`) executes the declared operation through a small fixed set of
 built-in helpers. The agent never writes TypeScript against the API — it authors
@@ -104,7 +104,7 @@ whereas a loaded `helper.ts` runs with the agent's privileges.
 | Tier               | Where it lives                                                    | Who writes it                     | Ships in tarball?                                        | Trust                          |
 | ------------------ | ----------------------------------------------------------------- | --------------------------------- | -------------------------------------------------------- | ------------------------------ |
 | Built-in helpers   | package source (`core/`)                                          | maintainers                       | yes                                                      | reviewed                       |
-| Local user helpers | `~/.pi/agent/pi-lean-host/api-guides/<slug(shortName)>/helper.ts` | you, or the agent in `/api learn` | no                                                       | user-owned                     |
+| Local user helpers | `<agent dir>/pi-lean-host/api-guides/<slug(shortName)>/helper.ts` | you, or the agent in `/api learn` | no                                                       | user-owned                     |
 | Bundled recipes    | `caritas` repo (`api-guides/<slug(shortName)>/`)                  | maintainers                       | no (see [Reference Recipes](#reference-recipes-caritas)) | **inert: never auto-executed** |
 
 Built-in helpers cover the common 90%. Local user helpers cover the weird 10%
@@ -213,7 +213,7 @@ drafts don't accumulate; `<domain>/` for starter templates (`new: true`),
 `<slug(shortName)>/` for fetched recipes) — a fresh fail-closed starter
 template, an existing guide's raw recipe + siblings for direct editing, or a
 validated mirror-save of the staged dir into
-`~/.pi/agent/pi-lean-host/api-guides/<slug(shortName)>/`. Every staged pull is
+`<agent dir>/pi-lean-host/api-guides/<slug(shortName)>/`. Every staged pull is
 prepended with the authoring manual. Full staging, deletion-gate, and
 slug-collision semantics:
 [docs/authoring.md](docs/authoring.md#the-authoring-tools-in-detail).
@@ -301,7 +301,7 @@ The simplest case — a public API with no auth — end to end:
    supplied. For an endpoint that isn't documented, the agent calls `api-probe`
    on the live URL to draft the YAML op block for your review.
 3. **Review and save** — the agent validates the draft and saves it to
-   `~/.pi/agent/pi-lean-host/api-guides/<slug(shortName)>/guide.md` (via
+   `<agent dir>/pi-lean-host/api-guides/<slug(shortName)>/guide.md` (via
    `api-learn({domain, dir: …})`).
 4. **Use it** — from now on, just ask your agent for data from that API in plain
    language; it calls `api-fetch`, which discovers the guide by domain and
@@ -332,7 +332,7 @@ The comprehensive recipe library lives in the
 recipes spanning the no-auth **and keyed** axes, each with a per-recipe
 `verified:`-date provenance and the perpetual drift disclaimer. They are inert
 reference material: nothing executes until you copy a recipe into your own
-`~/.pi/agent/pi-lean-host/api-guides/<slug(shortName)>/` directory.
+`<agent dir>/pi-lean-host/api-guides/<slug(shortName)>/` directory.
 
 Host itself ships only a **synthetic axis-guide set** under `api-guides/` —
 minimal coverage fixtures (no `verified:` date, no live endpoints) that keep
@@ -376,8 +376,10 @@ contributing a recipe to the library; for authoring one for yourself, see
 
 ## Configuration (`settings.json`)
 
-Host settings are read from `~/.pi/agent/settings.json` (global) and
-`.pi/settings.json` (project-local, overrides global).
+Host settings are read from `<agent dir>/settings.json` (global) and
+`.pi/settings.json` (project-local, merged per key over global for trusted
+projects). The agent dir defaults to `~/.pi/agent` and relocates with pi's
+`--agent-dir`; paths in this document are shown at their default.
 
 ### `toolsetDefaults` (toolset on/off defaults)
 
@@ -503,7 +505,7 @@ Provisioning is interactive (`ctx.ui` dialogs — the value is captured
 headless hosts there is no dialog, so `/api secrets` prints the direct
 file-write instructions instead — write a `{ "<name>": "<value>" }` JSON mapping
 into the `0600` `<domain>.json` file yourself before pi starts. Secrets persist
-at `~/.pi/agent/pi-lean-host/secrets/<domain>.json` (mode `0600`).
+at `<agent dir>/pi-lean-host/secrets/<domain>.json` (mode `0600`).
 
 ### The status footer
 

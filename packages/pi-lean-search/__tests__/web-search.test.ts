@@ -7,7 +7,6 @@
 
 import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
 import { EventEmitter } from "node:events";
-import { homedir } from "node:os";
 import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
 import { TOOLSET_EVENTS } from "pi-tool-masking";
 import { readSearxngUrl } from "../search-config.js";
@@ -55,88 +54,41 @@ function mockSearchPi(initialActive?: string[]) {
 	return { pi, events: eventEmitter, handlers };
 }
 
-// ─── Config reader (mocked fs) ──────────────────────────────────
+// ─── Config reader (mocked SettingsManager) ──────────────────────────────────
 
-vi.mock("node:fs", () => ({
-	readFileSync: vi.fn(),
+const mockSettingsManager = vi.hoisted(() => ({ create: vi.fn() }));
+
+vi.mock("@earendil-works/pi-coding-agent", async (importOriginal) => ({
+	...(await importOriginal<object>()),
+	SettingsManager: mockSettingsManager,
 }));
 
-import { readFileSync } from "node:fs";
-import { join } from "node:path";
+/** Point the mocked SettingsManager at a canned merged-settings object
+ * (global + project already merged by pi). */
+function mockMergedSettings(settings: Record<string, unknown>): void {
+	mockSettingsManager.create.mockReturnValue({
+		getSettings: () => settings,
+	});
+}
 
 describe("readSearxngUrl", () => {
-	beforeEach(() => {
-		vi.clearAllMocks();
-		delete process.env.PI_CODING_AGENT_DIR;
-	});
-
-	afterEach(() => {
-		delete process.env.PI_CODING_AGENT_DIR;
-	});
-
-	it("honors PI_CODING_AGENT_DIR for the global settings path", () => {
-		process.env.PI_CODING_AGENT_DIR = "/custom/agent/dir";
-		vi.mocked(readFileSync).mockImplementation((path: unknown) => {
-			if (path === "/custom/agent/dir/settings.json") {
-				return JSON.stringify({ searxng: { url: "http://custom:8888" } });
-			}
-			return JSON.stringify({});
-		});
+	it("reads searxng.url from merged settings", () => {
+		mockMergedSettings({ searxng: { url: "http://custom:8888" } });
 		expect(readSearxngUrl()).toBe("http://custom:8888");
 	});
 
-	it("falls back to ~/.pi/agent when PI_CODING_AGENT_DIR is unset", () => {
-		vi.mocked(readFileSync).mockImplementation((path: unknown) => {
-			if (path === join(homedir(), ".pi", "agent", "settings.json")) {
-				return JSON.stringify({ searxng: { url: "http://default:8888" } });
-			}
-			return JSON.stringify({});
-		});
-		expect(readSearxngUrl()).toBe("http://default:8888");
-	});
-
-	it("returns undefined when neither settings file exists (readFileSync throws)", () => {
-		vi.mocked(readFileSync).mockImplementation(() => {
-			throw new Error("ENOENT: no such file");
-		});
+	it("returns undefined when settings have no searxng key", () => {
+		mockMergedSettings({ theme: "dark" });
 		expect(readSearxngUrl()).toBeUndefined();
-	});
-
-	it("returns undefined when settings exist but have no searxng key", () => {
-		vi.mocked(readFileSync).mockReturnValue(JSON.stringify({ theme: "dark" }));
-		expect(readSearxngUrl()).toBeUndefined();
-	});
-
-	it("project settings override global settings", () => {
-		vi.mocked(readFileSync).mockImplementation((path: unknown) => {
-			if (typeof path === "string" && path.includes(".pi/agent/settings")) {
-				return JSON.stringify({
-					searxng: { url: "http://global:8888" },
-				});
-			}
-			return JSON.stringify({
-				searxng: { url: "http://project:8888" },
-			});
-		});
-		expect(readSearxngUrl()).toBe("http://project:8888");
 	});
 
 	it("returns undefined when searxng.url is an empty string", () => {
-		vi.mocked(readFileSync).mockReturnValue(
-			JSON.stringify({ searxng: { url: "" } }),
-		);
+		mockMergedSettings({ searxng: { url: "" } });
 		expect(readSearxngUrl()).toBeUndefined();
 	});
 
 	it("returns undefined when searxng is not an object", () => {
-		vi.mocked(readFileSync).mockReturnValue(
-			JSON.stringify({ searxng: "http://localhost:8888" }),
-		);
-		expect(readSearxngUrl()).toBeUndefined();
-	});
-
-	it("returns undefined on malformed JSON", () => {
-		vi.mocked(readFileSync).mockReturnValue("not valid json");
+		mockMergedSettings({ searxng: "http://localhost:8888" });
 		expect(readSearxngUrl()).toBeUndefined();
 	});
 });
@@ -305,9 +257,7 @@ describe("execute answer rendering", () => {
 	beforeEach(() => {
 		vi.clearAllMocks();
 		// Make readSearxngUrl return a valid URL
-		vi.mocked(readFileSync).mockReturnValue(
-			JSON.stringify({ searxng: { url: "http://localhost:8888" } }),
-		);
+		mockMergedSettings({ searxng: { url: "http://localhost:8888" } });
 	});
 
 	afterEach(() => {
@@ -362,7 +312,7 @@ describe("execute answer rendering", () => {
 		);
 
 	it("degrades gracefully when searxng.url is unconfigured", async () => {
-		vi.mocked(readFileSync).mockReturnValue(JSON.stringify({ theme: "dark" }));
+		mockMergedSettings({ theme: "dark" });
 		const fetchMock = vi.fn();
 		vi.stubGlobal("fetch", fetchMock);
 
@@ -567,9 +517,7 @@ describe("search glyph sync", () => {
 	// A /web off batch emits changed(pi-lean-dimension.search, false) in its
 	// one pass; the glyph must render the off state from that event alone.
 	it("renders ○ searxng after search turns off", async () => {
-		vi.mocked(readFileSync).mockReturnValue(
-			JSON.stringify({ searxng: { url: "http://localhost:8888" } }),
-		);
+		mockMergedSettings({ searxng: { url: "http://localhost:8888" } });
 		vi.stubGlobal(
 			"fetch",
 			vi.fn().mockResolvedValue({ ok: true, status: 200 }),
@@ -626,7 +574,7 @@ describe("session_start glyph", () => {
 	});
 
 	it("unconfigured at startup: clears slot and warns once", async () => {
-		vi.mocked(readFileSync).mockReturnValue(JSON.stringify({ theme: "dark" }));
+		mockMergedSettings({ theme: "dark" });
 
 		const { setStatus, notify } = await fireSessionStart("startup");
 
@@ -639,11 +587,7 @@ describe("session_start glyph", () => {
 	});
 
 	const configuredSettings = () =>
-		vi
-			.mocked(readFileSync)
-			.mockReturnValue(
-				JSON.stringify({ searxng: { url: "http://localhost:8888" } }),
-			);
+		mockMergedSettings({ searxng: { url: "http://localhost:8888" } });
 
 	it("reachable at startup: healthy accent glyph + info notify", async () => {
 		configuredSettings();

@@ -19,6 +19,10 @@ process.env.PI_BROWSER_TEMP_DIR = dir;
 // Profile-state tests create/remove real profile dirs; keep them off the
 // user's actual ~/.pi/agent/pi-lean-portal/browser-state tree.
 process.env.PI_PORTAL_PROFILE_DIR = `${dir}/browser-state`;
+// Agent-dir isolation: session-file writes (storage-state) and settings
+// reads (SettingsManager/masking) must stay off the user's real ~/.pi/agent
+// tree — an empty agent dir keeps toggle state at the packaged defaults.
+process.env.PI_CODING_AGENT_DIR = `${dir}/agent`;
 
 // Repo-wide test env hygiene (this is the shared vitest setupFiles entry):
 // a pi host that started this process as a deferred child sets

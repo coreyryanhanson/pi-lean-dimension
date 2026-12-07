@@ -6,8 +6,7 @@
  * after a write operation so the next read picks up the new guide.
  */
 
-import { join } from "node:path";
-import { homedir } from "node:os";
+import { hostDir } from "./host-paths.js";
 import {
 	loadApiGuidesFromDir,
 	formatApiGuideCatalog,
@@ -19,13 +18,7 @@ import type { ApiGuide, LoadedApiGuides, NotifyFn } from "./api-guide-types.js";
 // Directory resolution
 // ═══════════════════════════════════════════════════════════════════
 
-let _userGuidesDir = join(
-	homedir(),
-	".pi",
-	"agent",
-	"pi-lean-host",
-	"api-guides",
-);
+let _userGuidesDir: string | undefined;
 
 /** Cache — null = dirty. */
 let _cache: {
@@ -46,7 +39,7 @@ const suppressWarnings: NotifyFn = () => {};
 // ═══════════════════════════════════════════════════════════════════
 
 export function getUserGuidesDir(): string {
-	return _userGuidesDir;
+	return (_userGuidesDir ??= hostDir("api-guides"));
 }
 
 export function setUserGuidesDir(dir: string): void {
@@ -75,7 +68,7 @@ function load(notify?: NotifyFn): {
 
 	const warnNotify = loadWarningsEmitted ? suppressWarnings : notify;
 	loadWarningsEmitted = true;
-	const user = loadApiGuidesFromDir(_userGuidesDir, warnNotify);
+	const user = loadApiGuidesFromDir(getUserGuidesDir(), warnNotify);
 
 	const loaded: LoadedApiGuides = {
 		guides: user.guides,

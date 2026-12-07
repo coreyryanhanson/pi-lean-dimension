@@ -100,7 +100,7 @@ available versions.
 
 This is a **different tree from the MiniWoB evaluation content** (cloned outside
 the repo to `/tmp/miniwob-plusplus` by `npm run setup:miniwob`; overridable via
-`MINIWOB_HTML_ROOT`). The `~/.pi/agent/pi-lean-portal/user-backends/` tree is
+`MINIWOB_HTML_ROOT`). The `<agent dir>/pi-lean-portal/user-backends/` tree is
 what the pi agent's production `detectPluginType` reads at runtime. The two
 concerns are deliberately separate.
 
@@ -205,7 +205,7 @@ know what to run.
 
 ### 6. Register in `settings.json`
 
-Edit `~/.pi/agent/settings.json` (global) or `.pi/settings.json`
+Edit `<agent dir>/settings.json` (global) or `.pi/settings.json`
 (project-local). Add the plugin under `browser.plugins` with an **absolute**
 `pythonPath` pointing at your venv's interpreter and a `launch` object:
 
@@ -236,12 +236,12 @@ Edit `~/.pi/agent/settings.json` (global) or `.pi/settings.json`
 Notes:
 
 - **`pythonPath` must be absolute.** A relative `pythonPath` is not resolved
-  against `USER_BACKENDS_DIR` (that nicety is intentionally out of scope). Point
+  against `userBackendsDir()` (that nicety is intentionally out of scope). Point
   it at `<user-backends>/camoufox-py/.venv/bin/python`.
 - **`dir`** is resolved against the user-backends root. An absolute `dir`
   short-circuits discovery entirely; otherwise multi-root discovery tries
-  package `backends/` first, then `USER_BACKENDS_DIR` (so a bare `"camoufox-py"`
-  resolves to `~/.pi/agent/pi-lean-portal/ user-backends/camoufox-py/`).
+  package `backends/` first, then `userBackendsDir()` (so a bare `"camoufox-py"`
+  resolves to `<agent dir>/pi-lean-portal/user-backends/camoufox-py/`).
 - **`launch`** keys are forwarded to the bridge as `plugin_config.launch` via
   the `browser.init` RPC. The Camoufox bridge reads them in `_launch_browser()`
   and passes them to `camoufox.NewBrowser`. Defaults if you omit them:
@@ -373,7 +373,7 @@ supported field explained:
 | Field                                     | Purpose                                                                                                                                              |
 | ----------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `name`                                    | Plugin name, must match the directory under `user-backends/` (e.g. `camoufox-py`).                                                                   |
-| `dir`                                     | Directory name, resolved against the user-backends root. A bare `"camoufox-py"` resolves to `~/.pi/agent/pi-lean-portal/user-backends/camoufox-py/`. |
+| `dir`                                     | Directory name, resolved against the user-backends root. A bare `"camoufox-py"` resolves to `<agent dir>/pi-lean-portal/user-backends/camoufox-py/`. |
 | `enabled`                                 | Set to `true` for the runner to pick up this backend.                                                                                                |
 | `pythonPath`                              | **Absolute** path to the venv's Python interpreter. If omitted, the runner auto-detects `probe.venvPython` from the user-backend probe.              |
 | `capabilities`                            | Override the backend's capability flags. Fields not listed inherit defaults from `DEFAULT_CAPABILITIES`.                                             |

@@ -3,7 +3,8 @@
  * Config read from Pi settings.json; health state managed in index.ts.
  */
 
-import { defineTool } from "@earendil-works/pi-coding-agent";
+import { defineTool, getAgentDir } from "@earendil-works/pi-coding-agent";
+import { join } from "node:path";
 import { Type } from "typebox";
 import { Text } from "@earendil-works/pi-tui";
 import { readSearxngUrl } from "./search-config.js";
@@ -383,7 +384,9 @@ export const webSearchTool = defineTool({
 		if (!searxngUrl) {
 			return fail(
 				"Web search is not configured. " +
-					"Set `searxng.url` in `~/.pi/agent/settings.json` " +
+					"Set `searxng.url` in `" +
+					join(getAgentDir(), "settings.json") +
+					"` " +
 					"or `.pi/settings.json` to your SearXNG instance URL. " +
 					"For example:\n" +
 					'  ```json\n  { "searxng": { "url": "http://localhost:8888" } }\n  ```\n' +

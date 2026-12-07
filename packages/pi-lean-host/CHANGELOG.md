@@ -4,6 +4,9 @@
 
 ### Changed
 
+- **Data paths follow the pi agent dir** (`--agent-dir` / `PI_CODING_AGENT_DIR`
+  relocate secrets, OAuth tokens and user guides). Data under the default
+  `~/.pi/agent/pi-lean-host/` is not migrated — move the directory to keep it.
 - **Subcommand keywords and flags are now case-sensitive** (`/api ON` reports
   the unknown-subcommand line instead of actuating). Payloads (domains, secret
   names) were and remain case-sensitive. No-argument subcommands (`on`, `off`,

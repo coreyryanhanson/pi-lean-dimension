@@ -7,13 +7,18 @@
 
 import { existsSync } from "node:fs";
 import { join, isAbsolute } from "node:path";
-import { USER_BACKENDS_DIR } from "./shared/paths.js";
+import { userBackendsDir } from "./shared/paths.js";
 import {
 	sanitizeProfileName,
 	isSessionProfile,
 	DEFAULT_MAX_STORAGE_STATE_SIZE,
 } from "./shared/storage-state.js";
-import { readMergedSettings } from "./shared/settings-reader.js";
+import {
+	SettingsManager,
+	ProjectTrustStore,
+	hasTrustRequiringProjectResources,
+	getAgentDir,
+} from "@earendil-works/pi-coding-agent";
 // ─── Plugin Config types ──────────────────────────────────────────
 
 /** A single plugin entry from the user's settings.json */
@@ -235,16 +240,34 @@ export function parsePluginConfig(
 }
 
 /**
- * Read the merged browser config object from settings.json.
- *
- * Looks in:
- *   1. `~/.pi/agent/settings.json` (global)
- *   2. `.pi/settings.json` (project-local, overrides global)
+ * Read the merged browser config object from pi's settings (global
+ * `<agent dir>/settings.json` + project-local `.pi/settings.json`, read
+ * through pi's own `SettingsManager` so extension-visible settings match
+ * what pi itself sees).
  *
  * Returns the browser config object, or undefined if not present or invalid.
+ * Graceful degradation covers missing/invalid *settings* files; a corrupt
+ * `trust.json` throws, matching pi's own bootstrap.
  */
 function readBrowserConfigRaw(): Record<string, unknown> | undefined {
-	const merged = readMergedSettings();
+	// Project settings are only honored when pi's own project-trust decision
+	// says trusted: project config can name executable code
+	// (browser.plugins[].dir, pythonPath), so a repo the user declined to
+	// trust must contribute nothing here. The fallback mirrors pi's own
+	// bootstrap: trust.json verdict if recorded, otherwise only repos
+	// without trust-requiring resources (which includes
+	// `.pi/settings.json`) count as trusted.
+	const cwd = process.cwd();
+	const agentDir = getAgentDir();
+	const projectTrusted =
+		new ProjectTrustStore(agentDir).get(cwd) ??
+		!hasTrustRequiringProjectResources(cwd);
+	// SAFETY: `browser` is not part of pi's typed settings schema, so the
+	// interface has no index signature; getSettings() preserves unknown keys
+	// verbatim (verified against pi 1.8.0), making the cast sound.
+	const merged = SettingsManager.create(cwd, agentDir, {
+		projectTrusted,
+	}).getSettings() as unknown as Record<string, unknown>;
 	const browserConfig = merged["browser"];
 
 	if (
@@ -271,7 +294,7 @@ export function loadFullConfig(roots?: readonly string[]): {
 	if (_fullConfigCache) return _fullConfigCache;
 
 	const raw = readBrowserConfigRaw();
-	const effectiveRoots = roots ?? DEFAULT_BACKEND_ROOTS;
+	const effectiveRoots = roots ?? defaultBackendRoots();
 
 	_fullConfigCache = {
 		browser: parseBrowserConfig(raw),
@@ -436,10 +459,9 @@ export const DEFAULT_BACKENDS_ROOT = join(__dirname, "..", "backends");
 /**
  * Default root search order for plugin discovery: the shipped package
  * `backends/` first, then the user-writable `user-backends/` tree under
- * `~/.pi/agent/pi-lean-portal/`.  Callers may pass a custom `roots`
- * array (e.g. tests with temp dirs); when omitted, this default is used.
+ * the pi agent dir.  Callers may pass a custom `roots` array (e.g. tests
+ * with temp dirs); when omitted, this default is used.
  */
-export const DEFAULT_BACKEND_ROOTS: readonly string[] = [
-	DEFAULT_BACKENDS_ROOT,
-	USER_BACKENDS_DIR,
-];
+export function defaultBackendRoots(): readonly string[] {
+	return [DEFAULT_BACKENDS_ROOT, userBackendsDir()];
+}

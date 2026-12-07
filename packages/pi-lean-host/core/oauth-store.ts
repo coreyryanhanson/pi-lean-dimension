@@ -1,7 +1,7 @@
 /**
  * OAuth2 token store — per-domain, per-slot token persistence.
  *
- * File backend: `~/.pi/agent/pi-lean-host/oauth/<domain>.json`, one file per
+ * File backend: `<agent dir>/pi-lean-host/oauth/<domain>.json`, one file per
  * domain holding `Record<slot, StampedToken>` — the secrets-store's per-domain
  * name-keyed shape, not a filename-as-database layout. The slot key derives
  * from `(grant, tokenUrl)` via `slotKey`: the same domain can
@@ -26,7 +26,7 @@
  */
 
 import { join } from "node:path";
-import { homedir } from "node:os";
+import { hostDir } from "./host-paths.js";
 import { createHash } from "node:crypto";
 import { existsSync, readdirSync, rmSync } from "node:fs";
 import { assertSafeDomain } from "./path-template.js";
@@ -176,14 +176,20 @@ export function createTokenStore(dir: string): TokenStore {
 // Module singleton (default file backend) + override hooks
 // ═══════════════════════════════════════════════════════════════════
 
-const DEFAULT_DIR = join(homedir(), ".pi", "agent", "pi-lean-host", "oauth");
+let _dir: string | undefined;
+let _store: TokenStore | undefined;
 
-let _dir = DEFAULT_DIR;
-let _store: TokenStore = createTokenStore(_dir);
+function activeDir(): string {
+	return (_dir ??= hostDir("oauth"));
+}
+
+function store(): TokenStore {
+	return (_store ??= createTokenStore(activeDir()));
+}
 
 /** Resolve the active store's directory (file backend). */
 export function getOAuthDir(): string {
-	return _dir;
+	return activeDir();
 }
 
 /** Point the file backend at a different directory (test hook). */
@@ -200,7 +206,7 @@ export function readToken(
 	grant: string,
 	tokenUrl: string,
 ): OAuthToken | null {
-	return _store.read(domain, slotKey(grant, tokenUrl));
+	return store().read(domain, slotKey(grant, tokenUrl));
 }
 export function writeToken(
 	domain: string,
@@ -210,20 +216,24 @@ export function writeToken(
 ): void {
 	// Stamp the record so the store is self-describing (status rows render the
 	// real issuer instead of the opaque hash).
-	_store.write(domain, slotKey(grant, tokenUrl), { ...token, grant, tokenUrl });
+	store().write(domain, slotKey(grant, tokenUrl), {
+		...token,
+		grant,
+		tokenUrl,
+	});
 }
 export function deleteToken(
 	domain: string,
 	grant: string,
 	tokenUrl: string,
 ): void {
-	_store.delete(domain, slotKey(grant, tokenUrl));
+	store().delete(domain, slotKey(grant, tokenUrl));
 }
 export function listSlots(domain: string): TokenSlotInfo[] {
-	return _store.listSlots(domain);
+	return store().listSlots(domain);
 }
 export function listTokenDomains(): string[] {
-	return _store.listDomains();
+	return store().listDomains();
 }
 
 // ═══════════════════════════════════════════════════════════════════
@@ -255,7 +265,7 @@ export interface PendingAuthCodeFlow {
 
 function pendingPath(domain: string): string {
 	assertSafeDomain(domain);
-	return join(_dir, `${domain}.pending.json`);
+	return join(activeDir(), `${domain}.pending.json`);
 }
 
 function readPendingMap(domain: string): Record<string, PendingAuthCodeFlow> {

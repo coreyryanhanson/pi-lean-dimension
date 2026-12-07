@@ -38,7 +38,7 @@ import {
 import {
 	probeUserBackend,
 	discoverUserBackends,
-	userBackendsDir,
+	userBackendsRoot,
 } from "../../../packages/pi-lean-portal/__tests__/helpers/probe-user-backend.js";
 import {
 	startTestServer,
@@ -156,7 +156,7 @@ async function runCspSmoke(plugin: BrowserPlugin, url: string) {
 
 const ensureBaseUrl = () => Promise.resolve(baseUrl);
 
-for (const name of discoverUserBackends(userBackendsDir())) {
+for (const name of discoverUserBackends(userBackendsRoot())) {
 	const PROBE = probeUserBackend(name);
 	registerBackendSuite(
 		"inspect-csp-smoke",

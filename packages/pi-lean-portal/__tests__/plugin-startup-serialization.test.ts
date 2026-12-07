@@ -39,11 +39,18 @@ export default class extends MockPlugin {
 
 describe("plugin startup serialization", () => {
 	let settingsDir: string;
+	let cwdDir: string;
+	let savedCwd: string;
 	let fixtureConfigs: Array<{ name: string; dir: string }>;
 
 	beforeAll(() => {
+		// Run from a temp cwd so a project `.pi/settings.json` in the repo (the
+		// documented override mechanism) cannot leak into the fixture config.
+		savedCwd = process.cwd();
+		cwdDir = mkdtempSync(join(tmpdir(), "pi-portal-serial-cwd-"));
+		process.chdir(cwdDir);
 		settingsDir = mkdtempSync(join(tmpdir(), "pi-portal-serial-settings-"));
-		// settings-reader resolves the global settings dir from this env var at
+		// SettingsManager resolves the global settings dir from this env var at
 		// read time, so the factory loads the fixture config from the temp tree.
 		process.env.PI_CODING_AGENT_DIR = settingsDir;
 
@@ -69,6 +76,8 @@ describe("plugin startup serialization", () => {
 	});
 
 	afterAll(() => {
+		process.chdir(savedCwd);
+		rmSync(cwdDir, { recursive: true, force: true });
 		for (const { dir } of fixtureConfigs) {
 			rmSync(dir, { recursive: true, force: true });
 		}

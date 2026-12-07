@@ -420,7 +420,7 @@ async function resolveProbeAuth(
 		// rides the note and the probe proceeds unauthenticated.
 		// Interactive sessions re-gate the secret-bearing destination on the
 		// human (same trust root as oauth-mint). Headless has no gate — the
-		// agent-has-bash posture covers it; documented in AGENTS.md. Decline
+		// agent-has-bash posture covers it. Decline
 		// skips only the mint: tokenHeader stays empty and the shared return
 		// below reports the unauthenticated probe + any secret misses.
 		if (ctx?.hasUI) {

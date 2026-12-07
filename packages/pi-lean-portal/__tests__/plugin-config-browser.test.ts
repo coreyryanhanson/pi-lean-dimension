@@ -20,7 +20,7 @@ import {
 } from "../core/plugin-config.js";
 import { loadPluginConfigFromFile } from "./helpers/load-plugin-config-from-file.js";
 
-// ─── Mock fs to intercept settings.json reads ────────────────────
+// ─── Mock fs for loadPluginConfigFromFile (real fixture paths) ────────────────────
 
 const mockFs = vi.hoisted(() => ({
 	existsSync: vi.fn(),
@@ -29,43 +29,45 @@ const mockFs = vi.hoisted(() => ({
 
 vi.mock("node:fs", () => mockFs);
 
-// ─── Helpers ─────────────────────────────────────────────────────
+const mockSettingsManager = vi.hoisted(() => ({ create: vi.fn() }));
 
-/** Set up a mock settings.json payload for the global path. */
-function mockGlobalSettings(browserSection: Record<string, unknown>): void {
-	const payload = browserSection ? { browser: browserSection } : {};
-	mockFs.existsSync.mockReturnValue(true);
-	mockFs.readFileSync.mockImplementation((path: string) => {
-		if (path.includes(".pi/agent/settings.json")) {
-			return JSON.stringify(payload);
-		}
-		if (path.includes(".pi/settings.json")) {
-			return "{}";
-		}
-		return "{}";
+vi.mock("@earendil-works/pi-coding-agent", async (importOriginal) => ({
+	...(await importOriginal<object>()),
+	SettingsManager: mockSettingsManager,
+}));
+
+/** Make the mocked SettingsManager return the given merged settings. */
+function mockMergedSettings(settings: Record<string, unknown>): void {
+	mockSettingsManager.create.mockReturnValue({
+		getSettings: () => settings,
 	});
 }
 
-/** Set up both global and project settings files. */
+// ─── Helpers ─────────────────────────────────────────────────────
+
+/** Set up a mock merged-settings payload (global + project already merged). */
+function mockGlobalSettings(browserSection: Record<string, unknown>): void {
+	mockMergedSettings({ browser: browserSection });
+}
+
+/** Set up both global and project settings. */
 function mockBothSettings(
 	global: Record<string, unknown>,
 	project: Record<string, unknown>,
 ): void {
-	mockFs.existsSync.mockReturnValue(true);
-	mockFs.readFileSync.mockImplementation((path: string) => {
-		if (path.includes(".pi/agent/settings.json")) {
-			return JSON.stringify(global);
-		}
-		if (path.includes(".pi/settings.json")) {
-			return JSON.stringify(project);
-		}
-		return "{}";
+	// Emulates pi's SettingsManager merge: nested objects merge per key
+	// (project wins over global).
+	mockMergedSettings({
+		browser: {
+			...(global.browser as Record<string, unknown>),
+			...(project.browser as Record<string, unknown>),
+		},
 	});
 }
 
 /** Set up mock to return no settings files. */
 function mockNoSettings(): void {
-	mockFs.existsSync.mockReturnValue(false);
+	mockMergedSettings({});
 }
 
 beforeEach(() => {
@@ -182,11 +184,12 @@ describe("loadFullConfig().browser", () => {
 			expect(loadFullConfig().browser.defaultProfile).toBe("work");
 		});
 
-		it("project settings entirely replace global browser config (shallow merge)", () => {
+		it("project settings override global keys (pi deep-merges: global subkeys survive)", () => {
 			mockBothSettings(
 				{
 					browser: {
 						defaultProfile: "global-profile",
+						maxStorageStateSize: 123,
 					},
 				},
 				{
@@ -197,6 +200,7 @@ describe("loadFullConfig().browser", () => {
 			);
 			const config = loadFullConfig().browser;
 			expect(config.defaultProfile).toBe("session");
+			expect(config.maxStorageStateSize).toBe(123);
 		});
 	});
 });

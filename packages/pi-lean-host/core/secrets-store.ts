@@ -1,7 +1,7 @@
 /**
  * Secrets store — per-domain secret name → value persistence.
  *
- * File backend: `~/.pi/agent/pi-lean-host/secrets/<domain>.json`, one flat
+ * File backend: `<agent dir>/pi-lean-host/secrets/<domain>.json`, one flat
  * JSON object per domain keyed by secret name → value (matches the `secretName`
  * in the future `auth.secretRefs`/`auth.secretQueryRefs` schema fields).
  *
@@ -16,7 +16,7 @@
  */
 
 import { join } from "node:path";
-import { homedir } from "node:os";
+import { hostDir } from "./host-paths.js";
 import { existsSync, readdirSync, rmSync } from "node:fs";
 import { assertSafeDomain } from "./path-template.js";
 import { readJsonObject, writeJson0600 } from "./fs-0600.js";
@@ -100,14 +100,20 @@ export function createFileStore(dir: string): SecretStore {
 // Module singleton (default file backend) + override hooks
 // ═══════════════════════════════════════════════════════════════════
 
-const DEFAULT_DIR = join(homedir(), ".pi", "agent", "pi-lean-host", "secrets");
+let _dir: string | undefined;
+let _store: SecretStore | undefined;
 
-let _dir = DEFAULT_DIR;
-let _store: SecretStore = createFileStore(_dir);
+function activeDir(): string {
+	return (_dir ??= hostDir("secrets"));
+}
+
+function store(): SecretStore {
+	return (_store ??= createFileStore(activeDir()));
+}
 
 /** Resolve the active store's directory (file backend). */
 export function getSecretsDir(): string {
-	return _dir;
+	return activeDir();
 }
 
 /** Point the file backend at a different directory (test hook). */
@@ -118,22 +124,22 @@ export function setSecretsDir(dir: string): void {
 
 // Convenience API (delegates to the active store).
 export function readSecret(domain: string, name: string): string | null {
-	return _store.read(domain, name);
+	return store().read(domain, name);
 }
 export function writeSecret(domain: string, name: string, value: string): void {
-	_store.write(domain, name, value);
+	store().write(domain, name, value);
 }
 export function deleteSecret(domain: string, name: string): void {
-	_store.delete(domain, name);
+	store().delete(domain, name);
 }
 export function deleteDomain(domain: string): void {
-	_store.deleteDomain(domain);
+	store().deleteDomain(domain);
 }
 export function listDomains(): string[] {
-	return _store.listDomains();
+	return store().listDomains();
 }
 export function listNames(domain: string): string[] {
-	return _store.listNames(domain);
+	return store().listNames(domain);
 }
 
 /**

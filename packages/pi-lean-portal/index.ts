@@ -3,7 +3,7 @@ import { cleanupFetchTempFiles } from "./core/fetch-backend.js";
 import { pluginRegistry } from "./core/plugin-registry.js";
 import {
 	loadFullConfig,
-	DEFAULT_BACKEND_ROOTS,
+	defaultBackendRoots,
 	invalidateConfigCache,
 	type ResolvedPluginConfig,
 } from "./core/plugin-config.js";
@@ -143,12 +143,12 @@ export default function (pi: ExtensionAPI) {
 
 	// --- Plugin registration ----------------------------------------
 	// Resolve plugin `dir` values against the shipped backends root first,
-	// then the user-writable `~/.pi/agent/pi-lean-portal/user-backends/`
-	// tree.  An absolute `dir` short-circuits both roots.
+	// then the user-writable `user-backends/` tree under the pi agent dir.
+	// An absolute `dir` short-circuits both roots.
 	// Configs come pre-validated with resolved entry points from
 	// parsePluginConfig (detectPluginType runs once per plugin, there).
 	const { plugins: validConfigs, errors: configErrors } = loadFullConfig(
-		DEFAULT_BACKEND_ROOTS,
+		defaultBackendRoots(),
 	).plugins;
 
 	// Log config errors

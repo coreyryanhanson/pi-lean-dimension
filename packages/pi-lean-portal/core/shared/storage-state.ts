@@ -3,7 +3,7 @@
  * localStorage, and IndexedDB.
  *
  * Profiles are stored at
- * ~/.pi/agent/pi-lean-portal/browser-state/<profile>/storage-state.json
+ * <agent dir>/pi-lean-portal/browser-state/<profile>/storage-state.json
  * with version headers for forward compatibility.
  *
  * @module
@@ -21,17 +21,19 @@ import {
 	statSync,
 } from "node:fs";
 import { join, dirname } from "node:path";
-import { homedir } from "node:os";
 import { randomBytes } from "node:crypto";
-import { PORTAL_DATA_DIR } from "./paths.js";
+import { portalDataDir, sessionsDir } from "./paths.js";
 import { cookieKey, type CookieFilter } from "./cookie.js";
 
 // ─── Constants ────────────────────────────────────────────────────────
 
-// Narrow env override (test isolation) — do NOT override PORTAL_DATA_DIR;
+// Narrow env override (test isolation) — do NOT override portalDataDir();
 // user-backends/ and web-guides/ must keep resolving to the real tree.
-export const PROFILE_DIR =
-	process.env.PI_PORTAL_PROFILE_DIR ?? join(PORTAL_DATA_DIR, "browser-state");
+export function profilesRoot(): string {
+	return (
+		process.env.PI_PORTAL_PROFILE_DIR ?? join(portalDataDir(), "browser-state")
+	);
+}
 
 /** Current storage state version. Increment on breaking format changes. */
 const STORAGE_STATE_VERSION = 1;
@@ -55,8 +57,6 @@ const RESERVED_PROFILE_NAMES = new Set([
 
 /** Prefix for auto-generated session-scoped profiles. */
 const SESSION_PROFILE_PREFIX = "_session-";
-
-export const SESSIONS_DIR = join(homedir(), ".pi", "agent", "sessions");
 
 // ─── Types ────────────────────────────────────────────────────────────
 
@@ -160,7 +160,7 @@ export function sanitizeProfileName(name: string): string {
  */
 export function profileDir(profileName: string): string {
 	const safe = sanitizeProfileName(profileName);
-	return join(PROFILE_DIR, safe);
+	return join(profilesRoot(), safe);
 }
 
 export function profileFilePath(profileName: string): string {
@@ -200,8 +200,8 @@ export function listNamedProfiles(
 	opts: { includeSession?: boolean } = {},
 ): string[] {
 	try {
-		if (!existsSync(PROFILE_DIR)) return [];
-		return readdirSync(PROFILE_DIR, { withFileTypes: true })
+		if (!existsSync(profilesRoot())) return [];
+		return readdirSync(profilesRoot(), { withFileTypes: true })
 			.filter(
 				(e) =>
 					e.isDirectory() &&
@@ -779,7 +779,7 @@ export function sessionProfileName(piSessionId: string): string {
 /**
  * Check whether a session-scoped profile's backing pi session still exists.
  *
- * Pi writes a session tracking file at `SESSIONS_DIR/<sessionId>.json` for
+ * Pi writes a session tracking file at `<agent dir>/sessions/<sessionId>.json` for
  * each active conversation. This function checks for that file. If the file
  * is missing, the session has ended and the profile state is stale.
  *
@@ -791,7 +791,7 @@ export function sessionProfileName(piSessionId: string): string {
 export function isSessionStale(profileName: string): boolean {
 	if (!isSessionProfile(profileName)) return false;
 	const sessionId = profileName.slice(SESSION_PROFILE_PREFIX.length);
-	const sessionFile = join(SESSIONS_DIR, `${sessionId}.json`);
+	const sessionFile = join(sessionsDir(), `${sessionId}.json`);
 	return !existsSync(sessionFile);
 }
 
@@ -799,7 +799,7 @@ export function isSessionStale(profileName: string): boolean {
  * Scan the profile directory and remove state for stale session profiles.
  *
  * A session profile is stale when its backing pi session tracking file
- * no longer exists at `SESSIONS_DIR/<sessionId>.json`. This can happen
+ * no longer exists at `<agent dir>/sessions/<sessionId>.json`. This can happen
  * when a conversation ends, is deleted, or the session system is reset.
  *
  * Named profiles (non-`_session-*`) are never touched.
@@ -812,11 +812,11 @@ export function pruneStaleSessionProfiles(): {
 } {
 	const result = { pruned: [] as string[], kept: [] as string[] };
 
-	if (!existsSync(PROFILE_DIR)) return result;
+	if (!existsSync(profilesRoot())) return result;
 
 	let entries: string[];
 	try {
-		entries = readdirSync(PROFILE_DIR);
+		entries = readdirSync(profilesRoot());
 	} catch {
 		return result; // Can't read directory — best-effort
 	}

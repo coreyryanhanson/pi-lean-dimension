@@ -2,6 +2,11 @@
 
 ## [Unreleased]
 
+### Changed
+
+- The `searxng.url` settings path follows pi's agent dir.
+- Settings are now read through pi's `SettingsManager`; requires pi ≥ 0.46.0.
+
 ## [0.8.1] - 2026-12-06
 
 ### Changed

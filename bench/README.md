@@ -112,7 +112,8 @@ after a reboot that cleared `/tmp`). If the gate fires, run
 ### Benchmarking your own BrowserPlugin
 
 1. Install your backend under `~/.pi/agent/pi-lean-portal/user-backends/<name>/`
-   (or set `PI_USER_BACKENDS_DIR` to a custom path).
+   (or set `PI_USER_BACKENDS_DIR` to a custom path). The agent dir defaults to
+   `~/.pi/agent` and relocates with pi's `--agent-dir`.
 2. Create a test file that calls `registerMiniwobSuite` with a `MiniwobBackend`
    descriptor and a `getBaseUrl` resolver for the MiniWoB static server.
 3. Run via `npx vitest run <your-test-file>`.

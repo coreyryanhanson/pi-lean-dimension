@@ -112,7 +112,7 @@ conversation default are created automatically on first use.
 | `/web profile prune --confirm`     | Remove stale session profiles for ended conversations                                                          |
 
 > **How it works:** Profile state is stored at
-> `~/.pi/agent/pi-lean-portal/browser-state/<profile-name>/storage-state.json`.
+> `<agent dir>/pi-lean-portal/browser-state/<profile-name>/storage-state.json`.
 > Session-scoped profiles are removed with `/web profile prune --confirm`.
 
 ---
@@ -203,7 +203,7 @@ guide footer when relevant:
 
 ### Overriding Built-in Guides
 
-A same-named `.md` file in `~/.pi/agent/pi-lean-portal/web-guides/` (e.g.
+A same-named `.md` file in `<agent dir>/pi-lean-portal/web-guides/` (e.g.
 `bot-detection.md`) **shadows the builtin entirely**; the whole guide is
 replaced, not field-merged. To keep a pattern guide firing, include
 `trigger.signal: botDetected` (or `dialogDetected`) in the frontmatter; omitting
@@ -306,7 +306,7 @@ below.
 ### Stealth & Custom Browser Backends
 
 Stealth engines like **Camoufox** are intentionally **left to users** to author:
-drop a `bridge.py` into `~/.pi/agent/pi-lean-portal/user-backends/<name>-py/` —
+drop a `bridge.py` into `<agent dir>/pi-lean-portal/user-backends/<name>-py/` —
 a separate tree from the package's `backends/` directory (never edited after
 install, so custom backends survive updates) and never in the default fallback
 list. Register one in `browser.plugins` with an **absolute** `pythonPath` (see
@@ -323,8 +323,10 @@ custom backends follow the same shape via `PlaywrightPluginBase`.
 
 ## Configuration (`settings.json`)
 
-Browser settings are read from `~/.pi/agent/settings.json` (global) and
-`.pi/settings.json` (project-local, overrides global).
+Browser settings are read from `<agent dir>/settings.json` (global) and
+`.pi/settings.json` (project-local, merged per key over global for trusted
+projects). The agent dir defaults to `~/.pi/agent` and relocates with pi's
+`--agent-dir`; paths in this document are shown at their default.
 
 ### `browser.plugins` Array
 

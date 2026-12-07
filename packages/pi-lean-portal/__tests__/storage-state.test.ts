@@ -18,7 +18,7 @@
 import { describe, it, expect, afterEach, vi } from "vitest";
 import {
 	sanitizeProfileName,
-	PROFILE_DIR,
+	profilesRoot,
 	profileDir,
 	profileFilePath,
 	loadStorageState,
@@ -31,8 +31,8 @@ import {
 	sessionProfileName,
 	isSessionStale,
 	pruneStaleSessionProfiles,
-	SESSIONS_DIR,
 } from "../core/shared/storage-state.js";
+import { sessionsDir } from "../core/shared/paths.js";
 
 import {
 	existsSync,
@@ -84,15 +84,15 @@ const TEST_STATE = {
 
 // Create a real session tracking file so isSessionStale sees an active session.
 function createSessionFile(sessionId: string): string {
-	const sessionFile = join(SESSIONS_DIR, `${sessionId}.json`);
-	mkdirSync(SESSIONS_DIR, { recursive: true, mode: 0o700 });
+	const sessionFile = join(sessionsDir(), `${sessionId}.json`);
+	mkdirSync(sessionsDir(), { recursive: true, mode: 0o700 });
 	writeFileSync(sessionFile, '{"id":"test"}', "utf-8");
 	return sessionFile;
 }
 
 function removeSessionFile(sessionId: string): void {
 	try {
-		unlinkSync(join(SESSIONS_DIR, `${sessionId}.json`));
+		unlinkSync(join(sessionsDir(), `${sessionId}.json`));
 	} catch {
 		/* ignore */
 	}
@@ -192,7 +192,7 @@ describe("sanitizeProfileName()", () => {
 describe("profileDir() / profileFilePath()", () => {
 	it("returns expected path for valid name", () => {
 		const dir = profileDir("test-profile");
-		expect(dir).toContain(join(PROFILE_DIR, "test-profile"));
+		expect(dir).toContain(join(profilesRoot(), "test-profile"));
 	});
 
 	it("rejects invalid names", () => {
@@ -206,7 +206,7 @@ describe("profileDir() / profileFilePath()", () => {
 
 	it("returns expected path for session profile", () => {
 		const dir = profileDir("_session-abc123");
-		expect(dir).toContain(join(PROFILE_DIR, "_session-abc123"));
+		expect(dir).toContain(join(profilesRoot(), "_session-abc123"));
 	});
 });
 

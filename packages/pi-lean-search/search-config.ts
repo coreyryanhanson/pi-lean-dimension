@@ -1,12 +1,11 @@
 /**
  * Config reader for pi-lean-search.
  *
- * Reads `searxng.url` from Pi's merged settings.json files
- * (global settings.json + project-local .pi/settings.json).
- *
- * The global path honors `PI_CODING_AGENT_DIR`, matching pi-tool-masking's
- * `settingsPath()` — otherwise a relocated agent dir would read its toolset
- * defaults from one file and `searxng.url` from another.
+ * Reads `searxng.url` from pi's merged settings (global
+ * `<agent dir>/settings.json` + project-local `.pi/settings.json`), read
+ * through pi's own `SettingsManager` so extension-visible settings match
+ * what pi itself sees. The global dir resolves via pi's `getAgentDir()`
+ * (honors `PI_CODING_AGENT_DIR`) inside `SettingsManager`.
  *
  * The expected shape in settings.json:
  * ```json
@@ -14,51 +13,47 @@
  * ```
  */
 
-import { readFileSync } from "node:fs";
-import { homedir } from "node:os";
-import { join } from "node:path";
-
-// ─── Config paths ─────────────────────────────────────────────────
-
-/** Global pi settings dir (`$PI_CODING_AGENT_DIR` or `~/.pi/agent`). */
-function globalSettingsDir(): string {
-	return process.env.PI_CODING_AGENT_DIR ?? join(homedir(), ".pi", "agent");
-}
-
-/** Project-local pi settings path (relative to cwd). */
-const PROJECT_SETTINGS_PATH = ".pi/settings.json";
+import {
+	SettingsManager,
+	ProjectTrustStore,
+	hasTrustRequiringProjectResources,
+	getAgentDir,
+} from "@earendil-works/pi-coding-agent";
 
 // ─── Reader ───────────────────────────────────────────────────────
 
-function readSettingsFile(path: string): Record<string, unknown> {
-	try {
-		// Missing/invalid files throw and fall through to the catch → {}.
-		const raw = readFileSync(path, "utf-8");
-		const parsed = JSON.parse(raw);
-		if (parsed && typeof parsed === "object" && !Array.isArray(parsed)) {
-			return parsed as Record<string, unknown>;
-		}
-		return {};
-	} catch {
-		return {};
-	}
-}
-
 /**
- * Read the configured SearXNG URL from merged Pi settings.
+ * Read the configured SearXNG URL from merged pi settings.
  *
- * Looks up `searxng.url` in:
- *   1. `<agent dir>/settings.json` (global; `PI_CODING_AGENT_DIR` or `~/.pi/agent`)
- *   2. `.pi/settings.json` (project-local, overrides global)
+ * Looks up `searxng.url` in the settings `SettingsManager` merges
+ * (global settings.json + project-local `.pi/settings.json`, project
+ * wins). `searxng` is not part of pi's settings schema, so `getSettings()`
+ * passes it through verbatim.
  *
  * Returns the URL string if configured, or `undefined` if absent
  * (caller should degrade gracefully — the tool returns a setup
- * message when no URL is configured).
+ * message when no URL is configured). Graceful degradation covers
+ * missing/invalid *settings* files; a corrupt `trust.json` throws,
+ * matching pi's own bootstrap.
  */
 export function readSearxngUrl(): string | undefined {
-	const global = readSettingsFile(join(globalSettingsDir(), "settings.json"));
-	const project = readSettingsFile(PROJECT_SETTINGS_PATH);
-	const merged = { ...global, ...project };
+	// Project settings are only honored when pi's own project-trust decision
+	// says trusted; an untrusted repo's `.pi/settings.json` must not be able
+	// to redirect search traffic. The fallback mirrors pi's own bootstrap:
+	// trust.json verdict if recorded, otherwise only repos without
+	// trust-requiring resources (which includes `.pi/settings.json`) count
+	// as trusted.
+	const cwd = process.cwd();
+	const agentDir = getAgentDir();
+	const projectTrusted =
+		new ProjectTrustStore(agentDir).get(cwd) ??
+		!hasTrustRequiringProjectResources(cwd);
+	// SAFETY: `searxng` is not part of pi's typed settings schema, so the
+	// interface has no index signature; getSettings() preserves unknown keys
+	// verbatim (verified against pi 1.8.0), making the cast sound.
+	const merged = SettingsManager.create(cwd, agentDir, {
+		projectTrusted,
+	}).getSettings() as unknown as Record<string, unknown>;
 
 	const searxng = merged.searxng;
 	if (searxng && typeof searxng === "object" && !Array.isArray(searxng)) {

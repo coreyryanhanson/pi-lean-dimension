@@ -69,7 +69,7 @@ beforeEach(() => {
 // ─── listProfiles ────────────────────────────────────────────────
 
 describe("listProfiles()", () => {
-	it("returns empty array when PROFILE_DIR does not exist", () => {
+	it("returns empty array when profilesRoot() does not exist", () => {
 		(existsSync as Mock).mockReturnValue(false);
 		expect(listProfiles()).toEqual([]);
 	});
@@ -80,7 +80,7 @@ describe("listProfiles()", () => {
 			if (path.includes("storage-state.json")) {
 				return path.includes("default");
 			}
-			// PROFILE_DIR exists
+			// profilesRoot() exists
 			if (path.includes("browser-state")) return true;
 			return false;
 		});

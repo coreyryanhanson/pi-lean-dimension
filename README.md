@@ -23,7 +23,7 @@ browser binaries.
 Once installed, the core browsing and API tools are enabled by default; the
 guide-authoring tools stay off until you opt in (see Commands below). To set a
 different default for **new** sessions, add a `toolsetDefaults` block to your Pi
-settings (`~/.pi/agent/settings.json` or `.pi/settings.json`). The key pattern
+settings (`<agent dir>/settings.json` or `.pi/settings.json`). The key pattern
 is the same for every toggle:
 
 ```json
@@ -49,11 +49,11 @@ The Quick start above shows a common mix (portal + host). Install any
 combination from the table below, or the full suite via
 `pi install npm:pi-lean-dimension` ([^1], [^2]).
 
-| Package                                                                                                    | What you get                               | Requires                        |
-| ---------------------------------------------------------------------------------------------------------- | ------------------------------------------ | ------------------------------- |
-| [`pi-lean-portal`](https://github.com/coreyryanhanson/pi-lean-dimension/tree/main/packages/pi-lean-portal) | Interactive browser tools + `/web` command | Playwright browser packages[^1] |
-| [`pi-lean-host`](https://github.com/coreyryanhanson/pi-lean-dimension/tree/main/packages/pi-lean-host)     | Declarative API tools + `/api` command     | none                            |
-| [`pi-lean-search`](https://github.com/coreyryanhanson/pi-lean-dimension/tree/main/packages/pi-lean-search) | `web-search` + `/searxng-status`           | a SearXNG server[^2]            |
+| Package                                                                                                    | What you get                               | Requires                                     |
+| ---------------------------------------------------------------------------------------------------------- | ------------------------------------------ | -------------------------------------------- |
+| [`pi-lean-portal`](https://github.com/coreyryanhanson/pi-lean-dimension/tree/main/packages/pi-lean-portal) | Interactive browser tools + `/web` command | pi ≥ 0.46.0, Playwright browser packages[^1] |
+| [`pi-lean-host`](https://github.com/coreyryanhanson/pi-lean-dimension/tree/main/packages/pi-lean-host)     | Declarative API tools + `/api` command     | none                                         |
+| [`pi-lean-search`](https://github.com/coreyryanhanson/pi-lean-dimension/tree/main/packages/pi-lean-search) | `web-search` + `/searxng-status`           | pi ≥ 0.46.0, a SearXNG server[^2]            |
 
 Each package is versioned and released independently; its notes live in the
 per-package changelog (`packages/<pkg>/CHANGELOG.md`) rather than a repo-root
@@ -141,13 +141,13 @@ Beyond the toggles, three surfaces are user-driven rather than hardcoded:
   auth, pagination, response shape) that `api-fetch` executes. For a head start,
   the [**caritas**](https://github.com/coreyryanhanson/caritas) repo maintains a
   library of prebuilt, verified recipes (arxiv, github, wikidata, coingecko, and
-  more) — copy any one into `~/.pi/agent/pi-lean-host/api-guides/` and it loads
+  more) — copy any one into `<agent dir>/pi-lean-host/api-guides/` and it loads
   immediately. Recipes are inert until you copy them, and the primary path is
   still having your agent author guides on demand via `/api learn`. See the
   [host README](https://github.com/coreyryanhanson/pi-lean-dimension/blob/main/packages/pi-lean-host/README.md#bundled-reference-recipes)
   for the full flow.
 - **Custom browser backends** — if a site blocks the shipped Chromium/Firefox,
-  drop a `bridge.py` subclass into `~/.pi/agent/pi-lean-portal/user-backends/`
+  drop a `bridge.py` subclass into `<agent dir>/pi-lean-portal/user-backends/`
   and drive a patched engine like [Camoufox](https://github.com/daijro/camoufox)
   yourself. A quirks schema declares how the engine diverges from base
   Playwright, and `launch` options flow from `settings.json` to the subprocess

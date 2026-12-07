@@ -18,7 +18,7 @@
  * `transformWarning`).
  *
  * Opt-in params sidecar: a co-located
- * `~/.pi/agent/pi-lean-host/api-guides/<dirName>/verify.json`,
+ * `<agent dir>/pi-lean-host/api-guides/<dirName>/verify.json`,
  * shape `{ "<opName>": { "<param>": "<value>" } }`, supplies the params map
  * verbatim to the executor (pre-helper inputs for `helper: true` ops). It is
  * the only way an op with unsatisfiable params can run.
@@ -89,7 +89,7 @@ function helpText(): string {
 		"  with api-scaffold({domain, verify: true})",
 		'  (writes to /tmp, with "__FILL_ME__" sentinels for every blocking param), then save via',
 		"  api-learn({domain, dir}) — the sidecar lives at:",
-		`    ~/.pi/agent/pi-lean-host/api-guides/<dirName>/verify.json`,
+		`    ${join(getUserGuidesDir(), "<dirName>", "verify.json")}`,
 		`    { "<opName>": { "<param>": "<value>" } }`,
 		"",
 		"  Not free: N live HTTP requests against the target API (GET only — no mutation).",

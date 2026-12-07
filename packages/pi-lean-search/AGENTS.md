@@ -33,7 +33,7 @@
 
 Search reads **exclusively** from Pi settings — never environment variables:
 
-**`~/.pi/agent/settings.json`** (global) or **`.pi/settings.json`**
+**`<agent dir>/settings.json`** (global) or **`.pi/settings.json`**
 (project-local):
 
 ```json

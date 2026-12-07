@@ -395,7 +395,7 @@ For sites that need a computed signature, a strange date transform, or a custom
 auth flow a declarative recipe can't express — one local user helper per guide:
 
 - **Location:**
-  `~/.pi/agent/pi-lean-host/api-guides/<slug(shortName)>/helper.ts` (alongside
+  `<agent dir>/pi-lean-host/api-guides/<slug(shortName)>/helper.ts` (alongside
   the guide's `guide.md`).
 - **Authoring gate:** `/api learn` (the explicit opt-in, mirroring
   `/web learn`). **Execution gate:** `/api on` only — a persisted helper runs on
@@ -597,7 +597,7 @@ api-learn domain="arxiv.org" dir="/tmp/pi-lean-host/arxiv.org"  → validates + 
   moment of authoring.
 - `{domain, dir}` → reads every staged file, validates the guide **before**
   touching disk, then **mirror-saves** the staged dir to
-  `~/.pi/agent/pi-lean-host/api-guides/<slug(shortName)>/` — the folder is
+  `<agent dir>/pi-lean-host/api-guides/<slug(shortName)>/` — the folder is
   derived from the guide's own `shortName`, not the `domain` arg, so a re-save
   naturally lands back in the same folder. Present staged files overwrite their
   guides-dir counterparts; a sibling present in the guides dir but absent from
@@ -679,7 +679,7 @@ know it. The global fallback (`1000`) bounds undeclared guides.
 
 ## Publishing to the shared recipe library
 
-Guides you author live in your own `~/.pi/agent/pi-lean-host/api-guides/` and
+Guides you author live in your own `<agent dir>/pi-lean-host/api-guides/` and
 are yours to keep. To contribute a recipe to the shared, live-verified library
 instead, see the
 [caritas `CONTRIBUTING.md`](https://github.com/coreyryanhanson/caritas/blob/main/api-guides/CONTRIBUTING.md)

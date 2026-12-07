@@ -38,6 +38,7 @@
 		"LICENSE",
 		"core/ssrf-guard.ts",
 		"core/status-hint.ts",
+		"core/host-paths.ts",
 		"core/guide-loader.ts",
 		"core/api-guide-types.ts",
 		"core/parse-api-guide.ts",

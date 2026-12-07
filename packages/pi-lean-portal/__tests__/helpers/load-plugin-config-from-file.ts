@@ -8,9 +8,26 @@
 import {
 	parsePluginConfig,
 	type PluginConfigLoadResult,
-	DEFAULT_BACKEND_ROOTS,
+	defaultBackendRoots,
 } from "../../core/plugin-config.js";
-import { readSettingsFile } from "../../core/shared/settings-reader.js";
+import { existsSync, readFileSync } from "node:fs";
+
+/** Test-local tolerant settings reader — the helper reads an arbitrary
+ * fixture path, which pi's `SettingsManager` (fixed global/project paths)
+ * cannot express. */
+function readSettingsFile(path: string): Record<string, unknown> {
+	try {
+		if (!existsSync(path)) return {};
+		const raw = readFileSync(path, "utf-8");
+		const parsed = JSON.parse(raw);
+		if (parsed && typeof parsed === "object" && !Array.isArray(parsed)) {
+			return parsed as Record<string, unknown>;
+		}
+		return {};
+	} catch {
+		return {};
+	}
+}
 
 /**
  * Same parsing/validation as {@link import("../../core/plugin-config.js").parsePluginConfig},
@@ -28,7 +45,7 @@ import { readSettingsFile } from "../../core/shared/settings-reader.js";
  * @param path  Absolute or relative path to a settings.json file.
  * @param roots  Optional ordered list of backend roots to resolve
  *               plugin `dir` values against.  Defaults to
- *               `DEFAULT_BACKEND_ROOTS`.
+ *               `defaultBackendRoots()`.
  */
 export function loadPluginConfigFromFile(
 	path: string,
@@ -36,7 +53,7 @@ export function loadPluginConfigFromFile(
 ): PluginConfigLoadResult {
 	const raw = readSettingsFile(path);
 	const browserConfig = raw["browser"];
-	const effectiveRoots = roots ?? DEFAULT_BACKEND_ROOTS;
+	const effectiveRoots = roots ?? defaultBackendRoots();
 
 	if (
 		!browserConfig ||

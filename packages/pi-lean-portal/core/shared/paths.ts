@@ -1,12 +1,14 @@
 /**
- * Shared Path & Filename Utilities — single source of truth for temp
- * file directories and task ID sanitization; every importer resolves these
- * through here so the constants cannot diverge.
+ * Shared Path & Filename Utilities — single source of truth for temp file
+ * directories, portal data roots, the pi session dir, and task ID
+ * sanitization; every importer resolves these through here so the paths
+ * cannot diverge.
  *
  * @module paths
  */
 
-import { tmpdir, homedir } from "node:os";
+import { tmpdir } from "node:os";
+import { getAgentDir } from "@earendil-works/pi-coding-agent";
 import { mkdirSync } from "node:fs";
 import { join } from "node:path";
 
@@ -18,20 +20,35 @@ export const BROWSER_TEMP_DIR =
 	process.env.PI_BROWSER_TEMP_DIR ?? `${tmpdir()}/pi-lean-portal`;
 
 /**
- * Portal-owned data root under ~/.pi/agent/, namespaced by package name.
+ * Portal-owned data root under the pi agent dir, namespaced by package name.
  * Houses user-authored guides, browser profiles, and any other runtime
  * user data that must survive package upgrades.
  * Siblings: sessions/ (pi-core owned — DO NOT move under this).
+ *
+ * Resolved per call: pi applies `--agent-dir` by setting `PI_CODING_AGENT_DIR`
+ * after modules load, so `getAgentDir()` must never be cached at module load.
  */
-export const PORTAL_DATA_DIR = join(
-	homedir(),
-	".pi",
-	"agent",
-	"pi-lean-portal",
-);
+export function portalDataDir(): string {
+	return join(getAgentDir(), "pi-lean-portal");
+}
 
 /** User-installed Python backend root; sibling of web-guides/ and browser-state/. */
-export const USER_BACKENDS_DIR = join(PORTAL_DATA_DIR, "user-backends");
+export function userBackendsDir(): string {
+	return join(portalDataDir(), "user-backends");
+}
+
+/** User-authored web guides; sibling of user-backends/ and browser-state/. */
+export function userGuidesDir(): string {
+	return join(portalDataDir(), "web-guides");
+}
+
+/**
+ * Pi's session tracking dir — pi-core owned, outside portalDataDir();
+ * resolved per call (see portalDataDir above).
+ */
+export function sessionsDir(): string {
+	return join(getAgentDir(), "sessions");
+}
 
 /**
  * Sanitize a taskId (or any string) for use in filenames.

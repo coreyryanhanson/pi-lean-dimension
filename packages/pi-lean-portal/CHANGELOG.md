@@ -4,6 +4,12 @@
 
 ### Changed
 
+- **Project `browser.*` settings now merge with the global ones per key** (pi's
+  `SettingsManager` deep-merge) instead of replacing the whole `browser`
+  section. Settings are read through pi itself; requires pi ≥ 0.46.0.
+- **Data paths follow the pi agent dir** (`--agent-dir` / `PI_CODING_AGENT_DIR`
+  relocate profiles, sessions and user guides). Data under the default
+  `~/.pi/agent/pi-lean-portal/` is not migrated — move the directory to keep it.
 - **Subcommand keywords and flags are now case-sensitive** (an unrecognized
   top-level `/web` verb gets `Unknown /web subcommand: "…"` above the menu
   instead of the previously silent bare menu). Payloads (profile names, file
