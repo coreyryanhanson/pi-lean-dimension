@@ -155,7 +155,7 @@ export const apiGuideTool = defineTool({
 // Detail + disambiguation renderers
 // ════════════════════════════════════════════════════════════════════
 
-/** Detailed operation list for a single resolved guide (today's render). */
+/** Detailed operation list for a single resolved guide. */
 function renderGuideDetail(
 	guide: ApiGuide,
 	domain: string,

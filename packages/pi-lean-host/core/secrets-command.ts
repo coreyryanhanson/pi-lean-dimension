@@ -1,25 +1,26 @@
 /**
- * `/api secrets [domain [name]]` — list and provision stored API secrets.
+ * `/api secrets [domain [secret]]` — list and provision stored API secrets.
  *
- * - `secrets [--help]`              — list stored domains + names (names only), or show help.
- * - `secrets <domain>`              — detail view + assisted entry for a domain.
- * - `secrets <domain> <name>`       — manual entry (escape valve for the chicken-and-egg case).
- * - `secrets <domain> --delete`        — delete all secrets for a domain (interactive confirm).
- * - `secrets <domain> <name> --delete` — delete a single secret (no confirm).
+ * - `secrets`                            — list stored domains + names (names only).
+ * - `secrets <domain>`                   — detail view + assisted entry for a domain.
+ * - `secrets <domain> <secret>`          — manual entry (escape valve for the chicken-and-egg case).
+ * - `secrets <domain> --delete`          — delete all secrets for a domain (interactive confirm).
+ * - `secrets <domain> <secret> --delete` — delete a single secret (no confirm).
  *
  * All values are entered via `ctx.ui.input()` and land only in the store; the
  * value never touches a tool result, `pi.sendMessage`, or the session file.
  * Returns metadata-only status lines (names, never values).
  *
  * Headless (`ctx.hasUI` false): print direct-file-write instructions; never
- * prompt or hang. Full usage/file-format lives behind `--help`; the bare list
- * shows a one-line hint instead of the whole block.
+ * prompt or hang. Full usage is available via `--help`; the bare list prints a
+ * one-line hint pointing there.
  *
- * Focus-mode guard is **not** applied — this is a peer of `status`/`helpers`/
- * bare `/api`, not an actuation.
+ * Focus-mode guard is **not** applied — this is a peer of `status`/`helpers`,
+ * not an actuation.
  */
 
 import type { ExtensionCommandContext } from "@earendil-works/pi-coding-agent";
+import { pointer, usageLine, type Flags } from "pi-input/command";
 import {
 	deleteDomain,
 	deleteSecret,
@@ -30,10 +31,13 @@ import {
 	writeSecret,
 } from "./secrets-store.js";
 import { findGuidesByDomain } from "./guide-store.js";
-import { declaredSecretRefNames } from "./auth.js";
+import { declaredSecretNamesForDomain } from "./auth.js";
+import { API_FLAG_NAMES } from "./api-flags.js";
+import { apiCommand } from "./api-spec.js";
+import { guardSafeDomain, guardSafeSecretName } from "./command-args.js";
 
-/** One-line pointer to `--help`, used in place of the full instructions block. */
-const HELP_HINT = "Run /api secrets --help for usage & storage details.";
+/** One-line pointer to `--help`, derived from the spec. */
+const HELP_HINT = pointer(apiCommand, "secrets");
 
 /** Direct-file-write instructions for headless mode / manual provisioning. */
 function fileWriteInstructions(): string {
@@ -46,49 +50,33 @@ function fileWriteInstructions(): string {
 	);
 }
 
-/** Full usage + storage docs, surfaced by `--help`. */
-function helpText(): string {
-	return [
-		"Usage: /api secrets [domain [name]] [--delete]",
-		"  /api secrets                          list stored secrets (names only)",
-		"  /api secrets <domain>                 view + provision secrets for a domain",
-		"  /api secrets <domain> <name>          set a single secret by name",
-		"  /api secrets <domain> --delete        delete all secrets for a domain (confirm)",
-		"  /api secrets <domain> <name> --delete delete a single secret",
-		"  /api secrets --help                   this help",
-		"",
-		fileWriteInstructions(),
-	].join("\n");
-}
-
 /**
- * Handle the `secrets` subcommand of `/api`.
+ * Handle the `secrets` rule of `/api`.
  *
- * @param args  The text after "secrets" ("" / "<domain>" / "<domain> <name>")
+ * @param args  Structured positional args (`[domain]` / `[domain, name]`)
+ * @param flags Resolved declared flags (`delete`)
  * @param ctx   The extension command context
  */
 export async function handleSecretsSubcommand(
-	args: string,
+	args: readonly string[],
+	flags: Flags,
 	ctx: ExtensionCommandContext,
 ): Promise<void> {
-	const parts = args.trim().split(/\s+/).filter(Boolean);
-
-	// `--help` (or `help`) short-circuits before domain dispatch — it must
-	// never be mistaken for a domain name.
-	if (parts.includes("--help") || parts.includes("help")) {
-		ctx.ui.notify(helpText(), "info");
-		return;
+	const deleteFlag = flags.get(API_FLAG_NAMES.delete) === true;
+	let domain: string | undefined;
+	let name: string | undefined;
+	if (args.length > 0) {
+		domain = guardSafeDomain(ctx, args[0]!);
+		if (domain === undefined) return;
 	}
-
-	// Extract the `--delete` flag; it isn't a domain or secret name.
-	const deleteFlag = parts.includes("--delete");
-	const tokens = parts.filter((p) => p !== "--delete");
-	const domain = tokens[0];
-	const name = tokens[1];
+	if (args.length > 1) {
+		name = guardSafeSecretName(ctx, args[1]!);
+		if (name === undefined) return;
+	}
 
 	if (deleteFlag && !domain) {
 		ctx.ui.notify(
-			"Usage: /api secrets <domain> [name] --delete — see /api secrets --help.",
+			`${usageLine(apiCommand, "secrets")} — --delete requires <domain>. ${HELP_HINT}`,
 			"warning",
 		);
 		return;
@@ -134,19 +122,6 @@ function listAll(ctx: ExtensionCommandContext): void {
 }
 
 /**
- * Declared secret store-names for a domain, from every registered guide's
- * auth block — a thin domain-level fan-out over the shared per-guide
- * scanner in core/auth.ts (single source of truth for the declared/gap
- * report too).
- */
-function declaredSecretNames(domain: string): string[] {
-	const names = new Set<string>();
-	for (const { guide } of findGuidesByDomain(domain))
-		for (const name of declaredSecretRefNames(guide)) names.add(name);
-	return [...names].sort((a, b) => a.localeCompare(b));
-}
-
-/**
  * The guide-declared header prefix for a secret name, or undefined. When a
  * guide maps a secret to a prefixed header, the store must hold the raw
  * credential (the guide adds the prefix at fetch time) — surface that in the
@@ -180,7 +155,7 @@ async function assistedEntry(
 ): Promise<void> {
 	const stored = listNames(domain);
 	const storedLine = stored.length ? stored.join(", ") : "(none)";
-	const declared = declaredSecretNames(domain);
+	const declared = declaredSecretNamesForDomain(domain);
 
 	if (!ctx.hasUI) {
 		ctx.ui.notify(
@@ -238,11 +213,13 @@ async function promptAndStore(
 	domain: string,
 	name: string,
 ): Promise<void> {
-	const prefix = declaredPrefixHint(domain, name);
+	const validName = guardSafeSecretName(ctx, name);
+	if (validName === undefined) return;
+	const prefix = declaredPrefixHint(domain, validName);
 	const value = await ctx.ui.input(
 		prefix
-			? `Value for '${domain}'.${name} (raw token — the guide adds \`${prefix}\`)`
-			: `Value for '${domain}'.${name}`,
+			? `Value for '${domain}'.${validName} (raw token — the guide adds \`${prefix}\`)`
+			: `Value for '${domain}'.${validName}`,
 		prefix ? "paste the raw token" : "paste the secret value",
 	);
 	if (value === undefined) return; // cancelled
@@ -251,11 +228,11 @@ async function promptAndStore(
 		ctx.ui.notify("Aborted — empty value.", "warning");
 		return;
 	}
-	writeSecret(domain, name, trimmed);
-	ctx.ui.notify(`Stored secret '${name}' for '${domain}'.`, "info");
+	writeSecret(domain, validName, trimmed);
+	ctx.ui.notify(`Stored secret '${validName}' for '${domain}'.`, "info");
 }
 
-// ── Delete: /api secrets <domain> [name] --delete ──────────────────
+// ── Delete: /api secrets <domain> [secret] --delete ────────────────
 
 // Delete a single secret. Explicit by name — no confirmation, headless or not
 // (deleting needs no value from the user, so headless never hangs).
@@ -298,7 +275,7 @@ async function deleteAllSecrets(
 	ctx.ui.notify(`Deleted all secrets for '${domain}'.`, "info");
 }
 
-// ── Manual entry: /api secrets <domain> <name> ─────────────────────
+// ── Manual entry: /api secrets <domain> <secret> ───────────────────
 
 async function provisionOne(
 	ctx: ExtensionCommandContext,
@@ -318,7 +295,7 @@ async function provisionOne(
 	// Escape-valve validation: when a guide declares secret names, a manual
 	// name outside them is likely a typo — warn but still store (this is the
 	// chicken-and-egg escape hatch).
-	const declared = declaredSecretNames(domain);
+	const declared = declaredSecretNamesForDomain(domain);
 	if (declared.length > 0 && !declared.includes(name)) {
 		ctx.ui.notify(
 			`⚠ '${name}' is not a declared secret for '${domain}' ` +
@@ -327,17 +304,5 @@ async function provisionOne(
 		);
 	}
 
-	const value = await ctx.ui.input(
-		`Value for '${domain}'.${name}`,
-		"paste the secret value",
-	);
-	if (value === undefined) return; // cancelled
-	const trimmed = value.trim();
-	if (!trimmed) {
-		ctx.ui.notify("Aborted — empty value.", "warning");
-		return;
-	}
-
-	writeSecret(domain, name, trimmed);
-	ctx.ui.notify(`Stored secret '${name}' for '${domain}'.`, "info");
+	await promptAndStore(ctx, domain, name);
 }

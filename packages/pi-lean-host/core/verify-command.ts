@@ -1,13 +1,12 @@
 /**
- * `/api verify <domain> [guide] [--force]` — verify every runnable operation
- * of a guide against its live API, stamping `verified: today` only when all
- * runnable ops pass.
+ * `/api verify <domain> [--guide=<shortName>] [--force]` — verify every
+ * runnable operation of a guide against its live API, stamping
+ * `verified: today` only when all runnable ops pass.
  *
  * - `verify <domain>`            — fetch every op; stamp on all-runnable-pass.
- * - `verify <domain> <guide>`    — pick a guide by shortName (N-guide domains).
+ * - `verify <domain> --guide=<shortName>` — pick a guide by shortName (N-guide domains).
  * - `verify <domain> --force`    — stamp today WITHOUT running any ops
  *                                 (human-typed "human-attested good" escape valve).
- * - `verify --help`              — usage + cost note.
  *
  * Strict threshold: any runnable-op failure (partial or all-fail) → no stamp.
  * Skipped ops are NOT failures and don't block the stamp, but are named in
@@ -34,6 +33,7 @@
  */
 
 import type { ExtensionCommandContext } from "@earendil-works/pi-coding-agent";
+import type { Flags } from "pi-input/command";
 import {
 	existsSync,
 	mkdtempSync,
@@ -43,6 +43,7 @@ import {
 } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { API_FLAG_NAMES, stringFlag } from "./api-flags.js";
 import {
 	findGuidesByDomain,
 	invalidateCache,
@@ -50,6 +51,7 @@ import {
 } from "./guide-store.js";
 import { stampFrontmatterField, TODAY } from "./parse-api-guide.js";
 import { pickGuideForCommand } from "./guide-picker.js";
+import { guardSafeDomain } from "./command-args.js";
 import {
 	resolveSecretHeaders,
 	resolveSecretQueryParams,
@@ -75,57 +77,22 @@ import type { Operation } from "./api-guide-types.js";
  *  still verifies). */
 const VERIFY_DOWNLOAD_BUDGET = 1024 * 1024;
 
-/** Usage + cost note, surfaced by `--help`. */
-function helpText(): string {
-	return [
-		"Usage: /api verify <domain> [guide] [--force]",
-		"  /api verify <domain>            fetch every runnable op; stamp verified: today on all-pass",
-		"  /api verify <domain> <guide>    pick a guide by shortName when a domain claims several",
-		"  /api verify <domain> --force    stamp verified: today WITHOUT running any ops (human-attested)",
-		"  /api verify --help              this help",
-		"",
-		"  Ops with unsatisfiable params (a path {token} not store-filled via secretPathRefs, or a",
-		"  required query param with no default) are skipped, not failed. Scaffold a starter sidecar",
-		"  with api-scaffold({domain, verify: true})",
-		'  (writes to /tmp, with "__FILL_ME__" sentinels for every blocking param), then save via',
-		"  api-learn({domain, dir}) — the sidecar lives at:",
-		`    ${join(getUserGuidesDir(), "<dirName>", "verify.json")}`,
-		`    { "<opName>": { "<param>": "<value>" } }`,
-		"",
-		"  Not free: N live HTTP requests against the target API (GET only — no mutation).",
-		"  Reuses the transport's 429 retry at the default maxRetries.",
-	].join("\n");
-}
-
 /**
- * Handle the `verify` subcommand of `/api`.
+ * Handle the `verify` rule of `/api`.
  *
- * @param args  The text after "verify" ("" / "<domain>" / "<domain> <guide>").
+ * @param args  Structured positional args (`[domain]`)
+ * @param flags Resolved declared flags (`force`, `guide`)
  * @param ctx   The extension command context
  */
 export async function handleVerifySubcommand(
-	args: string,
+	args: readonly string[],
+	flags: Flags,
 	ctx: ExtensionCommandContext,
 ): Promise<void> {
-	const parts = args.trim().split(/\s+/).filter(Boolean);
-
-	if (parts.includes("--help") || parts.includes("help")) {
-		ctx.ui.notify(helpText(), "info");
-		return;
-	}
-
-	const force = parts.includes("--force");
-	const tokens = parts.filter((p) => p !== "--force");
-	const domain = tokens[0];
-	const guideSelector = tokens[1];
-
-	if (!domain) {
-		ctx.ui.notify(
-			"Usage: /api verify <domain> [guide] [--force] — see /api verify --help.",
-			"warning",
-		);
-		return;
-	}
+	const domain = args[0]!;
+	if (guardSafeDomain(ctx, domain) === undefined) return;
+	const force = flags.get(API_FLAG_NAMES.force) === true;
+	const guideSelector = stringFlag(flags, API_FLAG_NAMES.guide);
 
 	// Resolve the guide by domain (disambiguation for N-guide domains).
 	const matches = findGuidesByDomain(domain);
@@ -217,8 +184,9 @@ export async function handleVerifySubcommand(
 		}
 	}
 
-	// Best-effort verify.json sidecar: file-miss → no sidecar (today's skip
-	// behavior); malformed → parse error caught at load, not a runtime crash.
+	// Best-effort verify.json sidecar: file-miss → no sidecar (ops without
+	// supplied params are skipped); malformed → parse error caught at load,
+	// not a runtime crash.
 	const sidecar = loadVerifyJson(dirName);
 	if (sidecar && "error" in sidecar) {
 		ctx.ui.notify(
@@ -239,7 +207,7 @@ export async function handleVerifySubcommand(
 	let failed = 0;
 	let skipped = 0;
 
-	for (const op of ops) {
+	opsLoop: for (const op of ops) {
 		// Strip `"__FILL_ME__"` sentinels (from verify.json / api-scaffold) so
 		// they never count as supplied params or serialize into the query string.
 		const rawSupplied = verifyJson[op.name] ?? {};
@@ -262,8 +230,8 @@ export async function handleVerifySubcommand(
 		// once per member, isolating that member (non-group params carried on
 		// every run). Mutually-exclusive peers (id ⊻ symbol) never ride the
 		// same request; inclusive-OR filters get per-peer coverage. ≤1 supplied
-		// member → today's single run. Sentinels are already stripped above, so
-		// a partially-filled file still runs just the real values.
+		// member runs once. Sentinels are already stripped above, so a
+		// partially-filled file still runs just the real values.
 		const group = op.requiresAnyOf ?? [];
 		const suppliedMembers = group.filter((m) => supplied[m] !== undefined);
 		const runs =
@@ -329,11 +297,12 @@ export async function handleVerifySubcommand(
 						break;
 					}
 					if (outcome.reason === "oauth_token_missing") {
-						// Unmintable OAuth2 token — same nudge for every op, so fail once
-						// (the auth precheck will fail-fast before the loop).
+						// Unmintable OAuth2 token — same nudge for every op, so stop after
+						// the first failure (e.g. a revoked refresh token slips past the
+						// precheck's refreshable-token heuristic).
 						failed++;
 						report.push(`  ✗ ${opTag(op.name, run.tag)} — ${outcome.message}`);
-						continue;
+						break opsLoop;
 					}
 					// auth_required_not_provisioned — unreachable after the precheck
 					// (auth is per-guide constant); defensive.

@@ -15,6 +15,7 @@ import {
 	tokenizeJsonPath,
 	wireParamName,
 } from "./path-template.js";
+import { isUnaddressableSecretName } from "./api-vocabulary.js";
 import {
 	GATHER_ALL_MAX_FALLBACK,
 	GUIDE_SCHEMA_VERSION,
@@ -124,11 +125,10 @@ const VALID_PAGINATION_STYLE: ReadonlySet<string> = new Set([
 ]);
 
 // Per-variant auth field allowlists — each kind rejects fields not legal for
-// it (stricter than the old single global set: a `tokenUrl` on a static-key
-// block or a `headerPrefixes` on an oauth2 block now fails at parse). The old
-// `none`-kind field-presence check is subsumed by the NoneAuth allowlist.
-// Exported for the allowlist↔parser tripwire in __tests__/parse-api-guide.test.ts
-// (same two-direction shape as PAGINATION_ALLOWLISTS).
+// it (e.g. a `tokenUrl` on a static-key block or `headers` on oauth2 fails at
+// parse). Exported for the allowlist↔parser tripwire in
+// __tests__/parse-api-guide.test.ts (same two-direction shape as
+// PAGINATION_ALLOWLISTS).
 export const AUTH_ALLOWLISTS: Record<AuthKind, ReadonlySet<string>> = {
 	none: new Set(["kind", "headers"]),
 	"static-key": new Set([
@@ -220,9 +220,9 @@ export const PAGINATION_ALLOWLISTS: Record<
 	]),
 };
 
-// Op-block key allowlist — the closed-schema pass's largest surface. An
-// unknown op key (`errorPaths:` instead of `errorPath:`) used to parse clean
-// and silently no-op the intended behavior — worst case, a typo'd error
+// Op-block key allowlist — the closed-schema pass's largest surface. Without
+// this allowlist, an unknown op key (`errorPaths:` instead of `errorPath:`)
+// would silently no-op the intended behavior — worst case, a typo'd error
 // envelope never fires. Exported for the allowlist↔parser tripwire in
 // __tests__/parse-api-guide.test.ts (same two-direction shape as
 // PAGINATION_ALLOWLISTS). Not `pathParamDocs` — that's a parser-derived
@@ -617,7 +617,7 @@ function validatePagination(
 			}
 			Object.assign(cfg, { [req]: v });
 		}
-		// Optional, validated-if-present (both were silently dropped before).
+		// Optional, validated-if-present.
 		const cPsp = p["pageSizeParam"];
 		if (cPsp !== undefined) {
 			if (typeof cPsp !== "string" || cPsp === "") {
@@ -875,8 +875,8 @@ function validateAuth(
 	}
 	const kind = kindRaw as AuthKind;
 	// Per-variant allowlist — reject keys not legal for this kind (a
-	// `tokenUrl` on a static-key block or a `headerPrefixes` on an oauth2
-	// block fails here, not silently downstream).
+	// `tokenUrl` on a static-key block or `headers` on an oauth2 block
+	// fails here, not silently downstream).
 	const allowlist = AUTH_ALLOWLISTS[kind];
 	const unknownKeys = Object.keys(a).filter((k) => !allowlist.has(k));
 	if (unknownKeys.length > 0) {
@@ -924,10 +924,8 @@ function validateAuth(
 /**
  * Parse a nested `Record<string, SecretRef>` (header/form-field name → ref).
  * Each ref is self-contained: `secret` (store name), optional `prefix`, and
- * optional `optional`. The old three-field consistency checks (ref→declared,
- * declared→ref, prefix→ref) are structurally impossible here — there is no
- * `requires`/`optional` roster to diverge from, and `prefix` lives on the ref
- * it applies to.
+ * optional `optional`. There is no `requires`/`optional` roster to diverge
+ * from, and `prefix` lives on the ref it applies to.
  */
 function parseSecretRefs(
 	raw: unknown,
@@ -994,6 +992,18 @@ function parseSecretRefValue(
 			"a non-empty store name",
 			describeFound(secret),
 			{ snippet: snippetFor(fm, "auth") },
+		);
+	}
+	if (isUnaddressableSecretName(secret)) {
+		return fail(
+			file,
+			`${field}.secret`,
+			"a store name addressable by /api",
+			JSON.stringify(secret),
+			{
+				snippet: snippetFor(fm, "auth"),
+				fix: `Rename the secret '${secret}' — secret names cannot be reserved /api words or start with '--'.`,
+			},
 		);
 	}
 	let prefix: string | undefined;

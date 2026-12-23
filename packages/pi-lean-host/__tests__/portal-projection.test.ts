@@ -15,7 +15,7 @@ import {
 	_resetPortalProjectionForTest,
 } from "../core/portal-projection.js";
 import {
-	_resetToggleStateForTest,
+	resetToggleModuleState,
 	_setToggleStateForTest,
 } from "../core/api-toggle.js";
 import {
@@ -69,7 +69,7 @@ let capturedProvider: (() => Record<string, unknown>) | null = null;
 
 beforeEach(() => {
 	capturedProvider = null;
-	_resetToggleStateForTest();
+	resetToggleModuleState();
 	_resetPortalProjectionForTest();
 	_resetLoadWarningsForTest();
 
@@ -86,7 +86,7 @@ afterEach(() => {
 		"__piLeanPortalRegisterGuideProvider"
 	];
 	_resetPortalProjectionForTest();
-	_resetToggleStateForTest();
+	resetToggleModuleState();
 });
 
 // ═══════════════════════════════════════════════════════════════════

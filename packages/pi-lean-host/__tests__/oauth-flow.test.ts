@@ -11,8 +11,8 @@
  *  - exchangeAuthCode: the token POST body (code + verifier + redirect_uri).
  *  - mintAuthCodeToken orchestration: pending-flow + --code completion (bare
  *    code and full URL with state), state-mismatch rejection (pending flow
- *    survives), --code with no pending flow fail-closed, --refresh via the
- *    stored refresh token.
+ *    survives), --code with no pending flow fail-closed, the refresh option
+ *    via the stored refresh token.
  *
  * The token POST goes through global `fetch` (stubbed).
  */
@@ -423,7 +423,7 @@ describe("mintAuthCodeToken", () => {
 		).toBeNull();
 	});
 
-	it("--refresh forces a refresh via the stored refresh token (no re-consent)", async () => {
+	it("refresh: true forces a refresh via the stored refresh token (no re-consent)", async () => {
 		const auth = makeAuthCodeAuth();
 		writeSecret("oauth.force", "client_id", "MY_CLIENT");
 		writeSecret("oauth.force", "client_secret", "S3CRET");
@@ -451,7 +451,7 @@ describe("mintAuthCodeToken", () => {
 		).toBe("RT-2");
 	});
 
-	it("--refresh keeps the old refresh token when the response omits one (RFC 6749 §6)", async () => {
+	it("refresh: true keeps the old refresh token when the response omits one (RFC 6749 §6)", async () => {
 		const auth = makeAuthCodeAuth();
 		writeSecret("oauth.keep_rt", "client_id", "MY_CLIENT");
 		writeSecret("oauth.keep_rt", "client_secret", "S3CRET");
@@ -461,7 +461,7 @@ describe("mintAuthCodeToken", () => {
 			expiresAt: Date.now() + 300_000,
 		});
 		stubTokenEndpoint(() =>
-			// No refresh_token in the response — the old one stays valid.
+			// No refresh_token in the response — the existing refresh token remains valid.
 			tokenResponse({ access_token: "FRESH", expires_in: 3600 }),
 		);
 
@@ -479,7 +479,7 @@ describe("mintAuthCodeToken", () => {
 		).toBe("RT-1");
 	});
 
-	it("--refresh with no refresh token falls through to a fresh authorize URL", async () => {
+	it("refresh: true with no refresh token falls through to a fresh authorize URL", async () => {
 		const auth = makeAuthCodeAuth();
 		writeSecret("oauth.norefresh", "client_id", "MY_CLIENT");
 		const ctx = headlessCtx();

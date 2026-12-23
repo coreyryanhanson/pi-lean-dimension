@@ -6,142 +6,74 @@
  * pi-tool-masking library. These tests cover host-specific wiring.
  */
 
-import { describe, it, expect, vi, beforeEach } from "vitest";
-import { EventEmitter } from "node:events";
-import type {
-	ExtensionAPI,
-	ExtensionContext,
-} from "@earendil-works/pi-coding-agent";
+import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
+import { mkdtempSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { TOOLSET_EVENTS } from "pi-tool-masking";
-import { captureApiHandler } from "./test-utils.js";
+import { invalidateCache, setUserGuidesDir } from "../core/guide-store.js";
+import {
+	ALL_TOOLS,
+	captureApiHandler,
+	focusAllowlistCtx,
+	mockCtx,
+	mockPi,
+	notifyText,
+	resetToolMaskingGlobals,
+} from "./test-utils.js";
 import initApiToggle, {
 	getApiToggleState,
-	_getApiLearnStateForTest,
-	_resetToggleStateForTest,
+	isApiLearnEnabled,
+	resetToggleModuleState,
 } from "../core/api-toggle.js";
 
-// The verify subcommand is a peer of secrets/status — mock it so the dispatch
-// tests assert routing without running live HTTP.
+// Peer commands stay mocked here — their behavior lives in their own suites,
+// and these tests only exercise toggle/focus wiring.
+vi.mock("../core/helpers-command.js", () => ({
+	handleHelpersSubcommand: vi.fn(),
+}));
+
+vi.mock("../core/secrets-command.js", () => ({
+	handleSecretsSubcommand: vi.fn(),
+}));
+
 vi.mock("../core/verify-command.js", () => ({
 	handleVerifySubcommand: vi.fn(),
 }));
 
-// Same for delete — a destructive command must never run in a dispatch test.
 vi.mock("../core/delete-command.js", () => ({
 	handleDeleteSubcommand: vi.fn(),
 }));
 
-// Clean globalThis registry between test files
-const REGISTRY_KEY = "__piToolMaskingRegistry";
-const RESTORE_EVENT_KEY = "__piToolMaskingLastRestoreEvent";
+vi.mock("../core/oauth-command.js", () => ({
+	oauthGuideHandlers: {},
+}));
+
+vi.mock("../core/oauth-init.js", () => ({
+	oauthInitHandlers: {},
+}));
+
+vi.mock("../core/bootstrap-command.js", () => ({
+	handleBootstrapOauth: vi.fn(),
+}));
+
+let tmpGuidesDir: string;
 
 beforeEach(() => {
-	_resetToggleStateForTest();
-	delete (globalThis as any)[REGISTRY_KEY];
-	delete (globalThis as any)[RESTORE_EVENT_KEY];
+	resetToggleModuleState();
+	resetToolMaskingGlobals();
+	tmpGuidesDir = mkdtempSync(join(tmpdir(), "api-toggle-guides-"));
+	setUserGuidesDir(tmpGuidesDir);
+	invalidateCache();
+});
+
+afterEach(() => {
+	rmSync(tmpGuidesDir, { recursive: true, force: true });
 });
 
 // ─── Fixtures ────────────────────────────────────────────────────
 
-const ALL_TOOLS = [
-	{ name: "api-guide", description: "API guide" },
-	{ name: "api-fetch", description: "API fetch" },
-	{ name: "api-learn", description: "API learn" },
-	{ name: "api-scaffold", description: "API scaffold" },
-	{ name: "read", description: "read files" },
-	{ name: "bash", description: "shell" },
-	{ name: "edit", description: "edit files" },
-	{ name: "write", description: "write files" },
-];
-
 const API_TOOL_NAMES = new Set(["api-guide", "api-fetch"]);
-
-// Under 2.0.0 the branch's mode entry is the authority — an allowlist
-// governance entry makes every toggle throw AllowlistModeError, which the
-// command handler catches and renders as the friendly refusal.
-function focusAllowlistCtx(ids: string[]): any {
-	const ctx = mockCtx();
-	const baseBranch = ctx.sessionManager.getBranch();
-	return {
-		...ctx,
-		sessionManager: {
-			getBranch: () => [
-				...baseBranch,
-				{
-					type: "custom",
-					customType: "toolset-resolution-mode",
-					data: { mode: "allowlist", allowlist: [...ids] },
-				},
-			],
-		},
-	};
-}
-
-// ─── Mock builder ────────────────────────────────────────────────
-
-interface MockPi {
-	pi: ExtensionAPI;
-	events: EventEmitter;
-	handlers: Map<string, Array<(...args: any[]) => void>>;
-}
-
-function mockPi(initialTools?: string[]): MockPi {
-	let active = initialTools ?? ALL_TOOLS.map((t) => t.name);
-	const eventEmitter = new EventEmitter();
-	const handlers = new Map<
-		string,
-		Array<(...args: any[]) => void | Promise<void>>
-	>();
-
-	const pi = {
-		getAllTools: vi.fn(() => ALL_TOOLS as any),
-		getActiveTools: vi.fn(() => [...active]),
-		setActiveTools: vi.fn((names: string[]) => {
-			active = [...names];
-		}),
-		appendEntry: vi.fn(),
-		registerCommand: vi.fn(),
-		registerTool: vi.fn(),
-		on: vi.fn(
-			<T>(
-				event: string,
-				handler: (event: T, ctx: any) => void | Promise<void>,
-			) => {
-				if (!handlers.has(event)) handlers.set(event, []);
-				handlers.get(event)!.push(handler as any);
-			},
-		),
-		get events() {
-			return {
-				emit: (channel: string, data: unknown) =>
-					eventEmitter.emit(channel, data),
-				on: (channel: string, handler: (data: unknown) => void) => {
-					eventEmitter.on(channel, handler);
-					return () => eventEmitter.off(channel, handler);
-				},
-			};
-		},
-	} as unknown as ExtensionAPI;
-
-	return { pi, events: eventEmitter, handlers };
-}
-
-function mockCtx(overrides: Partial<ExtensionContext> = {}): any {
-	return {
-		sessionManager: { getBranch: () => [] },
-		ui: {
-			setStatus: vi.fn(),
-			theme: { fg: (_c: string, t: string) => t },
-			notify: vi.fn(),
-		},
-		mode: "tui",
-		cwd: "/mock",
-		hasUI: true,
-		isIdle: () => true,
-		modelRegistry: {} as any,
-		...overrides,
-	};
-}
 
 // ==================================================================
 //  Default export
@@ -153,7 +85,7 @@ describe("initApiToggle", () => {
 		expect(pi.registerCommand).toHaveBeenCalledWith(
 			"api",
 			expect.objectContaining({
-				description: expect.stringContaining("API tools"),
+				description: expect.stringMatching(/^\/api\b/),
 			}),
 		);
 	});
@@ -220,25 +152,34 @@ describe("/api command dispatch", () => {
 
 		expect(pi.setActiveTools).not.toHaveBeenCalled();
 	});
+});
 
-	it("handles unknown arg — shows status, no state change", async () => {
+// ==================================================================
+//  Root spec routing (pi-input-driven)
+// ==================================================================
+describe("/api root spec routing", () => {
+	it("bare /api renders only the spec-derived root help page", async () => {
 		const { pi } = mockPi([]);
 		initApiToggle(pi);
+		const ctx = mockCtx();
+		await captureApiHandler(pi)("", ctx);
 
-		(pi.setActiveTools as any).mockClear();
-		await captureApiHandler(pi)("xyz", mockCtx());
-
+		const text = notifyText(ctx);
+		expect(text).toContain("Toggle API tools and learn mode");
+		expect(text).not.toContain("📡 API status");
+		expect(ctx.ui.notify).toHaveBeenCalledWith(expect.any(String), "info");
 		expect(pi.setActiveTools).not.toHaveBeenCalled();
 	});
 
-	it("handles empty args — shows status, no state change", async () => {
+	it("status keeps its detailed block, without the help menu", async () => {
 		const { pi } = mockPi([]);
 		initApiToggle(pi);
+		const ctx = mockCtx();
+		await captureApiHandler(pi)("status", ctx);
 
-		(pi.setActiveTools as any).mockClear();
-		await captureApiHandler(pi)("", mockCtx());
-
-		expect(pi.setActiveTools).not.toHaveBeenCalled();
+		const text = notifyText(ctx);
+		expect(text).toContain("📡 API status");
+		expect(text).not.toContain("Toggle API tools and learn mode");
 	});
 });
 
@@ -246,7 +187,7 @@ describe("/api command dispatch", () => {
 //  Case-strict dispatch
 // ==================================================================
 describe("/api case-strict dispatch", () => {
-	it("mis-cased verb reports unknown subcommand instead of actuating", async () => {
+	it("mis-cased verb refuses instead of actuating", async () => {
 		const { pi } = mockPi([]);
 		initApiToggle(pi);
 
@@ -259,13 +200,10 @@ describe("/api case-strict dispatch", () => {
 		await captureApiHandler(pi)("ON", ctx);
 
 		expect(pi.setActiveTools).not.toHaveBeenCalled();
-		expect(ctx.ui.notify).toHaveBeenCalledWith(
-			expect.stringContaining('Unknown /api subcommand: "ON".'),
-			"info",
-		);
+		expect(ctx.ui.notify).toHaveBeenCalledWith(expect.any(String), "error");
 	});
 
-	it("no-argument subcommands reject trailing tokens", async () => {
+	it("no-argument subcommands reject trailing tokens as arity refusals", async () => {
 		const { pi } = mockPi([]);
 		initApiToggle(pi);
 
@@ -274,23 +212,7 @@ describe("/api case-strict dispatch", () => {
 		await captureApiHandler(pi)("on please", ctx);
 
 		expect(pi.setActiveTools).not.toHaveBeenCalled();
-		expect(ctx.ui.notify).toHaveBeenCalledWith(
-			expect.stringContaining('Unknown /api subcommand: "on please".'),
-			"info",
-		);
-	});
-
-	it("bare /api still shows the plain menu without the unknown line", async () => {
-		const { pi } = mockPi([]);
-		initApiToggle(pi);
-		const ctx = mockCtx();
-
-		await captureApiHandler(pi)("", ctx);
-
-		expect(ctx.ui.notify).toHaveBeenCalledWith(
-			expect.not.stringContaining("Unknown /api subcommand"),
-			"info",
-		);
+		expect(ctx.ui.notify).toHaveBeenCalledWith(expect.any(String), "error");
 	});
 });
 
@@ -300,7 +222,7 @@ describe("/api case-strict dispatch", () => {
 describe("getApiToggleState / learn-state getter", () => {
 	it("cached state starts false/false before session_start sync", () => {
 		expect(getApiToggleState()).toBe(false);
-		expect(_getApiLearnStateForTest()).toBe(false);
+		expect(isApiLearnEnabled()).toBe(false);
 	});
 
 	it("update after /api on and /api off", async () => {
@@ -322,7 +244,7 @@ describe("getApiToggleState / learn-state getter", () => {
 		await captureApiHandler(pi)("learn", mockCtx());
 
 		expect(getApiToggleState()).toBe(true);
-		expect(_getApiLearnStateForTest()).toBe(true);
+		expect(isApiLearnEnabled()).toBe(true);
 	});
 });
 
@@ -375,39 +297,6 @@ describe("session_start integration", () => {
 });
 
 // ==================================================================
-//  /api verify / delete dispatch — routing, never toolset actuation
-// ==================================================================
-describe("/api verify dispatch", () => {
-	it("verify routes to handleVerifySubcommand regardless of tool masking (no toolset actuation)", async () => {
-		// Verify is a command that calls the executor/auth/transport directly,
-		// so masking api-fetch/api-guide is irrelevant — routing never actuates.
-		const { pi } = mockPi([]);
-		initApiToggle(pi);
-		const ctx = mockCtx();
-		await captureApiHandler(pi)("verify verify.test", ctx);
-
-		const { handleVerifySubcommand } =
-			await import("../core/verify-command.js");
-		expect(handleVerifySubcommand).toHaveBeenCalledWith("verify.test", ctx);
-		expect(pi.setActiveTools).not.toHaveBeenCalled();
-	});
-});
-
-describe("/api delete dispatch", () => {
-	it("delete routes to handleDeleteSubcommand regardless of tool masking (no toolset actuation)", async () => {
-		const { pi } = mockPi([]);
-		initApiToggle(pi);
-		const ctx = mockCtx();
-		await captureApiHandler(pi)("delete delete.test", ctx);
-
-		const { handleDeleteSubcommand } =
-			await import("../core/delete-command.js");
-		expect(handleDeleteSubcommand).toHaveBeenCalledWith("delete.test", ctx);
-		expect(pi.setActiveTools).not.toHaveBeenCalled();
-	});
-});
-
-// ==================================================================
 //  Focus-mode guard — /api on/off/learn refuse while focus holds
 // ==================================================================
 describe("/api focus-mode guard", () => {
@@ -434,8 +323,7 @@ describe("/api focus-mode guard", () => {
 		const { pi } = mockPi([]);
 		initApiToggle(pi);
 
-		// verify/delete never actuate a toolset, so they stay unguarded —
-		// pinned here since their dedicated focus tests are gone.
+		// verify/delete never actuate a toolset, so the focus guard must not fire.
 		for (const sub of [
 			"status",
 			"helpers",

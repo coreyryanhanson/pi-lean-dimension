@@ -270,7 +270,7 @@ describe("api-learn multi-file staging + save", () => {
 		expect(text).toContain("Guide saved");
 		expect(text).toContain("Re-staged");
 		expect(res.details).toMatchObject({ reStaged: true });
-		// Old domain-keyed staged dir is gone; canonical slug dir holds the draft.
+		// The domain-keyed staged dir is removed; the canonical slug dir holds the draft.
 		expect(existsSync(dir)).toBe(false);
 		expect(existsSync(join(tmpStagingRoot, "auto", "guide.md"))).toBe(true);
 		expect(readFileSync(join(dirFor("Auto"), "guide.md"), "utf-8")).toContain(
@@ -326,7 +326,7 @@ describe("api-learn multi-file staging + save", () => {
 		const res = await callLearn({ domain, dir });
 		expect(contentText(res)).toContain("Guide saved");
 		expect(contentText(res)).toContain("Re-staged");
-		// Old divergent dir gone; the incoming draft replaced the stale staged copy.
+		// The divergent staged dir is removed; the incoming draft replaces the stale staged copy.
 		expect(existsSync(dir)).toBe(false);
 		expect(readFileSync(join(canonical, "guide.md"), "utf-8")).not.toContain(
 			"stale marker",

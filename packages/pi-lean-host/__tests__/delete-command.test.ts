@@ -28,9 +28,8 @@ import {
 	invalidateCache,
 	findGuidesByDomain,
 	loadAllGuides,
-	_resetLoadWarningsForTest,
 } from "../core/guide-store.js";
-import { handleDeleteSubcommand } from "../core/delete-command.js";
+import { runApiForTest } from "./api-command-adapter.js";
 import { mockCtx, notifyText } from "./test-utils.js";
 
 // ═══════════════════════════════════════════════════════════════════
@@ -77,32 +76,16 @@ function setupGuide(dirName: string, recipeText: string): void {
 	invalidateCache();
 }
 
-// ═══════════════════════════════════════════════════════════════════
-// Load-time warning suppression (once per process)
-// ═══════════════════════════════════════════════════════════════════
-
-describe("load-time warning suppression (once per process)", () => {
-	it("emits warnings on the first cold scan, then suppresses on later scans", () => {
-		// Deterministic start regardless of prior tests in this file.
-		_resetLoadWarningsForTest();
-		// Divergent folder: shortName BOE slugs to "boe", folder is "boe.es" —
-		// malformed, so its per-guide warning must fire exactly once at startup.
-		setupGuide("boe.es", recipe("boe.es", "BOE"));
-		const notify = vi.fn();
-
-		// First cold scan (pi startup): the per-guide warning fires.
-		loadAllGuides(notify);
-		expect(notify).toHaveBeenCalled();
-		const msgs = notify.mock.calls.map((c) => String(c[0])).join("\n");
-		expect(msgs).toContain("Malformed guide");
-
-		// Later scans (navigating chats / running commands): suppressed.
-		notify.mockClear();
-		invalidateCache();
-		loadAllGuides(notify);
-		expect(notify).not.toHaveBeenCalled();
-	});
-});
+function setupMalformedGuide(dirName: string): void {
+	const dir = join(tmpGuidesDir, dirName);
+	mkdirSync(dir, { recursive: true });
+	writeFileSync(
+		join(dir, "guide.md"),
+		`---\nkind: api\ndomains: [${dirName}]\nshortName: Broken\napiHost: https://${dirName}\noperations:\n  - name: get\n    via: bogus\n    path: /x\n    accept: json\n---\n`,
+		"utf-8",
+	);
+	invalidateCache();
+}
 
 // ═══════════════════════════════════════════════════════════════════
 // Whole-domain delete (confirm)
@@ -112,7 +95,7 @@ describe("/api delete — whole-domain (confirm)", () => {
 	it("confirms, removes the directory, and invalidates the cache", async () => {
 		setupGuide("delete", recipe("delete.test", "Delete"));
 		const ctx = mockCtx();
-		await handleDeleteSubcommand("delete.test", ctx);
+		await runApiForTest("delete delete.test", ctx);
 
 		expect(ctx.ui.confirm).toHaveBeenCalled();
 		expect(existsSync(join(tmpGuidesDir, "delete"))).toBe(false);
@@ -127,7 +110,7 @@ describe("/api delete — whole-domain (confirm)", () => {
 		const ctx = mockCtx({
 			ui: { notify: vi.fn(), confirm: vi.fn(() => false) },
 		});
-		await handleDeleteSubcommand("delete.test", ctx);
+		await runApiForTest("delete delete.test", ctx);
 
 		expect(notifyText(ctx)).toContain("Cancelled — nothing deleted.");
 		expect(existsSync(join(tmpGuidesDir, "delete"))).toBe(true);
@@ -136,7 +119,7 @@ describe("/api delete — whole-domain (confirm)", () => {
 	it("headless (no UI) skips the confirm and deletes", async () => {
 		setupGuide("delete", recipe("delete.test", "Delete"));
 		const ctx = mockCtx({ hasUI: false });
-		await handleDeleteSubcommand("delete.test", ctx);
+		await runApiForTest("delete delete.test", ctx);
 
 		expect(ctx.ui.confirm).not.toHaveBeenCalled();
 		expect(existsSync(join(tmpGuidesDir, "delete"))).toBe(false);
@@ -153,7 +136,7 @@ describe("/api delete — single-guide (selector)", () => {
 		setupGuide("alpha", recipe("multi.example", "Alpha"));
 		setupGuide("beta", recipe("multi.example", "Beta"));
 		const ctx = mockCtx();
-		await handleDeleteSubcommand("multi.example beta", ctx);
+		await runApiForTest("delete multi.example --guide=beta", ctx);
 
 		expect(ctx.ui.confirm).not.toHaveBeenCalled();
 		expect(existsSync(join(tmpGuidesDir, "beta"))).toBe(false);
@@ -169,7 +152,7 @@ describe("/api delete — single-guide (selector)", () => {
 		setupGuide("alpha", recipe("multi.example", "Alpha"));
 		setupGuide("beta", recipe("multi.example", "Beta"));
 		const ctx = mockCtx();
-		await handleDeleteSubcommand("multi.example nope", ctx);
+		await runApiForTest("delete multi.example --guide=nope", ctx);
 
 		expect(notifyText(ctx)).toContain("No guide named 'nope'");
 		expect(existsSync(join(tmpGuidesDir, "alpha"))).toBe(true);
@@ -184,7 +167,7 @@ describe("/api delete — single-guide (selector)", () => {
 describe("/api delete — not-found / menu / malformed fallback", () => {
 	it("reports not-found for a non-existent domain and removes nothing", async () => {
 		const ctx = mockCtx();
-		await handleDeleteSubcommand("ghost.example", ctx);
+		await runApiForTest("delete ghost.example", ctx);
 
 		expect(notifyText(ctx)).toContain("No API guide for 'ghost.example'");
 		expect(ctx.ui.confirm).not.toHaveBeenCalled();
@@ -194,7 +177,7 @@ describe("/api delete — not-found / menu / malformed fallback", () => {
 		setupGuide("alpha", recipe("multi.example", "Alpha"));
 		setupGuide("beta", recipe("multi.example", "Beta"));
 		const ctx = mockCtx();
-		await handleDeleteSubcommand("multi.example", ctx);
+		await runApiForTest("delete multi.example", ctx);
 
 		const text = notifyText(ctx);
 		expect(text).toContain("2 API guides for 'multi.example'");
@@ -216,7 +199,7 @@ describe("/api delete — not-found / menu / malformed fallback", () => {
 				custom: vi.fn(async () => "beta"),
 			},
 		});
-		await handleDeleteSubcommand("multi.example", ctx);
+		await runApiForTest("delete multi.example", ctx);
 
 		// Picked the specific guide — no confirm (explicit selection), only that
 		// directory removed, cache invalidated, sibling intact.
@@ -233,29 +216,64 @@ describe("/api delete — not-found / menu / malformed fallback", () => {
 		// A guide whose frontmatter won't parse — findGuidesByDomain can't
 		// address it by routing domain, but the malformed catalog line shows
 		// the dirName, so /api delete <dirName> recovers it.
-		mkdirSync(join(tmpGuidesDir, "broken.example"), { recursive: true });
-		writeFileSync(
-			join(tmpGuidesDir, "broken.example", "guide.md"),
-			"---\nkind: api\ndomains: [broken.example]\nshortName: Broken\napiHost: https://broken.example\noperations:\n  - name: get\n    via: bogus\n    path: /x\n    accept: json\n---\n",
-			"utf-8",
-		);
-		invalidateCache();
+		setupMalformedGuide("broken.example");
 		// Sanity: the malformed guide is NOT resolvable by routing domain.
 		expect(findGuidesByDomain("broken.example")).toEqual([]);
 
 		const ctx = mockCtx();
-		await handleDeleteSubcommand("broken.example", ctx);
+		await runApiForTest("delete broken.example", ctx);
 
 		expect(ctx.ui.confirm).toHaveBeenCalled();
 		expect(existsSync(join(tmpGuidesDir, "broken.example"))).toBe(false);
 		expect(notifyText(ctx)).toContain("Deleted API guide 'broken.example'");
 	});
 
+	it("refuses --guide on a malformed guide literal dir without deleting", async () => {
+		setupMalformedGuide("broken.example");
+		const ctx = mockCtx();
+		await runApiForTest("delete broken.example --guide=nope", ctx);
+
+		const text = notifyText(ctx);
+		expect(text).toContain("No guide named 'nope'");
+		expect(text).toContain("without --guide");
+		expect(ctx.ui.confirm).not.toHaveBeenCalled();
+		expect(existsSync(join(tmpGuidesDir, "broken.example"))).toBe(true);
+	});
+
 	it("rejects a path-traversal domain before any filesystem access", async () => {
 		const ctx = mockCtx();
-		await handleDeleteSubcommand("../../etc", ctx);
+		await runApiForTest("delete ../../etc", ctx);
 
 		expect(notifyText(ctx)).toContain("Invalid domain");
 		expect(ctx.ui.confirm).not.toHaveBeenCalled();
+	});
+});
+
+// ═══════════════════════════════════════════════════════════════════
+// Spec routing outcomes
+// ═══════════════════════════════════════════════════════════════════
+
+describe("/api delete — guide selector outcomes", () => {
+	it("rejects an invalid --guide= on a single-guide domain without deleting", async () => {
+		setupGuide("single", recipe("single.test", "Single"));
+		const ctx = mockCtx();
+		await runApiForTest("delete single.test --guide=nope", ctx);
+
+		expect(notifyText(ctx)).toContain("No guide named 'nope'");
+		expect(ctx.ui.confirm).not.toHaveBeenCalled();
+		expect(existsSync(join(tmpGuidesDir, "single"))).toBe(true);
+	});
+
+	it("--guide=help targets and deletes a guide named help", async () => {
+		setupGuide("alpha", recipe("multi.example", "Alpha"));
+		setupGuide("beta", recipe("multi.example", "Beta"));
+		setupGuide("help", recipe("multi.example", "help"));
+		const ctx = mockCtx();
+		await runApiForTest("delete multi.example --guide=help", ctx);
+
+		expect(ctx.ui.confirm).not.toHaveBeenCalled();
+		expect(existsSync(join(tmpGuidesDir, "help"))).toBe(false);
+		expect(existsSync(join(tmpGuidesDir, "alpha"))).toBe(true);
+		expect(existsSync(join(tmpGuidesDir, "beta"))).toBe(true);
 	});
 });

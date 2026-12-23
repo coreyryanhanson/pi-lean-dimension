@@ -1,5 +1,5 @@
 /**
- * `/api helpers [domain]` — list and read local user helpers.
+ * `/api helpers [dirName]` — list and read local user helpers.
  *
  * Visibility-only read command. Authoring is via `api-learn` in learn mode
  * (or hand-editing the helper file).
@@ -13,20 +13,21 @@ import {
 	readHelperSource,
 	getDisabledHelperDomains,
 } from "./local-helpers.js";
+import { guardSafeDomain } from "./command-args.js";
 
 /**
- * Handle the `helpers` subcommand of `/api`.
+ * Handle the `helpers` rule of `/api`.
  *
- * @param args  The text after "helpers" (e.g. "" for list, "boe.es" for detail)
+ * @param args  Structured positional args (`[dirName]` when supplied)
  * @param ctx   The extension command context
  */
 export async function handleHelpersSubcommand(
-	args: string,
+	args: readonly string[],
 	ctx: ExtensionCommandContext,
 ): Promise<void> {
-	const domain = args.trim();
+	const dirName = args[0];
 
-	if (!domain) {
+	if (!dirName) {
 		// ── List all helpers ────────────────────────────────────
 		const all = getAllHelpers();
 		const disabled = getDisabledHelperDomains();
@@ -55,7 +56,7 @@ export async function handleHelpersSubcommand(
 
 		lines.push(
 			"",
-			"Call /api helpers <domain> to view a helper's source.",
+			"Call /api helpers <dirName> to view a helper's source.",
 			"Call api-learn({domain, dir}) to author or update a guide (and its helper).",
 		);
 
@@ -64,18 +65,8 @@ export async function handleHelpersSubcommand(
 	}
 
 	// ── Show single helper source ───────────────────────────────
-	// readHelperSource → findHelperFile → assertSafeDomain throws on
-	// path-traversal domains (e.g. `/api helpers ../../foo`).
-	let source: string | null;
-	try {
-		source = readHelperSource(domain);
-	} catch (err) {
-		ctx.ui.notify(
-			err instanceof Error ? err.message : `Invalid domain '${domain}'.`,
-			"warning",
-		);
-		return;
-	}
+	if (guardSafeDomain(ctx, dirName) === undefined) return;
+	const source = readHelperSource(dirName);
 	if (source === null) {
 		const all = getAllHelpers();
 		const known =
@@ -83,7 +74,7 @@ export async function handleHelpersSubcommand(
 				? ` Known helpers: ${all.join(", ")}.`
 				: " No helpers found.";
 		ctx.ui.notify(
-			`No helper for '${domain}'.${known}\n\n` +
+			`No helper for '${dirName}'.${known}\n\n` +
 				`Helpers live alongside guides at api-guides/<dirName>/helper.ts.\n` +
 				"Scaffold one via api-scaffold({domain, helper: true}), then save via api-learn({domain, dir}).",
 			"warning",
@@ -92,7 +83,7 @@ export async function handleHelpersSubcommand(
 	}
 
 	const lines: string[] = [
-		`📋 Helper: ${domain}.ts`,
+		`📋 Helper: ${dirName}.ts`,
 		"",
 		"```typescript",
 		source,

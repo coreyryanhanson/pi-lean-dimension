@@ -1,5 +1,5 @@
 /**
- * Local user helpers tests (updated for per-domain layout).
+ * Local user helpers tests.
  *
  * Covers:
  *  - loadHelper / callHelper load-fail → disabled, call-fail → disabled
@@ -40,6 +40,8 @@ import {
 } from "../tools/api-fetch.js";
 import { apiLearnTool } from "../tools/api-learn.js";
 import { setStagingRoot } from "../core/staging.js";
+import { runApiForTest } from "./api-command-adapter.js";
+import { mockCtx, notifyText } from "./test-utils.js";
 
 // ═══════════════════════════════════════════════════════════════════
 // Test server — echoes params so we can verify helper transforms
@@ -569,20 +571,10 @@ describe("/api helpers command", () => {
 		writeFixtureGuide("cmd-list-a");
 		writeFixtureGuide("cmd-list-b");
 
-		const notifications: string[] = [];
-		const mockCtx = {
-			ui: {
-				notify: (text: string, _level: string) => {
-					notifications.push(text);
-				},
-			},
-		} as any;
+		const cmdCtx = mockCtx();
+		await runApiForTest("helpers", cmdCtx);
 
-		const { handleHelpersSubcommand } =
-			await import("../core/helpers-command.js");
-		await handleHelpersSubcommand("", mockCtx);
-
-		const joined = notifications.join("\n");
+		const joined = notifyText(cmdCtx);
 		expect(joined).toContain("cmd-list-a");
 		expect(joined).toContain("cmd-list-b");
 	});
@@ -593,41 +585,22 @@ describe("/api helpers command", () => {
 			`export default function(p, c) { return p; }\n`,
 		);
 
-		const notifications: string[] = [];
-		const mockCtx = {
-			ui: {
-				notify: (text: string, _level: string) => {
-					notifications.push(text);
-				},
-			},
-		} as any;
+		const cmdCtx = mockCtx();
+		await runApiForTest("helpers show-source", cmdCtx);
 
-		const { handleHelpersSubcommand } =
-			await import("../core/helpers-command.js");
-		await handleHelpersSubcommand("show-source", mockCtx);
-
-		const joined = notifications.join("\n");
+		const joined = notifyText(cmdCtx);
 		expect(joined).toContain("show-source");
 		expect(joined).toContain("Helper contract");
 	});
 
 	it("shows warning for unknown domain", async () => {
-		const notifications: string[] = [];
-		const mockCtx = {
-			ui: {
-				notify: (text: string, level: string) => {
-					notifications.push(`${level}: ${text}`);
-				},
-			},
-		} as any;
+		const cmdCtx = mockCtx();
+		await runApiForTest("helpers does-not-exist", cmdCtx);
 
-		const { handleHelpersSubcommand } =
-			await import("../core/helpers-command.js");
-		await handleHelpersSubcommand("does-not-exist", mockCtx);
-
-		const joined = notifications.join("\n");
-		expect(joined).toContain("warning:");
-		expect(joined).toContain("does-not-exist");
+		expect(cmdCtx.ui.notify).toHaveBeenCalledWith(
+			expect.stringContaining("does-not-exist"),
+			"warning",
+		);
 	});
 
 	it("shows empty notice when no helpers exist", async () => {
@@ -636,20 +609,10 @@ describe("/api helpers command", () => {
 		setUserGuidesDir(emptyDir);
 		resetDisabledHelpers();
 
-		const notifications: string[] = [];
-		const mockCtx = {
-			ui: {
-				notify: (text: string, _level: string) => {
-					notifications.push(text);
-				},
-			},
-		} as any;
+		const cmdCtx = mockCtx();
+		await runApiForTest("helpers", cmdCtx);
 
-		const { handleHelpersSubcommand } =
-			await import("../core/helpers-command.js");
-		await handleHelpersSubcommand("", mockCtx);
-
-		const joined = notifications.join("\n");
+		const joined = notifyText(cmdCtx);
 		expect(joined).toContain("No local helpers found");
 
 		// Restore

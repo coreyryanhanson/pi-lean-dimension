@@ -19,6 +19,7 @@ import { join } from "node:path";
 import { hostDir } from "./host-paths.js";
 import { existsSync, readdirSync, rmSync } from "node:fs";
 import { assertSafeDomain } from "./path-template.js";
+import { isUnaddressableSecretName } from "./api-vocabulary.js";
 import { readJsonObject, writeJson0600 } from "./fs-0600.js";
 
 /** A secret store: read/write/delete one name, list domain/name indexes. */
@@ -32,10 +33,20 @@ export interface SecretStore {
 }
 
 /** Reject a secret name that isn't a clean JSON key. */
-function assertSecretName(name: string): void {
+export function assertSafeSecretName(name: string): void {
 	if (name.length === 0 || /[/\\\0]/.test(name)) {
 		throw new Error(
 			`Invalid secret name '${name}': must be a single name with no '/', '\\', or NUL.`,
+		);
+	}
+}
+
+/** Reject a secret name that cannot be addressed positionally by `/api secrets`. */
+export function assertProvisionableSecretName(name: string): void {
+	assertSafeSecretName(name);
+	if (isUnaddressableSecretName(name)) {
+		throw new Error(
+			`Invalid secret name '${name}': reserved by the /api command grammar.`,
 		);
 	}
 }
@@ -59,7 +70,7 @@ export function createFileStore(dir: string): SecretStore {
 		},
 		write(domain, name, value) {
 			const p = domainPath(domain); // also asserts domain safety
-			assertSecretName(name);
+			assertProvisionableSecretName(name);
 			// Lazy mkdir on write only — never on read/list (writeJson0600 mkdirs).
 			const file = readFile(domain);
 			file[name] = value;
@@ -67,7 +78,7 @@ export function createFileStore(dir: string): SecretStore {
 		},
 		delete(domain, name) {
 			const p = domainPath(domain); // also asserts domain safety
-			assertSecretName(name);
+			assertSafeSecretName(name);
 			if (!existsSync(p)) return;
 			const file = readFile(domain);
 			if (!Object.hasOwn(file, name)) return;

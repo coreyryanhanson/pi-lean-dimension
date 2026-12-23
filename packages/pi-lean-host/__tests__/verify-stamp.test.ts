@@ -26,7 +26,7 @@ vi.mock("../core/transport.js", async () => ({
 
 import { fetchUrl } from "../core/transport.js";
 import { setUserGuidesDir, invalidateCache } from "../core/guide-store.js";
-import { handleVerifySubcommand } from "../core/verify-command.js";
+import { runApiForTest } from "./api-command-adapter.js";
 import { TODAY } from "../core/parse-api-guide.js";
 import { mockCtx } from "./test-utils.js";
 
@@ -86,7 +86,7 @@ describe("/api verify stamp routine", () => {
 	it("--force stamps verified: today without any HTTP", async () => {
 		setupGuide(recipe("verified: 2026-07-17"));
 		const ctx = mockCtx();
-		await handleVerifySubcommand("verify.test --force", ctx);
+		await runApiForTest("verify verify.test --force", ctx);
 
 		expect(vi.mocked(fetchUrl)).not.toHaveBeenCalled();
 		expect(readGuide()).toContain(`verified: ${TODAY()}`);
@@ -97,7 +97,7 @@ describe("/api verify stamp routine", () => {
 			"Prose mentions verified: 2026-07-16 for historical reference.";
 		setupGuide(recipe("verified: 2026-07-17", body));
 		const ctx = mockCtx();
-		await handleVerifySubcommand("verify.test --force", ctx);
+		await runApiForTest("verify verify.test --force", ctx);
 
 		const stamped = readGuide();
 		// Frontmatter line replaced with today; prose string untouched.
@@ -108,7 +108,7 @@ describe("/api verify stamp routine", () => {
 	it("inserts an absent verified field as the last frontmatter entry before the closing ---", async () => {
 		setupGuide(recipe(undefined));
 		const ctx = mockCtx();
-		await handleVerifySubcommand("verify.test --force", ctx);
+		await runApiForTest("verify verify.test --force", ctx);
 
 		const stamped = readGuide();
 		// The verified line lands immediately before the closing ---.
@@ -119,7 +119,7 @@ describe("/api verify stamp routine", () => {
 		// Quoted value proves the stamp matches the key, not a date pattern.
 		setupGuide(recipe('verified: "2026-07-17"'));
 		const ctx = mockCtx();
-		await handleVerifySubcommand("verify.test --force", ctx);
+		await runApiForTest("verify verify.test --force", ctx);
 
 		const stamped = readGuide();
 		expect(stamped).toContain(`verified: ${TODAY()}`);
@@ -130,7 +130,7 @@ describe("/api verify stamp routine", () => {
 		setupGuide(recipe("verified: 2026-07-17"));
 		const before = readGuide();
 		const ctx = mockCtx();
-		await handleVerifySubcommand("verify.test --force", ctx);
+		await runApiForTest("verify verify.test --force", ctx);
 		const after = readGuide();
 
 		expect(after).toContain("# comment that must survive the stamp");

@@ -10,8 +10,8 @@
  *    transport; the access token is scrubbed from a 401 body.
  *  - query style: the token rides ?access_token= and is redacted from the
  *    surfaced URL.
- *  - /api oauth --status / --revoke handler paths (metadata-only + store
- *    clear).
+ *  - /api oauth guide-backed command arms (mint/refresh, status/revoke,
+ *    --grant refusal) and the guide-less non-OAuth2-guide fallback.
  *
  * The token POST goes through global `fetch` (stubbed); the API GETs go
  * through the real transport against a local test server.
@@ -31,11 +31,18 @@ import {
 	isTokenExpired,
 	OAuthTokenMissingError,
 } from "../core/auth.js";
-import { readToken, writeToken, setOAuthDir } from "../core/oauth-store.js";
+import {
+	deleteToken,
+	readPendingFlow,
+	readToken,
+	writePendingFlow,
+	writeToken,
+	setOAuthDir,
+} from "../core/oauth-store.js";
 import { writeSecret, setSecretsDir } from "../core/secrets-store.js";
 import { setUserGuidesDir } from "../core/guide-store.js";
 import { resolveOpForExecution } from "../core/resolve-op.js";
-import { handleOauthSubcommand } from "../core/oauth-command.js";
+import { runApiForTest } from "./api-command-adapter.js";
 import { stubTokenEndpoint, tokenResponse } from "./test-utils.js";
 import type {
 	ApiGuide,
@@ -129,7 +136,7 @@ describe("buildSyntheticOAuth2Auth", () => {
 				clientId: "client_id",
 				clientSecret: "",
 			}),
-		).toThrow(/requires --client-secret/);
+		).toThrow(/requires a client secret/);
 	});
 
 	it("keeps invariant messages stable (grant enum / method enum / cc rules)", () => {
@@ -141,7 +148,7 @@ describe("buildSyntheticOAuth2Auth", () => {
 				clientSecret: "client_secret",
 				authorizeUrl: "https://auth.example.com/authorize",
 			}),
-		).toThrow(/--authorize-url is only valid with --grant authorization_code/);
+		).toThrow(/authorize URL is only valid with grant authorization_code/);
 	});
 
 	it("rejects authorizeParams on client_credentials (authorization_code-only)", () => {
@@ -153,7 +160,7 @@ describe("buildSyntheticOAuth2Auth", () => {
 				clientSecret: "client_secret",
 				authorizeParams: { access_type: "offline" },
 			}),
-		).toThrow(/--authorize-params is authorization_code-only/);
+		).toThrow(/authorize params are authorization_code-only/);
 	});
 
 	it("copies authorizeParams onto the built auth (authorization_code)", () => {
@@ -237,7 +244,7 @@ describe("resolveAccessToken (client_credentials)", () => {
 		expect(token?.refreshToken).toBe("RT-2");
 	});
 
-	it("concurrent callers on one slot serialize — a failed refresh is retried once, not by the herd", async () => {
+	it("concurrent callers on one slot serialize — a failed refresh is retried once, with no overlapping refresh", async () => {
 		// The lock exists to prevent overlapping refreshes from burning the same
 		// rotated refresh token. A caller whose refresh (and re-mint) fails must
 		// not send the whole queue of waiters back at the token endpoint with
@@ -275,9 +282,8 @@ describe("resolveAccessToken (client_credentials)", () => {
 			resolveAccessToken(guide.auth, "oauth.locked"),
 		]);
 		// Exactly two refresh POSTs: A's failed attempt + B's serialized retry.
-		// The old wait-then-run lock let B and C resume as a herd — 3 POSTs,
-		// two of them concurrent with the same RT-1: the rotated-token
-		// double-spend this lock exists to stop.
+		// B and C must never overlap on RT-1 — that concurrent reuse would
+		// double-spend the rotated refresh token this lock exists to protect.
 		expect(refreshPosts).toBe(2);
 		expect(a?.status).toBe("rejected"); // A: failed refresh + failed re-mint
 		const bearer = (r: typeof a) =>
@@ -606,20 +612,21 @@ describe("resolveOpForExecution oauth2 arm", () => {
 // (guide-less orphan-slot arms live in oauth-command.test.ts)
 // ═════════════════════════════════════════════════════════════
 
-describe("handleOauthSubcommand guide-based client_credentials arm", () => {
+describe("oauth guide-based client_credentials arm", () => {
 	// Real bundled twitch axis fixture — exercises the actual guide-resolution
 	// path (guide-store → oauth2 filter → mint arm).
 	const TW_TOKEN_URL = "https://id.twitch.tv/oauth2/token";
 	function mockNotify() {
 		const notify = vi.fn();
 		const ctx = {
+			hasUI: false,
 			ui: { notify },
-		} as unknown as Parameters<typeof handleOauthSubcommand>[1];
+		} as unknown as Parameters<typeof runApiForTest>[1];
 		const out = () => notify.mock.calls.map((c) => String(c[0])).join("\n");
-		return { ctx, out };
+		return { ctx, out, notify };
 	}
 
-	it("bare invocation resolves the cached fresh token (no network); --refresh force-mints", async () => {
+	it("bare invocation resolves the cached fresh token (no network); refresh force-mints", async () => {
 		setUserGuidesDir(join(import.meta.dirname, "..", "api-guides"));
 		writeSecret("twitch.tv", "client_id", "cid");
 		writeSecret("twitch.tv", "client_secret", "csecret");
@@ -633,19 +640,109 @@ describe("handleOauthSubcommand guide-based client_credentials arm", () => {
 			return tokenResponse({ access_token: "FRESH", expires_in: 3600 });
 		});
 
-		// No --refresh: the cached fresh token is reused, endpoint untouched.
+		// No refresh verb: the cached fresh token is reused, endpoint untouched.
 		const { ctx, out } = mockNotify();
-		await handleOauthSubcommand("twitch.tv twitch", ctx);
+		await runApiForTest("oauth twitch.tv --guide=twitch", ctx);
 		expect(out()).toContain("provisioned");
 		expect(mintCalls).toBe(0);
 		expect(readToken("twitch.tv", CC, TW_TOKEN_URL)?.accessToken).toBe(
 			"CACHED",
 		);
 
-		// --refresh: slot-scoped delete + fresh mint.
-		await handleOauthSubcommand("twitch.tv twitch --refresh", ctx);
+		// refresh verb: slot-scoped delete + fresh mint.
+		await runApiForTest("oauth refresh twitch.tv --guide=twitch", ctx);
 		expect(out()).toContain("refreshed");
 		expect(mintCalls).toBe(1);
 		expect(readToken("twitch.tv", CC, TW_TOKEN_URL)?.accessToken).toBe("FRESH");
+	});
+
+	it("guide-backed status reports no-token and stored-token states", async () => {
+		setUserGuidesDir(join(import.meta.dirname, "..", "api-guides"));
+		deleteToken("twitch.tv", CC, TW_TOKEN_URL);
+		const empty = mockNotify();
+		await runApiForTest("oauth status twitch.tv --guide=twitch", empty.ctx);
+		expect(empty.out()).toContain("OAuth2 for 'twitch.tv': no token.");
+
+		writeToken("twitch.tv", CC, TW_TOKEN_URL, {
+			accessToken: "LIVE",
+			scope: "read",
+			expiresAt: Date.now() + 3_600_000,
+		});
+		const present = mockNotify();
+		await runApiForTest("oauth status twitch.tv --guide=twitch", present.ctx);
+		expect(present.out()).toContain(
+			"OAuth2 for 'twitch.tv' (grant client_credentials)",
+		);
+		expect(present.out()).toContain("State: valid");
+		expect(present.out()).toContain("Scope: read");
+	});
+
+	it("guide-backed revoke clears only the guide's slot and leaves a sibling pending flow intact", async () => {
+		setUserGuidesDir(join(import.meta.dirname, "..", "api-guides"));
+		writeToken("twitch.tv", CC, TW_TOKEN_URL, {
+			accessToken: "BYE",
+			expiresAt: Date.now() + 3_600_000,
+		});
+		writeToken("twitch.tv", "authorization_code", TW_TOKEN_URL, {
+			accessToken: "USER",
+			expiresAt: Date.now() + 3_600_000,
+		});
+		writePendingFlow("twitch.tv", "authorization_code", TW_TOKEN_URL, {
+			verifier: "v",
+			state: "s",
+			redirectUri: "http://127.0.0.1/callback",
+		});
+
+		const revoke = mockNotify();
+		await runApiForTest("oauth revoke twitch.tv --guide=twitch", revoke.ctx);
+		expect(revoke.out()).toContain("revoked and cleared");
+		expect(readToken("twitch.tv", CC, TW_TOKEN_URL)).toBeNull();
+		expect(
+			readToken("twitch.tv", "authorization_code", TW_TOKEN_URL)?.accessToken,
+		).toBe("USER");
+		expect(
+			readPendingFlow("twitch.tv", "authorization_code", TW_TOKEN_URL),
+		).not.toBeNull();
+	});
+
+	it("guide-backed --grant= warns before guide selection and leaves the store untouched", async () => {
+		setUserGuidesDir(join(import.meta.dirname, "..", "api-guides"));
+		writeToken("twitch.tv", CC, TW_TOKEN_URL, {
+			accessToken: "CACHED",
+			expiresAt: Date.now() + 3_600_000,
+		});
+		for (const line of [
+			"oauth status twitch.tv --guide=twitch --grant=client_credentials",
+			"oauth revoke twitch.tv --guide=twitch --grant=client_credentials",
+			"oauth status twitch.tv --grant=client_credentials",
+		]) {
+			const { ctx, notify, out } = mockNotify();
+			await runApiForTest(line, ctx);
+			expect(notify).toHaveBeenCalledWith(
+				expect.stringContaining("--grant= applies only to guide-less calls"),
+				"warning",
+			);
+			expect(out()).not.toContain("OAuth2 guides for");
+			expect(readToken("twitch.tv", CC, TW_TOKEN_URL)?.accessToken).toBe(
+				"CACHED",
+			);
+		}
+	});
+
+	it("guide-less status/revoke work on a domain with a non-OAuth2 guide", async () => {
+		setUserGuidesDir(join(import.meta.dirname, "..", "api-guides"));
+		writeToken("github.com", CC, TT, {
+			accessToken: "ORPHAN",
+			expiresAt: Date.now() + 3_600_000,
+		});
+		const status = mockNotify();
+		await runApiForTest("oauth status github.com", status.ctx);
+		expect(status.out()).toContain("no guide");
+		expect(status.out()).toContain("State: valid");
+
+		const revoke = mockNotify();
+		await runApiForTest("oauth revoke github.com", revoke.ctx);
+		expect(revoke.out()).toContain("cleared locally");
+		expect(readToken("github.com", CC, TT)).toBeNull();
 	});
 });

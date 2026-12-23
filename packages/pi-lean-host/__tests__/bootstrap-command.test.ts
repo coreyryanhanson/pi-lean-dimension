@@ -1,63 +1,38 @@
 /**
  * `/api bootstrap oauth <domain> <spec>` — the inject-and-exit orchestration
- * command of the agent-driven OAuth2 bootstrap. Mocked pi +
- * ctx, mirroring __tests__/api-toggle.test.ts idioms. Covers the locked test
- * strategy: exact sendUserMessage args (deliverAs "followUp", brief contains
- * domain + spec + tool name + stop-and-ask line); learn auto-enable when off
- * (+ notify fires only when actually flipped); loud focus-guard fail; usage
- * errors for bare/unknown mode and missing domain/spec (F2); headless
- * refusal (H1 command side).
+ * command of the agent-driven OAuth2 bootstrap. Mocked pi + ctx, mirroring
+ * __tests__/api-toggle.test.ts idioms. Covers exact sendUserMessage args
+ * (deliverAs "followUp", brief contains domain + spec + tool name + stop-and-ask
+ * line), provisioned secret names with parent-domain normalization, quoted
+ * multi-word specs, learn auto-enable when off (+ notify only when actually
+ * flipped), focus-guard refusal, and headless refusal.
  */
 
 import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
-import { EventEmitter } from "node:events";
 import { rmSync, mkdtempSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import type {
-	ExtensionAPI,
-	ExtensionContext,
-} from "@earendil-works/pi-coding-agent";
 import {
 	setSecretsDir,
 	getSecretsDir,
 	writeSecret,
 } from "../core/secrets-store.js";
-import initApiToggle, { _resetToggleStateForTest } from "../core/api-toggle.js";
-import { captureApiHandler } from "./test-utils.js";
-
-// Clean globalThis registry between test files (same as api-toggle.test.ts).
-const REGISTRY_KEY = "__piToolMaskingRegistry";
-const RESTORE_EVENT_KEY = "__piToolMaskingLastRestoreEvent";
-
-// Under 2.0.0 the branch's mode entry is the authority — an allowlist
-// governance entry makes every toggle throw AllowlistModeError, which the
-// bootstrap hook's catch renders as the friendly refusal.
-function focusAllowlistCtx(ids: string[]): any {
-	const ctx = mockCtx();
-	const baseBranch = ctx.sessionManager.getBranch();
-	return {
-		...ctx,
-		sessionManager: {
-			getBranch: () => [
-				...baseBranch,
-				{
-					type: "custom",
-					customType: "toolset-resolution-mode",
-					data: { mode: "allowlist", allowlist: [...ids] },
-				},
-			],
-		},
-	};
-}
+import initApiToggle, { resetToggleModuleState } from "../core/api-toggle.js";
+import {
+	captureApiHandler,
+	focusAllowlistCtx,
+	mockCtx,
+	mockPi,
+	notifyText,
+	resetToolMaskingGlobals,
+} from "./test-utils.js";
 
 let tmpSecrets = "";
 let savedSecretsDir = "";
 
 beforeEach(() => {
-	_resetToggleStateForTest();
-	delete (globalThis as any)[REGISTRY_KEY];
-	delete (globalThis as any)[RESTORE_EVENT_KEY];
+	resetToggleModuleState();
+	resetToolMaskingGlobals();
 	// Point the secrets store at a temp dir so the provisioned-secrets brief
 	// injection never reads the developer's real store.
 	savedSecretsDir = getSecretsDir();
@@ -72,66 +47,6 @@ afterEach(() => {
 
 // ─── Fixtures ────────────────────────────────────────────────────
 
-const ALL_TOOLS = [
-	{ name: "api-guide", description: "API guide" },
-	{ name: "api-fetch", description: "API fetch" },
-	{ name: "api-learn", description: "API learn" },
-	{ name: "api-probe", description: "API probe" },
-	{ name: "api-scaffold", description: "API scaffold" },
-	{ name: "oauth-mint", description: "OAuth mint" },
-	{ name: "read", description: "read files" },
-	{ name: "bash", description: "shell" },
-];
-
-function mockPi(initialTools?: string[]): {
-	pi: ExtensionAPI;
-	sendUserMessage: ReturnType<typeof vi.fn>;
-	setActiveTools: ReturnType<typeof vi.fn>;
-} {
-	let active = initialTools ?? ALL_TOOLS.map((t) => t.name);
-	const sendUserMessage = vi.fn();
-	const setActiveTools = vi.fn((names: string[]) => {
-		active = [...names];
-	});
-	const pi = {
-		getAllTools: vi.fn(() => ALL_TOOLS as any),
-		getActiveTools: vi.fn(() => [...active]),
-		setActiveTools,
-		appendEntry: vi.fn(),
-		registerCommand: vi.fn(),
-		registerTool: vi.fn(),
-		on: vi.fn(),
-		sendUserMessage,
-		get events() {
-			const emitter = new EventEmitter();
-			return {
-				emit: (channel: string, data: unknown) => emitter.emit(channel, data),
-				on: (channel: string, handler: (data: unknown) => void) => {
-					emitter.on(channel, handler);
-					return () => emitter.off(channel, handler);
-				},
-			};
-		},
-	} as unknown as ExtensionAPI;
-	return { pi, sendUserMessage, setActiveTools };
-}
-
-function mockCtx(overrides: Partial<ExtensionContext> = {}): any {
-	return {
-		sessionManager: { getBranch: () => [] },
-		ui: {
-			setStatus: vi.fn(),
-			theme: { fg: (_c: string, t: string) => t },
-			notify: vi.fn(),
-		},
-		mode: "tui",
-		cwd: "/mock",
-		hasUI: true,
-		isIdle: () => true,
-		...overrides,
-	};
-}
-
 async function runBootstrap(
 	args: string,
 	initialTools?: string[],
@@ -144,53 +59,8 @@ async function runBootstrap(
 	return { pi, ctx, sendUserMessage, setActiveTools };
 }
 
-const out = (ctx: any) =>
-	(ctx.ui.notify as ReturnType<typeof vi.fn>).mock.calls
-		.map((c) => String(c[0]))
-		.join("\n");
-
 // ==================================================================
-// Usage / argument validation (F2, F4)
-// ==================================================================
-
-describe("bootstrap — usage errors", () => {
-	it("bare /api bootstrap prints usage listing the mode, no injection", async () => {
-		const { ctx, sendUserMessage } = await runBootstrap("");
-		expect(out.call(null, ctx)).toContain("Available modes: oauth");
-		expect(sendUserMessage).not.toHaveBeenCalled();
-	});
-
-	it("unknown mode → usage error listing available modes", async () => {
-		const { ctx, sendUserMessage } = await runBootstrap("recipes x y");
-		expect(out.call(null, ctx)).toContain('Unknown bootstrap mode: "recipes"');
-		expect(sendUserMessage).not.toHaveBeenCalled();
-	});
-
-	it("mis-cased mode is not the oauth mode → unknown, no injection", async () => {
-		const { ctx, sendUserMessage } = await runBootstrap("OAUTH x y");
-		expect(out.call(null, ctx)).toContain('Unknown bootstrap mode: "OAUTH"');
-		expect(sendUserMessage).not.toHaveBeenCalled();
-	});
-
-	it("missing spec → usage error (F2: both required)", async () => {
-		const { ctx, sendUserMessage } = await runBootstrap(
-			"oauth api.example.org",
-		);
-		expect(out.call(null, ctx)).toContain("both required, domain first");
-		expect(sendUserMessage).not.toHaveBeenCalled();
-	});
-
-	it("missing domain → usage error (F2: domain first, required)", async () => {
-		const { ctx, sendUserMessage } = await runBootstrap("oauth");
-		expect(out.call(null, ctx)).toContain(
-			"Usage: /api bootstrap oauth <domain> <spec>",
-		);
-		expect(sendUserMessage).not.toHaveBeenCalled();
-	});
-});
-
-// ==================================================================
-// Headless refusal (H1, command side)
+// Headless refusal
 // ==================================================================
 
 describe("bootstrap — headless refusal", () => {
@@ -200,8 +70,30 @@ describe("bootstrap — headless refusal", () => {
 			[], // learn off — headless check fires before the learn flip too
 			{ hasUI: false },
 		);
-		expect(out.call(null, ctx)).toContain("requires an interactive session");
+		expect(notifyText(ctx)).toContain("requires an interactive session");
 		expect(sendUserMessage).not.toHaveBeenCalled();
+	});
+});
+
+describe("bootstrap — invalid input", () => {
+	it("rejects an unsafe domain before enabling learn or injecting", async () => {
+		const { ctx, sendUserMessage, setActiveTools } = await runBootstrap(
+			"oauth ../../etc https://docs.example",
+			[],
+		);
+		expect(notifyText(ctx)).toContain("Invalid domain");
+		expect(sendUserMessage).not.toHaveBeenCalled();
+		expect(setActiveTools).not.toHaveBeenCalled();
+	});
+
+	it("rejects an empty spec without enabling learn or injecting", async () => {
+		const { ctx, sendUserMessage, setActiveTools } = await runBootstrap(
+			'oauth example.org ""',
+			[],
+		);
+		expect(notifyText(ctx)).toContain("Missing <spec>");
+		expect(sendUserMessage).not.toHaveBeenCalled();
+		expect(setActiveTools).not.toHaveBeenCalled();
 	});
 });
 
@@ -223,11 +115,21 @@ describe("bootstrap — inject-and-exit", () => {
 		expect(text).toContain("https://docs.example.org/oauth");
 		expect(text).toContain("`oauth-mint`");
 		expect(text).toContain("stop and ask");
-		expect(text).toContain("/api secrets example.org <name>");
+		expect(text).toContain("/api secrets example.org <secret>");
 		// Empty store → no provisioned-secrets note.
 		expect(text).not.toContain("Provisioned secret names");
 		// No learn flip → no flip notify.
-		expect(out.call(null, ctx)).not.toContain("Learn mode enabled");
+		expect(notifyText(ctx)).not.toContain("Learn mode enabled");
+	});
+
+	it("quote-strips a quoted multi-word spec into one payload value", async () => {
+		const { sendUserMessage } = await runBootstrap(
+			'oauth example.org "https://docs.example.org/my docs"',
+		);
+		const text = String(
+			(sendUserMessage as ReturnType<typeof vi.fn>).mock.calls[0]![0],
+		);
+		expect(text).toContain("https://docs.example.org/my docs");
 	});
 
 	it("injects provisioned secret NAMES (never values) into the brief, parent-domain normalized", async () => {
@@ -252,7 +154,7 @@ describe("bootstrap — inject-and-exit", () => {
 			"oauth osm.invalid https://docs.example",
 			[], // learn off
 		);
-		expect(out.call(null, ctx)).toContain("Learn mode enabled");
+		expect(notifyText(ctx)).toContain("Learn mode enabled");
 		expect(sendUserMessage).toHaveBeenCalledTimes(1);
 		// enableLearn cascades api on — the masking library receives the new
 		// active-tool set including every learn-tool name.
@@ -272,7 +174,7 @@ describe("bootstrap — inject-and-exit", () => {
 			"bootstrap oauth osm.invalid https://docs",
 			ctx,
 		);
-		expect(out.call(null, ctx)).toContain("Focus mode (allowlist)");
+		expect(notifyText(ctx)).toContain("Focus mode (allowlist)");
 		// Refusal must not be followed by the flip notify.
 		expect(ctx.ui.notify).toHaveBeenCalledTimes(1);
 		expect(sendUserMessage).not.toHaveBeenCalled();

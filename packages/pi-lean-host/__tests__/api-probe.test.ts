@@ -406,7 +406,7 @@ describe("probe version walk (backward recovery)", () => {
 		}
 	});
 
-	it("bare host 404: no probing, walk-skip note (regression of removed forward-guess)", async () => {
+	it("bare host 404: no probing, walk-skip note", async () => {
 		const urls: string[] = [];
 		const { server, base } = await startProbeServer((req, res) => {
 			urls.push(req.url ?? "");
@@ -640,7 +640,7 @@ describe("probe redirect handling (live localhost)", () => {
 			}
 		});
 
-		it("an expired token is not injected; the note nudges --refresh", async () => {
+		it("an expired token is not injected; the note nudges refresh", async () => {
 			const cleanupStore = stageStoreDir(
 				"host-probe-token-exp-",
 				setOAuthDir,
@@ -678,7 +678,7 @@ describe("probe redirect handling (live localhost)", () => {
 				// A stale token is not sent (a 401 from it would mislead the author).
 				expect(sawAuthHeader).toBe(false);
 				expect(result.note ?? "").toContain(
-					'token for "example.com" is expired; run /api oauth example.com --refresh',
+					'token for "example.com" is expired; run /api oauth refresh example.com',
 				);
 			} finally {
 				closeProbeServer(server);
@@ -888,7 +888,7 @@ describe("probe redirect handling (live localhost)", () => {
 				);
 				expect(tokenPosts).toBe(0);
 				expect(result.ok).toBe(true);
-				expect(result.note ?? "").toContain("client-secret");
+				expect(result.note ?? "").toContain("client secret");
 			} finally {
 				closeProbeServer(server);
 				cleanupStore();
@@ -1550,11 +1550,10 @@ describe("api-probe headerPrefixes without secretRefs", () => {
 	});
 });
 
-// listStyle era: probe has no guide schema to declare listStyle
-// against, so non-scalar params are a loud error — never the silent
-// String(v) wire form (String(["a","b"]) → "a,b" was accidentally
-// comma-correct but misdescribes repeat/bracket APIs). The throw happens in
-// buildUrl BEFORE any fetch, so no network is touched.
+// Probe has no guide schema to declare listStyle, so non-scalar params are a
+// loud error — never silently stringified (String(["a","b"]) → "a,b" would
+// misdescribe repeat/bracket APIs). The throw happens in buildUrl BEFORE any
+// fetch, so no network is touched.
 describe("probe loud non-scalar param rejection", () => {
 	it("an array param value rejects with a prescriptive error", async () => {
 		await expect(

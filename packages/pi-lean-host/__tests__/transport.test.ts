@@ -729,7 +729,7 @@ describe("grant-based caching", () => {
 });
 
 // ═══════════════════════════════════════════════════════════════
-// fetchUrl — fallbackCharset + guardRedirects (moved from helpers.test.ts)
+// fetchUrl — fallbackCharset + guardRedirects
 // ═══════════════════════════════════════════════════════════════
 
 interface CharsetTestCtx {

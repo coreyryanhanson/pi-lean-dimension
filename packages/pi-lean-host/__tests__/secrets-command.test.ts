@@ -8,7 +8,7 @@ import { mkdtempSync, rmSync, mkdirSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { mockCtx, notifyText } from "./test-utils.js";
-import { handleSecretsSubcommand } from "../core/secrets-command.js";
+import { runApiForTest } from "./api-command-adapter.js";
 import {
 	listDomains,
 	listNames,
@@ -16,7 +16,11 @@ import {
 	writeSecret,
 	setSecretsDir,
 } from "../core/secrets-store.js";
-import { setUserGuidesDir, invalidateCache } from "../core/guide-store.js";
+import {
+	getUserGuidesDir,
+	setUserGuidesDir,
+	invalidateCache,
+} from "../core/guide-store.js";
 
 let dir: string;
 
@@ -30,13 +34,13 @@ afterEach(() => {
 });
 
 describe("/api secrets — list", () => {
-	it("reports (no secrets stored) with a --help hint when empty (instructions moved to --help)", async () => {
+	it("reports (no secrets stored) with a --help pointer when empty", async () => {
 		const ctx = mockCtx();
-		await handleSecretsSubcommand("", ctx);
+		await runApiForTest("secrets", ctx);
 		const text = notifyText(ctx);
 		expect(text).toContain("(no secrets stored)");
 		expect(text).toContain("--help");
-		// The full instructions block no longer clutters the bare list.
+		// The store details stay out of the bare list.
 		expect(text).not.toContain("/<domain>.json");
 	});
 
@@ -45,7 +49,7 @@ describe("/api secrets — list", () => {
 		writeSecret("d.example", "other", "another-secret");
 
 		const ctx = mockCtx();
-		await handleSecretsSubcommand("", ctx);
+		await runApiForTest("secrets", ctx);
 		const text = notifyText(ctx);
 		expect(text).toContain("d.example");
 		expect(text).toContain("api_key");
@@ -56,27 +60,37 @@ describe("/api secrets — list", () => {
 });
 
 describe("/api secrets --help", () => {
-	it("prints usage + full file-write instructions", async () => {
+	it("routes --help to the spec help page without prompting or writing", async () => {
 		const ctx = mockCtx();
-		await handleSecretsSubcommand("--help", ctx);
+		await runApiForTest("secrets --help", ctx);
 		const text = notifyText(ctx);
-		expect(text).toContain("Usage: /api secrets");
-		expect(text).toContain("/<domain>.json");
+		expect(ctx.ui.notify).toHaveBeenCalledWith(expect.any(String), "info");
+		expect(text).toContain("/api secrets");
+		expect(text).toContain("pi-lean-host/secrets/<domain>.json");
+		expect(ctx.ui.input).not.toHaveBeenCalled();
+		expect(listDomains()).toEqual([]);
 	});
 
-	it("accepts the bare 'help' alias", async () => {
+	it("treats bare help as a domain payload", async () => {
+		const ctx = mockCtx({ hasUI: false });
+		await runApiForTest("secrets help", ctx);
+		expect(notifyText(ctx)).toContain("Stored secrets for 'help'");
+	});
+
+	it("treats help in the name slot as a secret name", async () => {
 		const ctx = mockCtx();
-		await handleSecretsSubcommand("help", ctx);
-		expect(notifyText(ctx)).toContain("Usage: /api secrets");
+		ctx.ui.input.mockResolvedValueOnce("value-for-help");
+		await runApiForTest("secrets d.example help", ctx);
+		expect(readSecret("d.example", "help")).toBe("value-for-help");
 	});
 });
 
-describe("/api secrets <domain> <name> — manual entry", () => {
+describe("/api secrets <domain> <secret> — manual entry", () => {
 	it("prompts for a value and stores it; never emits the value", async () => {
 		const ctx = mockCtx();
 		ctx.ui.input.mockResolvedValueOnce("demo-key-abc");
 
-		await handleSecretsSubcommand("d.example api_key", ctx);
+		await runApiForTest("secrets d.example api_key", ctx);
 
 		const promptTitle = ctx.ui.input.mock.calls[0]?.[0] as string;
 		expect(promptTitle).toContain("d.example");
@@ -89,21 +103,21 @@ describe("/api secrets <domain> <name> — manual entry", () => {
 	it("aborts on cancel (undefined) without writing", async () => {
 		const ctx = mockCtx();
 		ctx.ui.input.mockResolvedValueOnce(undefined);
-		await handleSecretsSubcommand("d.example k", ctx);
+		await runApiForTest("secrets d.example k", ctx);
 		expect(listNames("d.example")).toEqual([]);
 	});
 
 	it("aborts on empty value without writing", async () => {
 		const ctx = mockCtx();
 		ctx.ui.input.mockResolvedValueOnce("   ");
-		await handleSecretsSubcommand("d.example k", ctx);
+		await runApiForTest("secrets d.example k", ctx);
 		expect(notifyText(ctx)).toContain("Aborted");
 		expect(listNames("d.example")).toEqual([]);
 	});
 
 	it("headless — prints file-write instructions, does not prompt or hang", async () => {
 		const ctx = mockCtx({ hasUI: false });
-		await handleSecretsSubcommand("d.example k", ctx);
+		await runApiForTest("secrets d.example k", ctx);
 		expect(ctx.ui.input).not.toHaveBeenCalled();
 		expect(notifyText(ctx)).toContain("d.example.json");
 	});
@@ -116,7 +130,7 @@ describe("/api secrets <domain> — assisted entry", () => {
 			.mockResolvedValueOnce("api_key")
 			.mockResolvedValueOnce("demo-key-xyz");
 
-		await handleSecretsSubcommand("d.example", ctx);
+		await runApiForTest("secrets d.example", ctx);
 
 		expect(readSecret("d.example", "api_key")).toBe("demo-key-xyz");
 		const text = notifyText(ctx);
@@ -124,11 +138,22 @@ describe("/api secrets <domain> — assisted entry", () => {
 		expect(text).not.toContain("demo-key-xyz");
 	});
 
+	it("rejects a reserved /api word as a free-form secret name before value entry", async () => {
+		const ctx = mockCtx();
+		ctx.ui.input.mockResolvedValueOnce("status");
+
+		await runApiForTest("secrets d.example", ctx);
+
+		expect(ctx.ui.input).toHaveBeenCalledTimes(1);
+		expect(notifyText(ctx)).toContain("reserved by the /api command grammar");
+		expect(listNames("d.example")).toEqual([]);
+	});
+
 	it("headless — shows stored names + instructions, never prompts", async () => {
 		writeSecret("d.example", "k", "secret-42");
 
 		const ctx = mockCtx({ hasUI: false });
-		await handleSecretsSubcommand("d.example", ctx);
+		await runApiForTest("secrets d.example", ctx);
 		expect(ctx.ui.input).not.toHaveBeenCalled();
 		const text = notifyText(ctx);
 		expect(text).toContain("k");
@@ -136,6 +161,7 @@ describe("/api secrets <domain> — assisted entry", () => {
 	});
 
 	it("guide-aware: single declared secret name prompts its value directly", async () => {
+		const savedGuidesDir = getUserGuidesDir();
 		const guidesDir = mkdtempSync(join(tmpdir(), "secrets-cmd-guides-"));
 		try {
 			mkdirSync(join(guidesDir, "d-example"), { recursive: true });
@@ -164,7 +190,7 @@ body
 
 			const ctx = mockCtx();
 			ctx.ui.input.mockResolvedValueOnce("demo-key-abc");
-			await handleSecretsSubcommand("d.example", ctx);
+			await runApiForTest("secrets d.example", ctx);
 
 			// Single declared name → exactly ONE prompt, for the value.
 			expect(ctx.ui.input).toHaveBeenCalledTimes(1);
@@ -176,11 +202,14 @@ body
 			expect(text).toContain("Declared (guide): api_key");
 			expect(text).not.toContain("demo-key-abc");
 		} finally {
+			setUserGuidesDir(savedGuidesDir);
+			invalidateCache();
 			rmSync(guidesDir, { recursive: true, force: true });
 		}
 	});
 
-	it("guide-declared headerPrefixes → prompt hints the raw token", async () => {
+	it("guide-declared ref prefix → prompt hints the raw token", async () => {
+		const savedGuidesDir = getUserGuidesDir();
 		const guidesDir = mkdtempSync(join(tmpdir(), "secrets-cmd-prefix-guides-"));
 		try {
 			mkdirSync(join(guidesDir, "d-example"), { recursive: true });
@@ -210,7 +239,7 @@ body
 
 			const ctx = mockCtx();
 			ctx.ui.input.mockResolvedValueOnce("ghp_rawtoken");
-			await handleSecretsSubcommand("d.example", ctx);
+			await runApiForTest("secrets d.example", ctx);
 
 			expect(ctx.ui.input).toHaveBeenCalledTimes(1);
 			const prompt = ctx.ui.input.mock.calls[0]?.[0] as string;
@@ -218,17 +247,19 @@ body
 			expect(prompt).toContain("Bearer ");
 			expect(readSecret("d.example", "api_key")).toBe("ghp_rawtoken");
 		} finally {
+			setUserGuidesDir(savedGuidesDir);
+			invalidateCache();
 			rmSync(guidesDir, { recursive: true, force: true });
 		}
 	});
 });
 
-describe("/api secrets <domain> <name> --delete", () => {
+describe("/api secrets <domain> <secret> --delete", () => {
 	it("deletes a single secret without confirmation; value never resurfaces", async () => {
 		writeSecret("d.example", "k", "secret-42");
 
 		const ctx = mockCtx();
-		await handleSecretsSubcommand("d.example k --delete", ctx);
+		await runApiForTest("secrets d.example k --delete", ctx);
 
 		expect(ctx.ui.confirm).not.toHaveBeenCalled();
 		expect(readSecret("d.example", "k")).toBeNull();
@@ -241,21 +272,21 @@ describe("/api secrets <domain> <name> --delete", () => {
 		writeSecret("d.example", "keep", "1");
 
 		const ctx = mockCtx();
-		await handleSecretsSubcommand("d.example nope --delete", ctx);
+		await runApiForTest("secrets d.example nope --delete", ctx);
 		expect(readSecret("d.example", "keep")).toBe("1");
 		expect(notifyText(ctx)).toContain("No secret 'nope'");
 	});
 
 	it("prunes the domain file after deleting the last secret", async () => {
 		writeSecret("d.example", "k", "1");
-		await handleSecretsSubcommand("d.example k --delete", mockCtx());
+		await runApiForTest("secrets d.example k --delete", mockCtx());
 		expect(listDomains()).toEqual([]);
 	});
 
 	it("headless works without prompting or hanging", async () => {
 		writeSecret("d.example", "k", "1");
 		const ctx = mockCtx({ hasUI: false });
-		await handleSecretsSubcommand("d.example k --delete", ctx);
+		await runApiForTest("secrets d.example k --delete", ctx);
 		expect(ctx.ui.input).not.toHaveBeenCalled();
 		expect(ctx.ui.confirm).not.toHaveBeenCalled();
 		expect(readSecret("d.example", "k")).toBeNull();
@@ -268,7 +299,7 @@ describe("/api secrets <domain> --delete", () => {
 		writeSecret("d.example", "b", "2");
 
 		const ctx = mockCtx();
-		await handleSecretsSubcommand("d.example --delete", ctx);
+		await runApiForTest("secrets d.example --delete", ctx);
 
 		expect(ctx.ui.confirm).toHaveBeenCalledTimes(1);
 		expect(readSecret("d.example", "a")).toBeNull();
@@ -282,7 +313,7 @@ describe("/api secrets <domain> --delete", () => {
 			ui: { confirm: vi.fn(async () => false), notify: vi.fn() },
 		});
 
-		await handleSecretsSubcommand("d.example --delete", ctx);
+		await runApiForTest("secrets d.example --delete", ctx);
 		expect(readSecret("d.example", "a")).toBe("1");
 		expect(notifyText(ctx)).toContain("Cancelled");
 	});
@@ -290,14 +321,14 @@ describe("/api secrets <domain> --delete", () => {
 	it("headless deletes all without prompting or hanging", async () => {
 		writeSecret("d.example", "a", "1");
 		const ctx = mockCtx({ hasUI: false });
-		await handleSecretsSubcommand("d.example --delete", ctx);
+		await runApiForTest("secrets d.example --delete", ctx);
 		expect(ctx.ui.confirm).not.toHaveBeenCalled();
 		expect(readSecret("d.example", "a")).toBeNull();
 	});
 
 	it("reports when a domain has no secrets", async () => {
 		const ctx = mockCtx();
-		await handleSecretsSubcommand("empty.example --delete", ctx);
+		await runApiForTest("secrets empty.example --delete", ctx);
 		expect(notifyText(ctx)).toContain("No secrets stored");
 	});
 });
@@ -305,13 +336,7 @@ describe("/api secrets <domain> --delete", () => {
 describe("/api secrets --delete misuse", () => {
 	it("bare --delete without a domain is a usage warning", async () => {
 		const ctx = mockCtx();
-		await handleSecretsSubcommand("--delete", ctx);
+		await runApiForTest("secrets --delete", ctx);
 		expect(notifyText(ctx)).toContain("Usage");
-	});
-
-	it("--help wins over --delete", async () => {
-		const ctx = mockCtx();
-		await handleSecretsSubcommand("--delete --help", ctx);
-		expect(notifyText(ctx)).toContain("Usage: /api secrets");
 	});
 });

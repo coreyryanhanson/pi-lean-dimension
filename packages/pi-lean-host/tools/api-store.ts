@@ -2,7 +2,7 @@
  * api-store tool definition.
  *
  * Read-only, learn-gated inspection of BOTH credential stores in one call —
- * the agent-facing view of `/api secrets` + `/api oauth --status`. The
+ * the agent-facing view of `/api secrets` + `/api oauth status`. The
  * authoring question is never "show me tokens" in isolation; it is what
  * credentials exist for a domain, what's declared vs provisioned vs minted,
  * what's expired, and what needs minting next.
@@ -38,7 +38,7 @@ import { listDomains, listNames } from "../core/secrets-store.js";
 import { listSlots, listTokenDomains, slotKey } from "../core/oauth-store.js";
 import { findGuidesByDomain, loadAllGuides } from "../core/guide-store.js";
 import {
-	declaredSecretRefNames,
+	declaredSecretNamesForDomain,
 	grantedScopes,
 	hostnameOf,
 	resolveProvisionedParentDomain,
@@ -136,11 +136,7 @@ function grantedLine(scope: string | undefined, requested: string[]): string {
 export function collectDomainReport(domain: string): DomainReport {
 	const provisioned = listNames(domain);
 	const matches = findGuidesByDomain(domain);
-
-	const declared = new Set<string>();
-	for (const { guide } of matches)
-		for (const name of declaredSecretRefNames(guide)) declared.add(name);
-	const declaredList = [...declared];
+	const declaredList = declaredSecretNamesForDomain(domain);
 
 	const slots = listSlots(domain).map((s) => slotMeta(s));
 	const claimed = new Set(slots.map((s) => s.slot));
@@ -192,8 +188,8 @@ function slotMeta(s: {
 function requestedScopesFor(grant: string, tokenUrl: string): string[] {
 	// Declared-scope fallback is domain-agnostic: the same (grant, tokenUrl)
 	// identifies the guide's oauth2 block regardless of routing domain, so
-	// scan every loaded guide — including ones whose domain has no minted
-	// tokens yet (those were invisible to the old token-domain-derived scan).
+	// scan every loaded guide — including domains that have no minted tokens
+	// yet.
 	for (const guide of Object.values(loadAllGuides().guides)) {
 		if (guide.auth.kind !== "oauth2") continue;
 		if (

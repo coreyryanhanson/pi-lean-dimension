@@ -41,7 +41,7 @@ import {
 } from "../core/guide-store.js";
 import { setSecretsDir, writeSecret } from "../core/secrets-store.js";
 import { setOAuthDir, writeToken } from "../core/oauth-store.js";
-import { handleVerifySubcommand } from "../core/verify-command.js";
+import { runApiForTest } from "./api-command-adapter.js";
 import { TODAY } from "../core/parse-api-guide.js";
 import { resetDisabledHelpers } from "../core/local-helpers.js";
 import { mockCtx, notifyText } from "./test-utils.js";
@@ -248,7 +248,7 @@ describe("/api verify — threshold + stamp", () => {
 	it("always fetches fresh — verify is never served from cache", async () => {
 		setupGuide(recipe([opBlock(OP_HEALTH), opBlock(OP_LIST)].join("\n")));
 		const ctx = mockCtx();
-		await handleVerifySubcommand("verify.test", ctx);
+		await runApiForTest("verify verify.test", ctx);
 
 		expect(notifyText(ctx)).toContain("stamped verified");
 		const calls = vi.mocked(fetchUrl).mock.calls;
@@ -265,7 +265,7 @@ describe("/api verify — threshold + stamp", () => {
 	it("stamps verified: today on all-pass and invalidates the cache", async () => {
 		setupGuide(recipe([opBlock(OP_HEALTH), opBlock(OP_LIST)].join("\n")));
 		const ctx = mockCtx();
-		await handleVerifySubcommand("verify.test", ctx);
+		await runApiForTest("verify verify.test", ctx);
 
 		const text = notifyText(ctx);
 		expect(text).toContain(
@@ -290,7 +290,7 @@ describe("/api verify — threshold + stamp", () => {
 				custom: vi.fn(async () => "verify-b"),
 			},
 		});
-		await handleVerifySubcommand("verify.test", ctx);
+		await runApiForTest("verify verify.test", ctx);
 
 		const text = notifyText(ctx);
 		expect(text).toContain(
@@ -306,7 +306,7 @@ describe("/api verify — threshold + stamp", () => {
 		setupGuide(recipe([opBlock(OP_HEALTH), opBlock(OP_BROKEN)].join("\n")));
 		const before = readGuide();
 		const ctx = mockCtx();
-		await handleVerifySubcommand("verify.test", ctx);
+		await runApiForTest("verify verify.test", ctx);
 
 		const text = notifyText(ctx);
 		expect(text).toContain("❌ NOT stamped");
@@ -321,7 +321,7 @@ describe("/api verify — threshold + stamp", () => {
 		setupGuide(recipe([opBlock(brokenA), opBlock(brokenB)].join("\n")));
 		const before = readGuide();
 		const ctx = mockCtx();
-		await handleVerifySubcommand("verify.test", ctx);
+		await runApiForTest("verify verify.test", ctx);
 
 		const text = notifyText(ctx);
 		expect(text).toContain("❌ NOT stamped — 2 op(s) failed");
@@ -334,7 +334,7 @@ describe("/api verify — threshold + stamp", () => {
 		);
 		const before = readGuide();
 		const ctx = mockCtx();
-		await handleVerifySubcommand("verify.test", ctx);
+		await runApiForTest("verify verify.test", ctx);
 
 		const text = notifyText(ctx);
 		expect(text).toContain("⚠ NOT stamped — all ops skipped");
@@ -365,7 +365,7 @@ describe("/api verify — auth precheck", () => {
 		setupGuide(recipe(opBlock(OP_HEALTH), authBlock));
 		const before = readGuide();
 		const ctx = mockCtx();
-		await handleVerifySubcommand("verify.test", ctx);
+		await runApiForTest("verify verify.test", ctx);
 
 		const text = notifyText(ctx);
 		expect(text).toContain("requires a secret not yet provisioned: apiKey");
@@ -405,7 +405,7 @@ describe("/api verify — oauth2 auth precheck", () => {
 		);
 		const before = readGuide();
 		const ctx = mockCtx();
-		await handleVerifySubcommand("verify.test", ctx);
+		await runApiForTest("verify verify.test", ctx);
 
 		const text = notifyText(ctx);
 		expect(text).toContain("no usable OAuth2 token");
@@ -430,10 +430,49 @@ describe("/api verify — oauth2 auth precheck", () => {
 			},
 		);
 		const ctx = mockCtx();
-		await handleVerifySubcommand("verify.test", ctx);
+		await runApiForTest("verify verify.test", ctx);
 
 		const text = notifyText(ctx);
 		expect(text).toContain("✅ All runnable ops passed");
+	});
+
+	it("fails once on a refreshable but revoked auth-code token across multiple ops", async () => {
+		setupGuide(
+			recipe(
+				[opBlock(OP_HEALTH), opBlock(OP_SEARCH_DEFAULT)].join("\n"),
+				oauthAuthBlock("authorization_code"),
+			),
+		);
+		writeSecret("verify.test", "client", "MY_CLIENT");
+		writeToken(
+			"verify.test",
+			"authorization_code",
+			"https://verify.test/oauth/token",
+			{
+				accessToken: "EXPIRED",
+				expiresAt: Date.now() - 1000,
+				refreshToken: "REVOKED",
+			},
+		);
+		const fetchMock = vi.fn(
+			async () =>
+				new Response("{}", {
+					status: 500,
+					headers: { "content-type": "application/json" },
+				}),
+		);
+		vi.stubGlobal("fetch", fetchMock);
+		try {
+			const ctx = mockCtx();
+			await runApiForTest("verify verify.test", ctx);
+			const text = notifyText(ctx);
+			expect(text.match(/No usable OAuth2 token/g)).toHaveLength(1);
+			expect(fetchMock).toHaveBeenCalledTimes(1);
+			expect(vi.mocked(fetchUrl)).not.toHaveBeenCalled();
+			expect(text).toContain("NOT stamped");
+		} finally {
+			vi.unstubAllGlobals();
+		}
 	});
 
 	it("fail-fasts on a client_credentials guide with no client secret", async () => {
@@ -442,7 +481,7 @@ describe("/api verify — oauth2 auth precheck", () => {
 		);
 		const before = readGuide();
 		const ctx = mockCtx();
-		await handleVerifySubcommand("verify.test", ctx);
+		await runApiForTest("verify verify.test", ctx);
 
 		const text = notifyText(ctx);
 		expect(text).toContain("no usable OAuth2 token");
@@ -472,7 +511,7 @@ describe("/api verify — oauth2 auth precheck", () => {
 		);
 		try {
 			const ctx = mockCtx();
-			await handleVerifySubcommand("verify.test", ctx);
+			await runApiForTest("verify verify.test", ctx);
 			const text = notifyText(ctx);
 			expect(text).toContain("✅ All runnable ops passed");
 		} finally {
@@ -489,7 +528,7 @@ describe("/api verify — param precheck + verify.json", () => {
 	it("skips an op with unsatisfiable params but still stamps when others pass", async () => {
 		setupGuide(recipe([opBlock(OP_GET), opBlock(OP_HEALTH)].join("\n")));
 		const ctx = mockCtx();
-		await handleVerifySubcommand("verify.test", ctx);
+		await runApiForTest("verify verify.test", ctx);
 
 		const text = notifyText(ctx);
 		expect(text).toContain(
@@ -504,7 +543,7 @@ describe("/api verify — param precheck + verify.json", () => {
 			verifyJson: JSON.stringify({ get: { id: "42" } }),
 		});
 		const ctx = mockCtx();
-		await handleVerifySubcommand("verify.test", ctx);
+		await runApiForTest("verify verify.test", ctx);
 
 		const text = notifyText(ctx);
 		expect(text).toContain("✓ get — /thing/{id} (restGet)");
@@ -517,7 +556,7 @@ describe("/api verify — param precheck + verify.json", () => {
 			verifyJson: JSON.stringify({ search: { q: "y" } }),
 		});
 		const ctx = mockCtx();
-		await handleVerifySubcommand("verify.test", ctx);
+		await runApiForTest("verify verify.test", ctx);
 
 		const text = notifyText(ctx);
 		expect(text).toContain("✅ All runnable ops passed");
@@ -528,7 +567,7 @@ describe("/api verify — param precheck + verify.json", () => {
 	it("reports a malformed verify.json as a load error and skips (no crash)", async () => {
 		setupGuide(recipe(opBlock(OP_GET)), { verifyJson: "{ not json" });
 		const ctx = mockCtx();
-		await handleVerifySubcommand("verify.test", ctx);
+		await runApiForTest("verify verify.test", ctx);
 
 		const text = notifyText(ctx);
 		expect(text).toContain("verify.json for 'verify' is malformed");
@@ -540,7 +579,7 @@ describe("/api verify — param precheck + verify.json", () => {
 			verifyJson: JSON.stringify({ query: { foo: "bar" } }),
 		});
 		const ctx = mockCtx();
-		await handleVerifySubcommand("verify.test", ctx);
+		await runApiForTest("verify verify.test", ctx);
 
 		const text = notifyText(ctx);
 		expect(text).toContain("✓ query — /query (restGet)");
@@ -559,7 +598,7 @@ describe("/api verify — sentinel strip", () => {
 			verifyJson: JSON.stringify({ get: { id: "__FILL_ME__" } }),
 		});
 		const ctx = mockCtx();
-		await handleVerifySubcommand("verify.test", ctx);
+		await runApiForTest("verify verify.test", ctx);
 
 		const text = notifyText(ctx);
 		expect(text).toContain(
@@ -577,7 +616,7 @@ describe("/api verify — sentinel strip", () => {
 			}),
 		});
 		const ctx = mockCtx();
-		await handleVerifySubcommand("verify.test", ctx);
+		await runApiForTest("verify verify.test", ctx);
 
 		const text = notifyText(ctx);
 		expect(text).toContain("✓ group — /group (restGet)");
@@ -592,7 +631,7 @@ describe("/api verify — sentinel strip", () => {
 			}),
 		});
 		const ctx = mockCtx();
-		await handleVerifySubcommand("verify.test", ctx);
+		await runApiForTest("verify verify.test", ctx);
 
 		const text = notifyText(ctx);
 		expect(text).toContain("✓ query — /query (restGet)");
@@ -609,7 +648,7 @@ describe("/api verify — requiresAnyOf", () => {
 	it("skips a required-no-default op when no sidecar value exists", async () => {
 		setupGuide(recipe(opBlock(OP_SEARCH_REQUIRED)));
 		const ctx = mockCtx();
-		await handleVerifySubcommand("verify.test", ctx);
+		await runApiForTest("verify verify.test", ctx);
 
 		const text = notifyText(ctx);
 		expect(text).toContain(
@@ -622,7 +661,7 @@ describe("/api verify — requiresAnyOf", () => {
 	it("skips a requiresAnyOf op when no member is supplied, naming the group", async () => {
 		setupGuide(recipe(opBlock(OP_GROUP)));
 		const ctx = mockCtx();
-		await handleVerifySubcommand("verify.test", ctx);
+		await runApiForTest("verify verify.test", ctx);
 
 		const text = notifyText(ctx);
 		expect(text).toContain(
@@ -638,7 +677,7 @@ describe("/api verify — requiresAnyOf", () => {
 			}),
 		});
 		const ctx = mockCtx();
-		await handleVerifySubcommand("verify.test", ctx);
+		await runApiForTest("verify verify.test", ctx);
 
 		const text = notifyText(ctx);
 		expect(text).toContain("✓ group (id) — /group (restGet)");
@@ -682,7 +721,7 @@ describe("/api verify — requiresAnyOf", () => {
 			};
 		});
 		const ctx = mockCtx();
-		await handleVerifySubcommand("verify.test", ctx);
+		await runApiForTest("verify verify.test", ctx);
 
 		const text = notifyText(ctx);
 		expect(text).toContain("✓ group (id) — /group (restGet)");
@@ -692,12 +731,12 @@ describe("/api verify — requiresAnyOf", () => {
 		expect(readGuide()).toBe(before);
 	});
 
-	it("single supplied member → one run, no member tag (today's behavior)", async () => {
+	it("single supplied member → one run, no member tag", async () => {
 		setupGuide(recipe(opBlock(OP_GROUP)), {
 			verifyJson: JSON.stringify({ group: { id: "1" } }),
 		});
 		const ctx = mockCtx();
-		await handleVerifySubcommand("verify.test", ctx);
+		await runApiForTest("verify verify.test", ctx);
 
 		const text = notifyText(ctx);
 		expect(text).toContain("✓ group — /group (restGet)");
@@ -729,7 +768,7 @@ describe("/api verify — requiresAnyOf", () => {
 			helper: { content: FIXTURE_CALL_ERROR },
 		});
 		const ctx = mockCtx();
-		await handleVerifySubcommand("verify.test", ctx);
+		await runApiForTest("verify verify.test", ctx);
 
 		const text = notifyText(ctx);
 		expect(text).toContain(
@@ -752,7 +791,7 @@ describe("/api verify — helper-disabled + transform", () => {
 			helper: { content: FIXTURE_CALL_ERROR },
 		});
 		const ctx = mockCtx();
-		await handleVerifySubcommand("verify.test", ctx);
+		await runApiForTest("verify verify.test", ctx);
 
 		const text = notifyText(ctx);
 		expect(text).toContain(
@@ -767,7 +806,7 @@ describe("/api verify — helper-disabled + transform", () => {
 			helper: { content: FIXTURE_TRANSFORM_THROWS },
 		});
 		const ctx = mockCtx();
-		await handleVerifySubcommand("verify.test", ctx);
+		await runApiForTest("verify verify.test", ctx);
 
 		const text = notifyText(ctx);
 		expect(text).toContain(
@@ -801,7 +840,7 @@ describe("/api verify — secretPathRefs carve-out", () => {
 	it("a path-token op runs with NO verify.json entry for the token", async () => {
 		setupGuide(recipe(opBlock(OP_WHOAMI), pathAuthBlock(true)));
 		const ctx = mockCtx();
-		await handleVerifySubcommand("verify.test", ctx);
+		await runApiForTest("verify verify.test", ctx);
 
 		const text = notifyText(ctx);
 		expect(text).toContain("✓ whoami — /auth{token}/get (restGet)");
@@ -821,7 +860,7 @@ describe("/api verify — secretPathRefs carve-out", () => {
 			recipe(`${opBlock(OP_WHOAMI)}\n${opBlock(OP_GET)}`, pathAuthBlock(true)),
 		);
 		const ctx = mockCtx();
-		await handleVerifySubcommand("verify.test", ctx);
+		await runApiForTest("verify verify.test", ctx);
 
 		const text = notifyText(ctx);
 		expect(text).toContain("skipped: requires agent-supplied params (id)");
@@ -835,7 +874,7 @@ describe("/api verify — secretPathRefs carve-out", () => {
 		setupGuide(recipe(opBlock(OP_WHOAMI), pathAuthBlock(false)));
 		const before = readGuide();
 		const ctx = mockCtx();
-		await handleVerifySubcommand("verify.test", ctx);
+		await runApiForTest("verify verify.test", ctx);
 
 		const text = notifyText(ctx);
 		expect(text).toContain("requires a secret not yet provisioned: path_key");
@@ -891,7 +930,7 @@ describe("/api verify — download budget probe", () => {
 			verifyJson: JSON.stringify({ filesDownload: { id: "abc" } }),
 		});
 		const ctx = mockCtx();
-		await handleVerifySubcommand("verify.test", ctx);
+		await runApiForTest("verify verify.test", ctx);
 
 		const text = notifyText(ctx);
 		expect(text).toContain("4,096 bytes (restGet)");
@@ -931,7 +970,7 @@ describe("/api verify — download budget probe", () => {
 			verifyJson: JSON.stringify({ filesDownload: { id: "abc" } }),
 		});
 		const ctx = mockCtx();
-		await handleVerifySubcommand("verify.test", ctx);
+		await runApiForTest("verify verify.test", ctx);
 		expect(notifyText(ctx)).toContain("≥ 1,048,576 bytes (probe budget)");
 		expect(notifyText(ctx)).toContain("stamped verified");
 	});
@@ -950,7 +989,7 @@ describe("/api verify — download budget probe", () => {
 			verifyJson: JSON.stringify({ filesDownload: { id: "abc" } }),
 		});
 		const ctx = mockCtx();
-		await handleVerifySubcommand("verify.test", ctx);
+		await runApiForTest("verify verify.test", ctx);
 
 		const text = notifyText(ctx);
 		expect(text).toContain("0-byte 2xx body (empty download)");
@@ -965,7 +1004,43 @@ describe("/api verify — download budget probe", () => {
 			verifyJson: JSON.stringify({ filesDownload: { id: "abc" } }),
 		});
 		const ctx = mockCtx();
-		await handleVerifySubcommand("verify.test", ctx);
+		await runApiForTest("verify verify.test", ctx);
 		expect(notifyText(ctx)).toContain("stamped verified");
+	});
+});
+
+// ═══════════════════════════════════════════════════════════════════
+// Spec routing outcomes
+// ═══════════════════════════════════════════════════════════════════
+
+describe("/api verify — guide selector outcomes", () => {
+	it("routes --guide= through the selector path for multi-guide domains", async () => {
+		setupGuideIn("verify-a", recipe(opBlock(OP_HEALTH), undefined, "Verify A"));
+		setupGuideIn("verify-b", recipe(opBlock(OP_LIST), undefined, "Verify B"));
+		const beforeA = readGuideIn("verify-a");
+		const ctx = mockCtx();
+		await runApiForTest('verify verify.test "--guide=Verify B"', ctx);
+
+		expect(notifyText(ctx)).toContain(
+			`✅ All runnable ops passed — stamped verified: ${TODAY()}`,
+		);
+		expect(readGuideIn("verify-b")).toContain(`verified: ${TODAY()}`);
+		expect(readGuideIn("verify-a")).toBe(beforeA);
+	});
+
+	it("exempts reserved words used as --guide= flag values and targets named guides", async () => {
+		for (const word of ["help", "status"]) {
+			setupGuideIn(word, recipe(opBlock(OP_HEALTH), undefined, word));
+		}
+		setupGuideIn("other", recipe(opBlock(OP_LIST), undefined, "Other"));
+
+		for (const word of ["help", "status"]) {
+			const ctx = mockCtx();
+			await runApiForTest(`verify verify.test --guide=${word}`, ctx);
+
+			expect(notifyText(ctx)).toContain("stamped verified");
+			expect(readGuideIn(word)).toContain(`verified: ${TODAY()}`);
+		}
+		expect(readGuideIn("other")).not.toContain(`verified: ${TODAY()}`);
 	});
 });

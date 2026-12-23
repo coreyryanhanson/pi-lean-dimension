@@ -18,16 +18,14 @@
  * Caching is per-URL, module-level (in-memory map). The cache is
  * transparent to callers; each URL is cached independently.
  *
- * Deliberately ignored cache directives (recorded so they aren't
- * re-investigated):
+ * Deliberately ignored cache directives:
  *  - `Vary` — known limitation: the cache keys on URL + Accept + charset
- *    only; pre-existing, not widened into a fix here.
+ *    only.
  *  - `s-maxage` — correctly ignored (private cache, RFC 7234 §1.3).
  *  - `must-revalidate` / `stale-while-revalidate` / `stale-if-error` —
  *    trivially satisfied: nothing is ever served stale.
- *  - `Age` / `Date` skew — a granted entry is served for its full `max-age`
- *    from store time even if `Age` says it arrived stale; pre-existing,
- *    unchanged in severity.
+ *  - `Age` / `Date` skew — known limitation: a granted entry is served for
+ *    its full `max-age` from store time even if `Age` says it arrived stale.
  *  - `Expires` — parsing deliberately not implemented (HTTP/1.0 legacy);
  *    under grant-based caching an Expires-only server is either
  *    revalidate-only (ETag present) or refetched every time (none).
@@ -102,7 +100,7 @@ export interface FetchOptions {
 	 * Sink-mode signal: a caller-supplied writable the response body is piped
 	 * into (download transfers — the executor layer opens the file and supplies
 	 * the writable; the transport never sees a path or owns a file). Absent
-	 * (collect mode, the default) = today's buffered behavior, byte for byte.
+	 * (collect mode, the default) buffers the body byte for byte.
 	 * In sink mode: the request rides the manual redirect loop (intermediate
 	 * hop bodies are drained), the cache arms are all skipped, the abort timer
 	 * covers time-to-headers only, and `body` is "" — nothing stream-like

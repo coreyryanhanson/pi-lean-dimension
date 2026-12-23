@@ -509,14 +509,9 @@ function buildUrl(
 }
 
 /**
- * Check auth.kind and branch accordingly.
- * v1 realizes `none` and `static-key` (header injection is resolved by
- * api-fetch and passed via opts.authHeaders — the store is not read here).
- *
- * This dispatch is a deliberate seam, not dead code: keeping the field +
- * dispatch now makes the future keyed-auth build additive (a new `kind`
- * behind this same `if`/`throw`) rather than a retrofit of every `restGet`/
- * `paginate` call site and the guide schema.
+ * Check auth.kind and accept the supported kinds. Header injection is
+ * resolved by api-fetch and passed via opts.authHeaders — the store is not
+ * read here. The exhaustive switch is a compile-time guard for new kinds.
  */
 function checkAuth(auth: ApiGuide["auth"]): void {
 	switch (auth.kind) {
@@ -578,10 +573,9 @@ function redactSurfacedUrl(
 	);
 }
 
-/** Named args for fetchWithOpts — replaced an 11-param positional tail
- *  (review nit #4). Optional fields carry `| undefined` so callers can pass
- *  through possibly-undefined values without spreads; falsy booleans are
- *  no-ops (truthiness-checked below). */
+/** Named args for fetchWithOpts. Optional fields carry `| undefined` so
+ *  callers can pass through possibly-undefined values without spreads;
+ *  falsy booleans are no-ops (truthiness-checked below). */
 interface FetchWithOptsArgs {
 	/** Expanded Accept header value. */
 	accept: string;

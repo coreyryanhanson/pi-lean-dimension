@@ -233,7 +233,7 @@ export async function confirmTokenUrl(
  * 1. `--code` → parse the pasted redirect URL / code and complete the
  *    pending flow (headless scripting; interactive users get an inline
  *    prompt instead).
- * 2. `--refresh` → force a refresh via the stored refresh token; falls back
+ * 2. `refresh` → force a refresh via the stored refresh token; falls back
  *    to a fresh authorize flow when there is no refresh token.
  * 3. Otherwise → print the authorize URL, persist the pending flow, and
  *    either prompt for the paste (`ctx.hasUI`) or throw
@@ -247,8 +247,8 @@ export async function mintAuthCodeToken(
 	ctx: ExtensionContext,
 	opts: AuthCodeMintOptions = {},
 ): Promise<OAuthToken> {
-	// The `--code` and start branches both end in a fresh stamp that clobbers
-	// the slot; `--refresh` is exempt (same-slot refresh, never a scope
+	// The code and start branches both end in a fresh stamp that clobbers
+	// the slot; refresh is exempt (same-slot refresh, never a scope
 	// change — and its fresh-flow fallback warns below).
 	const warnOverwrite = (): void => {
 		const warning = slotOverwriteWarning(auth, storeDomain);
@@ -344,7 +344,7 @@ async function startAuthCodeFlow(
 				// against this authorize URL stays valid. A different typed URI →
 				// restart the flow with it (fresh PKCE/state/authorize URL, wizard
 				// answers intact since the mint call never returned). Esc → the
-				// --code nudge, pending survives.
+				// code nudge, pending survives.
 				const recovery = await ctx.ui.input(
 					`Redirect URI — Enter to keep ${redirectUri} and try the paste again, or type a corrected URI (Esc to abort)`,
 					redirectUri,
@@ -366,7 +366,7 @@ async function startAuthCodeFlow(
 	}
 	throw new OAuthTokenMissingError(
 		`Awaiting the OAuth2 authorization result for '${storeDomain}'. ` +
-			`Open the URL above, authorize, then paste the redirect URL: /api oauth ${storeDomain} --code <redirect-url-or-code>.`,
+			`Open the URL above, authorize, then paste the redirect URL: /api oauth ${storeDomain} --code=<redirect-url-or-code>.`,
 	);
 }
 
@@ -383,8 +383,7 @@ async function completePastedCode(
 	if (!pending) {
 		throw new OAuthTokenMissingError(
 			`No pending OAuth2 authorization flow for '${storeDomain}'. ` +
-				`Run /api oauth ${storeDomain} (or /api oauth init ${storeDomain} guide-less) ` +
-				`first to get the authorize URL.`,
+				`Re-run the start command with the same flags minus --code to get an authorize URL.`,
 		);
 	}
 	const code = validatePasted(pasted, pending.state);

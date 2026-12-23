@@ -53,9 +53,8 @@ export type AuthKind = "none" | "static-key" | "oauth2";
 /**
  * A single secret reference — self-contained. Availability is a property of
  * THIS ref (default: required, fail-closed when absent), not a separate
- * roster. `prefix` folds the old top-level `headerPrefixes` inline. Shared by
- * `StaticKeyAuth` and `OAuth2Auth` with the SAME semantics (map key = request
- * header name).
+ * roster. `prefix` lives on the ref it applies to. Shared by `StaticKeyAuth`
+ * and `OAuth2Auth` with the SAME semantics (map key = request header name).
  */
 export interface SecretRef {
 	/** Store name (provisioned via /api secrets <domain>). */
@@ -330,8 +329,7 @@ export interface PaginationConfig {
 	 * as `serverTotal` in PaginateResult / the api-fetch footer. Guides whose
 	 * APIs expose a total opt in; guides that don't simply omit it. The first
 	 * page that resolves a number wins — earlier pages that miss don't lock it
-	 * unset, later pages can still supply it. Supersedes the old resumptionToken-only
-	 * `completeListSizePath` (removed pre-release, not aliased).
+	 * unset, later pages can still supply it.
 	 */
 	totalCountPath?: string;
 	/**
@@ -382,8 +380,8 @@ export interface QueryParamSpec {
 	/** Human-readable hint surfaced to the model via api-guide (format, semantics). */
 	description?: string;
 	/**
-	 * Multi-value serialization style. Absent = single-valued (today's
-	 * behavior; an array value is a runtime error). `comma` joins the array
+	 * Multi-value serialization style. Absent = single-valued (an array
+	 * value is a runtime error). `comma` joins the array
 	 * with `,` (one pair), `repeat` fans out one pair per element under the
 	 * declared name, `bracket` fans out with the wire key dressed `+ "[]"`
 	 * (`id[]=a&id[]=b`). Scalar values ignore it entirely. Parser-validated;

@@ -118,6 +118,14 @@ describe("secrets store — file backend", () => {
 		expect(() => writeSecret("d", "a/b", "v")).toThrow(/secret name/i);
 	});
 
+	it("rejects reserved /api words and flag-shaped secret names", () => {
+		expect(() => writeSecret("d", "status", "v")).toThrow(/reserved/i);
+		expect(() => writeSecret("d", "delete", "v")).toThrow(/reserved/i);
+		expect(() => writeSecret("d", "--help", "v")).toThrow(/reserved/i);
+		// Read/delete stay available so legacy hand-edited names remain removable.
+		expect(() => deleteSecret("d", "status")).not.toThrow();
+	});
+
 	describe("delete", () => {
 		it("deleteSecret removes a single key, keeps the rest", () => {
 			writeSecret("d", "a", "1");

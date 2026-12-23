@@ -1,7 +1,7 @@
 /**
  * oauth-mint tool — the human-in-the-loop mint of the agent-driven OAuth2
  * bootstrap. Mocked transport + mocked ctx.ui, mirroring
- * __tests__/oauth-command.test.ts idioms. Covers the locked test strategy:
+ * __tests__/oauth-command.test.ts idioms. Covers:
  *  - headless throw before any prompt;
  *  - store-name precheck fires BEFORE any prompt (confirm never called);
  *  - the endpoint confirm is the FIRST prompt on BOTH grant arms (cc: plain
@@ -9,8 +9,7 @@
  *    URI, with "Change redirect URI" dropping to an edit input that loops
  *    back — a typed override reaches the token exchange);
  *  - confirm (cc) / select-Esc / redirect-URI cancel / picker / paste cancel
- *    each throw the two-call `init … --code`
- *    escape-hatch hint built from the tool's own parameters;
+ *    throw the generic interactive-wizard hint; nothing is provisioned;
  *  - scopes picker grant flows into the token request; all-unchecked Done
  *    grants nothing;
  *  - success summary carries granted scopes + store domain and NO token
@@ -23,7 +22,7 @@ import { describe, it, expect, vi, beforeAll, afterAll } from "vitest";
 import { rmSync, mkdtempSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { oauthMintTool, escapeHatchCommand } from "../tools/oauth-mint.js";
+import { oauthMintTool } from "../tools/oauth-mint.js";
 import { REDIRECT_URI } from "../core/oauth-flow.js";
 import {
 	readToken,
@@ -71,10 +70,6 @@ function makeToolCtx(
 		redirectResult?: string;
 		/** If true, the paste input returns undefined (user cancels at the paste). */
 		cancelPaste?: boolean;
-		/** Sequence of recovery-input results (the paste-loop Esc recovery;
-		 *  default undefined = Esc → abort — NEVER "", which would loop
-		 *  the cancelPaste test forever with no failing assertion). */
-		recoveryResults?: (string | undefined)[];
 	} = {},
 ): {
 	ctx: any;
@@ -113,14 +108,10 @@ function makeToolCtx(
 			}),
 			input: vi.fn(async (title: string) => {
 				orders.push("input");
-				// The paste-loop recovery input is identified by title (opened by Esc
-				// at the paste); the redirect-URI edit by "Redirect URI for" (it only
-				// fires when "Change redirect URI" was selected); everything else is
-				// a paste.
+				// The redirect-URI edit is identified by title (it only fires when
+				// "Change redirect URI" was selected); everything else is a paste.
 				let r: string | undefined;
-				if (title.includes("Redirect URI — Enter to keep")) {
-					r = opts.recoveryResults?.shift() ?? undefined; // default: Esc → abort
-				} else if (title.includes("Redirect URI for")) {
+				if (title.includes("Redirect URI for")) {
 					r = opts.redirectResult ?? "";
 				} else {
 					r = opts.cancelPaste
@@ -182,7 +173,7 @@ describe("oauth-mint — headless + store precheck", () => {
 				undefined,
 				m.ctx,
 			),
-		).rejects.toThrow(/\/api secrets mint\.invalid <name>/);
+		).rejects.toThrow(/\/api secrets mint\.invalid <secret>/);
 		expect(m.ctx.ui.confirm).not.toHaveBeenCalled();
 		expect(m.ctx.ui.custom).not.toHaveBeenCalled();
 		expect(fetchMock).not.toHaveBeenCalled();
@@ -198,7 +189,7 @@ describe("oauth-mint — headless + store precheck", () => {
 				undefined,
 				m.ctx,
 			),
-		).rejects.toThrow(/--token-url must be an http\(s\) URL/);
+		).rejects.toThrow(/token URL must be an http\(s\) URL/);
 		expect(m.ctx.ui.confirm).not.toHaveBeenCalled();
 	});
 
@@ -215,7 +206,7 @@ describe("oauth-mint — headless + store precheck", () => {
 				undefined,
 				m.ctx,
 			),
-		).rejects.toThrow(/--authorize-params is authorization_code-only/);
+		).rejects.toThrow(/authorize params are authorization_code-only/);
 		expect(m.ctx.ui.confirm).not.toHaveBeenCalled();
 		expect(fetchMock).not.toHaveBeenCalled();
 	});
@@ -259,7 +250,7 @@ describe("oauth-mint — token-URL confirm", () => {
 	it("mint-time overwrite warning: an existing token in the target slot is surfaced before minting", async () => {
 		writeSecret("mint.invalid", "client_id", "MY_CLIENT");
 		writeSecret("mint.invalid", "client_secret", "S3CRET");
-		// Same-slot prior token (the same-grant scope collision 2.9 names).
+		// Prior token in the same slot: same grant + same tokenUrl share one slot key.
 		writeToken("mint.invalid", "client_credentials", TOKEN_URL, {
 			accessToken: "PRIOR",
 			scope: "old-scope",
@@ -344,7 +335,7 @@ describe("oauth-mint — token-URL confirm", () => {
 		).toBe("AC");
 	});
 
-	it("authorization_code: Esc on the combined dialog throws the escape-hatch hint, nothing provisioned", async () => {
+	it("authorization_code: Esc on the combined dialog throws the wizard hint, nothing provisioned", async () => {
 		writeSecret("mint.invalid", "client_id", "MY_CLIENT");
 		const fetchMock = stubTokenEndpoint(() =>
 			tokenResponse({ access_token: "X" }),
@@ -364,11 +355,13 @@ describe("oauth-mint — token-URL confirm", () => {
 				undefined,
 				m.ctx,
 			),
-		).rejects.toThrow(/--code <redirect-url-or-code>/);
+		).rejects.toThrow(
+			/For interactive setup, run: \/api oauth init mint\.invalid/,
+		);
 		expect(fetchMock).not.toHaveBeenCalled();
 	});
 
-	it("confirm cancel throws the two-call init escape-hatch hint (cc)", async () => {
+	it("confirm cancel points at the interactive wizard (cc)", async () => {
 		writeSecret("mint.invalid", "client_id", "MY_CLIENT");
 		writeSecret("mint.invalid", "client_secret", "S3CRET");
 		const fetchMock = stubTokenEndpoint(() =>
@@ -383,11 +376,7 @@ describe("oauth-mint — token-URL confirm", () => {
 				undefined,
 				m.ctx,
 			),
-		).rejects.toThrow(
-			new RegExp(
-				`/api oauth init mint\\.invalid --grant client_credentials --token-url ${TOKEN_URL} --client-id client_id --client-secret client_secret --code`,
-			),
-		);
+		).rejects.toThrow(new RegExp(`/api oauth init mint\\.invalid$`));
 		expect(fetchMock).not.toHaveBeenCalled();
 	});
 });
@@ -427,7 +416,7 @@ describe("oauth-mint — scopes picker", () => {
 		expect(text).not.toContain("SECRET_TOKEN");
 	});
 
-	it("picker cancel (Esc → undefined) throws the init escape-hatch hint with real values", async () => {
+	it("picker cancel (Esc → undefined) throws the wizard hint", async () => {
 		writeSecret("pickcancel.invalid", "client_id", "MY_CLIENT");
 		stubTokenEndpoint(() => tokenResponse({ access_token: "X" }));
 		const m = makeToolCtx({ customResult: undefined });
@@ -446,11 +435,7 @@ describe("oauth-mint — scopes picker", () => {
 				undefined,
 				m.ctx,
 			),
-		).rejects.toThrow(
-			new RegExp(
-				`/api oauth init pickcancel\\.invalid --grant authorization_code --token-url ${TOKEN_URL} --authorize-url ${AUTHORIZE_URL} --client-id client_id`,
-			),
-		);
+		).rejects.toThrow(new RegExp(`/api oauth init pickcancel\\.invalid$`));
 		expect(
 			readToken("pickcancel.invalid", "client_credentials", TOKEN_URL),
 		).toBeNull();
@@ -585,7 +570,7 @@ describe("oauth-mint — authorization_code arm", () => {
 		expect(text).toContain("mint.invalid");
 	});
 
-	it("paste cancel (after retries) throws the init escape-hatch hint; the pending flow survives", async () => {
+	it("paste cancel (after retries) throws the wizard hint; the pending flow survives", async () => {
 		writeSecret("mint.invalid", "client_id", "MY_CLIENT");
 		const fetchMock = stubTokenEndpoint(() =>
 			tokenResponse({ access_token: "X" }),
@@ -605,74 +590,13 @@ describe("oauth-mint — authorization_code arm", () => {
 				undefined,
 				m.ctx,
 			),
-		).rejects.toThrow(/--code <redirect-url-or-code>/);
+		).rejects.toThrow(
+			/For interactive setup, run: \/api oauth init mint\.invalid/,
+		);
 		expect(
 			readPendingFlow("mint.invalid", "authorization_code", TOKEN_URL),
 		).not.toBeNull();
 		expect(fetchMock).not.toHaveBeenCalled();
-	});
-
-	it("tripwire: Esc at the paste reaches the recovery input, whose default (undefined, never '') aborts", async () => {
-		writeSecret("mint.invalid", "client_id", "MY_CLIENT");
-		const m = makeToolCtx({ mode: "rpc", cancelPaste: true });
-		await expect(
-			oauthMintTool.execute(
-				"test",
-				{
-					domain: "mint.invalid",
-					grant: "authorization_code",
-					tokenUrl: TOKEN_URL,
-					clientId: "client_id",
-					authorizeUrl: AUTHORIZE_URL,
-				},
-				undefined,
-				undefined,
-				m.ctx,
-			),
-		).rejects.toThrow(/--code <redirect-url-or-code>/);
-		// The double routed by title: paste Esc → recovery input → its
-		// undefined default aborted. A "" default here would have looped the
-		// paste-undefined → recovery-"" → paste-undefined cycle forever.
-		const recovery = m.inputs.find(([t]) =>
-			t.includes("Redirect URI — Enter to keep"),
-		);
-		expect(recovery).toBeDefined();
-		expect(
-			readPendingFlow("mint.invalid", "authorization_code", TOKEN_URL),
-		).not.toBeNull();
-	});
-
-	it("recovery input: a garbage-typed URI restarts (regenerated flow) and a later Esc still aborts — no loop", async () => {
-		writeSecret("mint.invalid", "client_id", "MY_CLIENT");
-		const m = makeToolCtx({
-			mode: "rpc",
-			cancelPaste: true,
-			recoveryResults: ["not a uri at all"],
-		});
-		await expect(
-			oauthMintTool.execute(
-				"test",
-				{
-					domain: "mint.invalid",
-					grant: "authorization_code",
-					tokenUrl: TOKEN_URL,
-					clientId: "client_id",
-					authorizeUrl: AUTHORIZE_URL,
-				},
-				undefined,
-				undefined,
-				m.ctx,
-			),
-		).rejects.toThrow(/--code <redirect-url-or-code>/);
-		// Terminates: initial flow + one garbage restart, then the exhausted
-		// recovery queue (undefined) aborts.
-		const authorizeBuilds = m.inputs.filter(([t]) =>
-			t.includes("Open this URL in YOUR browser"),
-		);
-		expect(authorizeBuilds).toHaveLength(2);
-		expect(
-			readPendingFlow("mint.invalid", "authorization_code", TOKEN_URL),
-		).not.toBeNull();
 	});
 
 	it("auth-code redirect-URI edit: proposes the default, human can override inline; the override reaches the exchange", async () => {
@@ -771,39 +695,6 @@ describe("oauth-mint — authorization_code arm", () => {
 		// sees the agent's proposal and can confirm it inline.
 		expect(m.inputs[0]![0]).toContain(CUSTOM);
 		expect(sent[0]).toBe(CUSTOM);
-	});
-});
-
-// ═══════════════════════════════════════════════════════════════
-// escapeHatchCommand
-// ═══════════════════════════════════════════════════════════════
-
-describe("escapeHatchCommand", () => {
-	it("builds the ready-to-run two-call init form from the tool's own params", () => {
-		const cmd = escapeHatchCommand("osm.invalid", {
-			grant: "authorization_code",
-			tokenUrl: "https://t.example/token",
-			clientId: "client_id",
-			authorizeUrl: "https://a.example/authorize",
-			clientSecret: "client_secret",
-			tokenEndpointAuthMethod: "client_secret_basic",
-		});
-		expect(cmd).toContain(
-			"/api oauth init osm.invalid --grant authorization_code --token-url https://t.example/token --authorize-url https://a.example/authorize --client-id client_id --client-secret client_secret --token-endpoint-auth-method client_secret_basic --code <redirect-url-or-code>",
-		);
-	});
-
-	it("serializes authorizeParams into the flag grammar (--authorize-params k=v,k=v)", () => {
-		const cmd = escapeHatchCommand("gdrive.invalid", {
-			grant: "authorization_code",
-			tokenUrl: "https://t.example/token",
-			clientId: "client_id",
-			authorizeUrl: "https://a.example/authorize",
-			authorizeParams: { access_type: "offline", prompt: "consent" },
-		});
-		expect(cmd).toContain(
-			"--authorize-params access_type=offline,prompt=consent --code <redirect-url-or-code>",
-		);
 	});
 });
 

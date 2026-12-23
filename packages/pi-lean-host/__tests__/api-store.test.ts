@@ -16,7 +16,7 @@ import { writeToken } from "../core/oauth-store.js";
 import { setUserGuidesDir, invalidateCache } from "../core/guide-store.js";
 import {
 	_setToggleStateForTest,
-	_resetToggleStateForTest,
+	resetToggleModuleState,
 } from "../core/api-toggle.js";
 import { mkdirSync, mkdtempSync, writeFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -149,7 +149,7 @@ beforeAll(() => {
 afterAll(() => {
 	rmSync(tmpSecrets, { recursive: true, force: true });
 	rmSync(tmpGuides, { recursive: true, force: true });
-	_resetToggleStateForTest();
+	resetToggleModuleState();
 });
 
 function run(

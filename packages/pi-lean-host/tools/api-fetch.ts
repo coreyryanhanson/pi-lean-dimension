@@ -41,8 +41,8 @@ import type { Operation, ApiGuide } from "../core/api-guide-types.js";
 
 // ═══════════════════════════════════════════════════════════════════
 // Test hook — bypasses the nextLink SSRF guard in `paginate`
-// (127.0.0.1 / localhost are blocked in production). No-op for
-// `restGet`, which no longer guards agent-supplied URLs.
+// (127.0.0.1 / localhost are blocked in production). Applies to `paginate`
+// only; `restGet` does not use the guard.
 // ═══════════════════════════════════════════════════════════════════
 
 let _bypassUrlSafety = false;

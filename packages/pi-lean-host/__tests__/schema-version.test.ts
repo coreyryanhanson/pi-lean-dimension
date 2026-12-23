@@ -102,7 +102,7 @@ describe("schemaVersion — hard gate", () => {
 		expect(result.error.fix).toContain("docs/migration-v1.md");
 	});
 
-	it("a malformed schemaVersion fails to parse (the old never-a-gate fallback is gone)", () => {
+	it("a malformed schemaVersion fails to parse", () => {
 		for (const bad of [
 			"schemaVersion: notanumber",
 			"schemaVersion: 1.5",

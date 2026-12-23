@@ -44,7 +44,7 @@ export interface OAuthToken {
 /** A stored token with its mint facts. The store layer requires the stamp:
  *  every entry must be self-describing, so slot enumeration can render real
  *  grant/issuer and the orphan arms can round-trip a slot's key from its
- *  record (unstamped/legacy records fail validation → ignored, re-minted). */
+ *  record (unstamped records fail validation → ignored, re-minted). */
 type StampedToken = OAuthToken & { grant: string; tokenUrl: string };
 
 /**

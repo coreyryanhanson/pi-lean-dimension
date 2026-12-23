@@ -392,7 +392,7 @@ describe("api-probe renderResult", () => {
 			{ expanded: false },
 		);
 		expect(out.text).toContain("🔬 api-probe");
-		// listSecrets render branches are gone — the 🔑 glyph must never appear.
+		// api-probe never renders the credential glyph.
 		expect(out.text).not.toContain("🔑");
 	});
 });

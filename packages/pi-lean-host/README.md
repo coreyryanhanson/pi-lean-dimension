@@ -114,19 +114,18 @@ Built-in helpers cover the common 90%. Local user helpers cover the weird 10%
 
 ## `/api` Command — API Toggle
 
-| Command                                  | Effect                                                                                                                                                                                                                                                                                                                                                                                                     |
-| ---------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `/api on`                                | **API access** — `api-guide` + `api-fetch` available. Authoring tools hidden. (Default for new sessions.)                                                                                                                                                                                                                                                                                                  |
-| `/api learn`                             | **API access + authoring** — adds `api-learn` + `api-probe` + `api-scaffold` + `api-store` + `oauth-mint` on top of `on`. The agent never authors guides unprompted — it must be in learn mode.                                                                                                                                                                                                            |
-| `/api off`                               | **All API tools hidden** — removes `api-*` from the agent's context to save tokens on sessions that aren't doing API work.                                                                                                                                                                                                                                                                                 |
-| `/api`                                   | Show current state and available sub-commands.                                                                                                                                                                                                                                                                                                                                                             |
-| `/api status`                            | Detailed runtime status — toggle state, active guide count, domain list, and helper health (disabled helpers surface with a `⚠`).                                                                                                                                                                                                                                                                          |
-| `/api helpers`                           | List local user helpers (or `/api helpers <domain>` to view one's source).                                                                                                                                                                                                                                                                                                                                 |
-| `/api secrets [<domain> [<name>]]`       | Manage stored API secrets — list, provision, delete (see [Authentication & Secrets](#authentication--secrets)).                                                                                                                                                                                                                                                                                            |
-| `/api verify <domain> [guide] [--force]` | Run every runnable op against the live API and stamp `verified` on success — strict: any runnable-op failure → no stamp; skipped ops named in the report (see [Recipe drift](docs/authoring.md#recipe-drift)).                                                                                                                                                                                             |
-| `/api delete <domain> [guide]`           | Remove a guide directory and invalidate the guide-store cache — a human-typed recovery gesture (no agent tool surface); interactive confirm for a whole-domain delete.                                                                                                                                                                                                                                     |
-| `/api oauth <domain> …`                  | OAuth2 token management — `init` / mint / `--status` / `--refresh` / `--revoke` / `--code <code>` per token slot (human-typed; the agent's mint path is `oauth-mint`). `init` runs an interactive wizard (or headless flags — see `--help` for `--redirect-uri`, which must match the provider app registration) and finishes a paste-based auth-code flow via `/api oauth init <domain> … --code <code>`. |
-| `/api bootstrap oauth <domain> <spec>`   | Agent-driven OAuth2 bootstrap — validates args, auto-enables learn when off, injects a research brief into the session, and exits; the agent then researches the provider and calls `oauth-mint` (the human is the trust root for the secret-bearing endpoint). Refused headless.                                                                                                                          |
+| Command                                | Effect                                                                                                                                                                                                                                                                            |
+| -------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `/api on`                              | **API access** — `api-guide` + `api-fetch` available. Authoring tools hidden. (Default for new sessions.)                                                                                                                                                                         |
+| `/api learn`                           | **API access + authoring** — adds `api-learn` + `api-probe` + `api-scaffold` + `api-store` + `oauth-mint` on top of `on`. The agent never authors guides unprompted — it must be in learn mode.                                                                                   |
+| `/api off`                             | **All API tools hidden** — removes `api-*` from the agent's context to save tokens on sessions that aren't doing API work.                                                                                                                                                        |
+| `/api status`                          | Detailed runtime status — toggle state, active guide count, domain list, and helper health (disabled helpers surface with a `⚠`).                                                                                                                                                 |
+| `/api helpers`                         | List local user helpers (or `/api helpers <dirName>` to view one's source; completion lists them).                                                                                                                                                                                |
+| `/api secrets [<domain> [<secret>]]`   | Manage stored API secrets — list, provision, delete (see [Authentication & Secrets](#authentication--secrets)).                                                                                                                                                                   |
+| `/api verify <domain> [--force]`       | Run every runnable op against the live API and stamp `verified` on success — strict: any runnable-op failure → no stamp; skipped ops named in the report (see [Recipe drift](docs/authoring.md#recipe-drift)).                                                                    |
+| `/api delete <domain>`                 | Remove a guide directory and invalidate the guide-store cache — a human-typed recovery gesture (no agent tool surface); interactive confirm for a whole-domain delete.                                                                                                            |
+| `/api oauth <domain> …`                | OAuth2 token management — verbs `status [<domain>]`, `refresh <domain>`, `revoke <domain>`, `<domain>` (mint), and `init <domain>` (human-typed; the agent's mint path is `oauth-mint`). `init <domain>` runs an interactive wizard, including the browser-paste auth-code flow.  |
+| `/api bootstrap oauth <domain> <spec>` | Agent-driven OAuth2 bootstrap — validates args, auto-enables learn when off, injects a research brief into the session, and exits; the agent then researches the provider and calls `oauth-mint` (the human is the trust root for the secret-bearing endpoint). Refused headless. |
 
 ### Persistence
 
@@ -250,7 +249,7 @@ api-store domain="api.github.com" → combined secrets + tokens report for the d
 ```
 
 Read-only inspection of **both credential stores in one call** — the
-agent-facing view of `/api secrets` + `/api oauth --status`. The authoring
+agent-facing view of `/api secrets` + `/api oauth status`. The authoring
 question is never "show me tokens" in isolation; it is what credentials exist
 for a domain, what's declared vs provisioned vs minted, what's expired, and what
 needs minting next.
@@ -284,7 +283,7 @@ credentials as **store NAMES**); the tool validates fail-closed, prechecks the
 store names, then prompts the human — token-URL confirm (the human is the trust
 root for the secret-bearing endpoint), a ✓/○ scopes checklist, and a paste
 prompt for the redirect URL (which never enters the transcript). Any cancel
-prints the two-call `/api oauth init <domain> … --code` escape-hatch hint.
+points the user at the interactive `/api oauth init <domain>` wizard.
 
 ---
 
@@ -493,11 +492,11 @@ Migrating a guide from the old flat shape (`requires`/`optional` rosters,
 ### Provisioning
 
 ```text
-/api secrets                          list stored domains + secret names (names only)
-/api secrets <domain>                 view + provision for a guide (prompts the declared names)
-/api secrets <domain> <name>          set a single secret (manual escape valve)
-/api secrets <domain> --delete        delete all secrets for a domain (confirm)
-/api secrets <domain> <name> --delete delete a single secret
+/api secrets                             list stored domains + secret names (names only)
+/api secrets <domain>                    view + provision for a guide (prompts the declared names)
+/api secrets <domain> <secret>           set a single secret (manual escape valve)
+/api secrets <domain> --delete           delete all secrets for a domain (confirm)
+/api secrets <domain> <secret> --delete  delete a single secret
 ```
 
 Provisioning is interactive (`ctx.ui` dialogs — the value is captured
@@ -530,11 +529,11 @@ Agent-supplied URLs are **not** guarded. `restGet` assembles a URL from
 `apiHost` + `operation.path` + query params — all agent- or user-directed. The
 agent runs on your own machine with your own privileges and has `bash`, `read`,
 and `write` over the filesystem; blocking `http://169.254.169.254/` on `restGet`
-while `curl` is one tool-call away is a sieve with one hole patched. With keyed
-auth shipped, the guard is now **load-bearing**: a server-supplied `nextUrl` to
-an internal host would leak the attached `Authorization` header, and any keyed
-`restGet`/`paginate` that redirects is forced through the guarded loop — with
-injected secrets stripped on a cross-domain hop — so the channel stays closed.
+while `curl` is one tool-call away is a sieve with one hole patched. The guard
+is **load-bearing**: a server-supplied `nextUrl` to an internal host would leak
+the attached `Authorization` header, and any keyed `restGet`/`paginate` that
+redirects is forced through the guarded loop — with injected secrets stripped on
+a cross-domain hop — so the channel stays closed.
 
 ### v1 scope (what it is not)
 

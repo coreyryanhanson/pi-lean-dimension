@@ -474,7 +474,7 @@ async function resolveProbeAuth(
 		if (!token) {
 			tokenNote = `no cached token for "${domain}"; run /api oauth ${domain} to mint one`;
 		} else if (isTokenExpired(token)) {
-			tokenNote = `token for "${domain}" is expired; run /api oauth ${domain} --refresh`;
+			tokenNote = `token for "${domain}" is expired; run /api oauth refresh ${domain}`;
 		} else {
 			tokenHeader["authorization"] = `Bearer ${token.accessToken}`;
 			rawTokenValue = token.accessToken;

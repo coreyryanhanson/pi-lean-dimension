@@ -290,9 +290,7 @@ these keys.
 
 Two syntax limits, by design: a quoted segment's content may not contain `]` or
 a quote character — either ends the segment, so `['a]b']` and `['a'b']` are
-malformed (a key containing `]` or a quote cannot be addressed; note the
-pre-atomic-tokenizer resolver accidentally resolved `['a]b']` as key `a]b` —
-that is no longer the case, it is a clean miss now). And the
+malformed (a key containing `]` or a quote cannot be addressed). And the
 numeric-continuation caveat: `cursor` and `resumptionToken` paths coerce numeric
 values to strings, so an API that uses `0` as an **end marker** (legacy
 Twitter-style `next_cursor: 0`) walks to the `gatherAllMax` ceiling and surfaces
@@ -434,7 +432,7 @@ pi keeps running), whereas local helpers load in-process. The mitigations:
 - A persisted helper can make arbitrary network calls on later sessions. The
   mitigation is user ownership and review, not a sandbox.
 
-View helpers with `/api helpers` (list) or `/api helpers <domain>` (source).
+View helpers with `/api helpers` (list) or `/api helpers <dirName>` (source).
 Authoring: scaffold a starter `helper.ts` stub via
 `api-scaffold({domain, helper: true})` (writes to the staged `/tmp` dir — never
 the guides dir), uncomment the export you need, then save via
@@ -478,10 +476,11 @@ Parser-enforced (fails at parse/save):
 
 The same check runs at mint time on **every** mint path — the guide parser at
 authoring, and `buildAuthorizeUrl` for the guide-less surfaces (`oauth-mint`
-tool param / `--authorize-params` flag on `/api oauth init`, comma-separated
-`k=v` pairs) — so a colliding key is refused before any URL is built. Values
-proposed by the agent are the same trust class as `scopes` (non-secret URL
-parameters); the human still consents in their own browser either way.
+tool param / `--authorize-params` flag on `/api oauth init authorization_code`,
+comma-separated `k=v` pairs) — so a colliding key is refused before any URL is
+built. Values proposed by the agent are the same trust class as `scopes`
+(non-secret URL parameters); the human still consents in their own browser
+either way.
 
 ## Static-key auth in the guide
 
@@ -510,7 +509,10 @@ auth:
 ```
 
 Each ref is `{ secret, prefix?, optional? }` — availability and prefix are
-properties of the ref itself, not separate rosters:
+properties of the ref itself, not separate rosters. Store names must be
+non-empty, path-safe, and neither reserved `/api` command words (`status`,
+`delete`, `oauth`, …) nor `--`-prefixed flag tokens; the parser rejects them so
+every secret stays addressable as `/api secrets <domain> <secret>`.
 
 - **`auth.secretRefs`** — `Record<headerName, SecretRef>`: inject the store
   value into that request header. A ref without `optional: true` is

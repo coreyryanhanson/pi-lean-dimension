@@ -595,6 +595,30 @@ body
 		expect(err.fix).toContain("new: true");
 	});
 
+	it("reserved /api word as a secret store name → ParseError", () => {
+		const raw = `---
+schemaVersion: 1
+domains: [example.com]
+apiHost: https://api.example.com
+auth:
+  kind: static-key
+  secretRefs:
+    X-Api-Key:
+      secret: status
+operations:
+  - name: get
+    via: restGet
+    path: /things
+---
+body
+`;
+		const err = expectErr(raw);
+		expect(err.field).toBe("auth.secretRefs.X-Api-Key.secret");
+		expect(err.expected).toContain("addressable by /api");
+		expect(err.found).toBe('"status"');
+		expect(err.fix).toContain("Rename the secret");
+	});
+
 	it("unknown auth key (name/secret wrong shape) → expected lists the known keys", () => {
 		const raw = `---
 schemaVersion: 1
@@ -2498,8 +2522,8 @@ describe("parseApiGuide — guide frontmatter allowlist (closed schema)", () => 
 		expect(guide.operations).toHaveLength(2);
 	});
 
-	// A typo'd top-level key (the plan's example: `operations:` typo'd) is
-	// silently ignored today — the guide parses with zero operations.
+	// A typo'd top-level key is rejected with a ParseError naming the key, not
+	// silently parsed as zero operations.
 	it("typo'd frontmatter key (operationss:) → ParseError naming the key", () => {
 		const err = expectErr(MINIMAL.replace("operations:", "operationss:"));
 		expect(err.field).toBe("operationss");

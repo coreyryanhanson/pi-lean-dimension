@@ -2,11 +2,6 @@
  * Guide-catalog structural tests: projectToGuide() projection, slug()
  * sanitization, the directory loader + catalog formatter, and the
  * stampFrontmatterField save-stamp editor.
- *
- * Split out of parse-api-guide.test.ts — these test
- * core/guide-catalog.ts + core/path-template.ts concerns, not the parser
- * schema. BOE_RECIPE/expectOk are duplicated (not imported) so both files
- * stay standalone test modules.
  */
 
 import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";

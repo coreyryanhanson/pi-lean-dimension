@@ -26,6 +26,7 @@ import {
 	resolveSecretHeaders,
 	resolveSecretPathParams,
 	declaredSecretRefNames,
+	declaredSecretNamesForDomain,
 	authStatusLine,
 	canonicalStoreDomain,
 } from "../core/auth.js";
@@ -535,7 +536,7 @@ body
 		}
 	});
 
-	it("a ref prefix parses and is preserved (folded headerPrefixes)", () => {
+	it("a ref prefix parses and is preserved", () => {
 		const r = parseAuthBlock(`  kind: static-key
   secretRefs:
     Authorization:
@@ -623,6 +624,54 @@ describe("resolveSecretPathParams (store-backed path injection)", () => {
 	});
 });
 
+// ═══════════════════════════════════════════════════════════════════
+// Domain-level declared secret names
+// ═══════════════════════════════════════════════════════════════════
+
+describe("declaredSecretNamesForDomain", () => {
+	it("unions, dedupes, and sorts every claiming guide", () => {
+		const write = (shortName: string, secretRefs: string) => {
+			const dir = join(tmpGuidesDir, slug(shortName));
+			mkdirSync(dir, { recursive: true });
+			writeFileSync(
+				join(dir, "guide.md"),
+				`---
+schemaVersion: 1
+shortName: ${shortName}
+domains: [declared.test]
+apiHost: https://api.example.com
+auth:
+  kind: static-key
+  secretRefs:
+${secretRefs}
+operations:
+  - name: get
+    via: restGet
+    path: /x
+    accept: json
+---
+body
+`,
+			);
+		};
+		write(
+			"Declared A",
+			"    x-b:\n      secret: zeta\n    x-a:\n      secret: alpha",
+		);
+		write(
+			"Declared B",
+			"    x-c:\n      secret: alpha\n    x-d:\n      secret: beta",
+		);
+		invalidateCache();
+		expect(declaredSecretNamesForDomain("declared.test")).toEqual([
+			"alpha",
+			"beta",
+			"zeta",
+		]);
+		expect(declaredSecretNamesForDomain("unclaimed.test")).toEqual([]);
+	});
+});
+
 // Injection + fail-closed (store-backed resolution)
 // ═══════════════════════════════════════════════════════════════════
 
@@ -705,8 +754,8 @@ describe("output-channel audit — 401 body scrub", () => {
 	});
 
 	it("a bare-token echo is scrubbed when the prefixed form is also known", async () => {
-		// headerPrefixes in play: the wire carries "Bearer TOKEN", but a server
-		// may echo the bare token. Both forms must be redacted.
+		// A ref prefix is in play: the wire carries "Bearer TOKEN", but a
+		// server may echo the bare token. Both forms must be redacted.
 		const guide = makeAuthGuide(server.url);
 		try {
 			await restGet(server.url, makeOp("/api/auth-401-bare"), {}, guide, {
@@ -985,7 +1034,7 @@ describe("api-fetch authenticated execution", () => {
 		expect(contentText(res)).toContain("auth: ok");
 	});
 
-	it("headerPrefixes: prefix on the wire, raw token scrubbed from a bare-token 401", async () => {
+	it("ref prefix: prefix on the wire, raw token scrubbed from a bare-token 401", async () => {
 		// Guide declares the Bearer prefix; the store holds the raw token. The
 		// server echoes the bare token — the union scrub must redact it.
 		writeGuideForDomain(

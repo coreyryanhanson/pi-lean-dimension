@@ -13,10 +13,10 @@
  *  - Save from `dir` → validates-then-writes `guide.md`; the
  *    `schemaVersion` stamp lands on `guide.md`.
  *  - Missing `dir` → clear error, `guide.md` untouched.
- *  - Inline `recipe` param is no longer a parameter (YAGNI removal).
+ *  - Inline `recipe` param is not a parameter.
  *  - Path-traversal domain still rejected by `assertSafeDomain`.
- *  - Write-path behaviour (validation refusals, collision warnings,
- *    stamping, authoring manual) — moved here from tools.test.ts.
+ *  - Save validation refusals, collision warnings, stamping, and the
+ *    authoring manual.
  *  - TUI rendering — `renderCall` shows the 📝 icon for a `dir`-
  *    bearing save call and 📖 for fetch; `renderResult` labels unchanged.
  *
@@ -412,7 +412,7 @@ describe("api-learn save path (dir)", () => {
 		).toThrow();
 	});
 
-	it("inline `recipe` param is no longer a parameter (YAGNI removal)", () => {
+	it("inline `recipe` param is not a parameter", () => {
 		const props =
 			(apiLearnTool.parameters as { properties?: Record<string, unknown> })
 				.properties ?? {};
@@ -446,7 +446,6 @@ describe("api-learn TUI rendering", () => {
 
 // ═════════════════════════════════════════════════════════════════
 // api-learn — validate, write, no-half-write, example
-// (moved from tools.test.ts; recipes use the dummy API host — no network)
 // ═════════════════════════════════════════════════════════════════
 
 /** An invalid recipe (missing leading / in path). */
@@ -536,10 +535,9 @@ describe("api-learn", () => {
 	});
 
 	// A validation failure names the failing field with expected/found and
-	// never writes. The manual-pointer tail is gone — the author already saw
-	// the manual on the pull that staged the draft.
+	// never writes.
 	it("reports validation failures with field/expected/found and does not save", async () => {
-		// Wrong-auth shape: name/secret fields instead of secretRefs/headerPrefixes.
+		// Wrong-auth shape: top-level name/secret fields instead of secretRefs.
 		const authText = contentText(
 			await saveRecipe(
 				"authbad.example",

@@ -18,18 +18,16 @@
 /**
  * Tokenize a JSON path into key/index segments in a single pass.
  *
- * - Dot segments split on `.` as before (unquoted legacy paths parse
- *   identically to the old regex-rewrite tokenizer).
+ * - Dot segments split on `.`.
  * - Numeric brackets `[3]` become index segments.
  * - Quoted brackets `['@odata.nextLink']` / `["@odata.nextLink"]` become
  *   ATOMIC key segments — the dot inside is part of the key name, not a
- *   separator. The old rewrite turned the quoted segment into `.nextLink`
- *   and silently missed the literal key.
+ *   separator.
  *
  * Syntax limits (documented, not handled): a quoted segment's content may
- * not contain `]` or a quote character — either ends the capture. So
- * `['a]b']` does NOT resolve (it accidentally resolved under the legacy
- * regex; a miss is the acceptable outcome for a pathological key).
+ * not contain `]` or a quote character — either ends the capture, so
+ * `['a]b']` does NOT resolve (a miss is the acceptable outcome for a
+ * pathological key).
  *
  * Returns null for a malformed path (unterminated bracket, non-numeric
  * unquoted bracket, `[-0]`) — the caller resolves that to `undefined`, never

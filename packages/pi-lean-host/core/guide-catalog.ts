@@ -1,10 +1,10 @@
 /**
- * Directory loader + guide catalog / disambiguation rendering — split out of
- * parse-api-guide.ts (pure code motion). The dependency is one-directional:
- * this module imports the parser; the parser never imports this module.
+ * Directory loader + guide catalog / disambiguation rendering. The dependency
+ * is one-directional: this module imports the parser; the parser never imports
+ * this module.
  *
- * `isStaleSchema` deliberately stays in parse-api-guide.ts — it is the
- * parse-time schema gate's predicate, used inside `parseApiGuide()` itself.
+ * `isStaleSchema` stays in parse-api-guide.ts because it is the parse-time
+ * schema gate's predicate, used inside `parseApiGuide()` itself.
  */
 
 import { readFileSync, readdirSync, existsSync, statSync } from "node:fs";

@@ -1035,8 +1035,8 @@ describe("api-fetch", () => {
 	});
 
 	it("omits the server total line when the guide declares no totalCountPath (B3)", async () => {
-		// boeRecipe's listConsolidada declares no totalCountPath → footer stays
-		// as before, no server total / remaining lines.
+		// boeRecipe's listConsolidada declares no totalCountPath → the footer
+		// omits server total / remaining lines.
 		const result = await callFetch({
 			domain: "boe.es",
 			operation: "listConsolidada",
@@ -1224,12 +1224,10 @@ describe("api-guide — multi-guide disambiguation", () => {
 	});
 
 	it("errors when two same-domain guides share a shortName (ambiguous selector)", () => {
-		// Two same-shortName guides can no longer be created via api-learn (the
-		// second save is a same-shortName update), and the loader can no longer
-		// produce the state — same shortName → same slug → same folder, so a
-		// second folder is divergent → malformed. The shared selector's
-		// ambiguous branch is now defensive; unit-test it directly with
-		// hand-built matches.
+		// Two same-shortName guides cannot coexist: same shortName → same slug →
+		// same folder, so a divergent second folder is malformed. The selector's
+		// ambiguous branch is defensive; unit-test it directly with hand-built
+		// matches.
 		const sel = selectGuideByShortName(
 			[
 				{ guide: { shortName: "Collide" } as ApiGuide, dirName: "collide-a" },

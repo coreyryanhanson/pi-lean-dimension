@@ -11,7 +11,7 @@
  *
  * Terminal-only: `ctx.mode === "tui"` (custom components don't exist in
  * RPC/print). In headless/RPC/print `pickGuide` returns undefined and the
- * caller keeps today's text menu + retype fallback.
+ * caller falls back to the text menu + retype flow.
  */
 
 import type { ExtensionCommandContext } from "@earendil-works/pi-coding-agent";
@@ -70,8 +70,8 @@ export async function pickGuide(
 }
 
 /**
- * Shared notify-based guide selection for commands: 1 match → it wins; a
- * selector → resolve by shortName (error + stop on no match); otherwise the
+ * Shared notify-based guide selection for commands: a selector resolves by
+ * shortName (error + stop on no match); then 1 match → it wins; otherwise the
  * interactive picker with the text-menu fallback. Returns undefined when the
  * caller should stop (fallback menu shown or selection error notified).
  * Callers keep their own 0-match branch — those messages genuinely differ.
@@ -86,7 +86,6 @@ export async function pickGuideForCommand(
 	command: string,
 	label = "API guides",
 ): Promise<{ guide: ApiGuide; dirName: string } | undefined> {
-	if (matches.length === 1) return matches[0];
 	if (selector) {
 		const sel = selectGuideByShortName(matches, selector);
 		if (!sel.ok) {
@@ -103,6 +102,7 @@ export async function pickGuideForCommand(
 		}
 		return sel;
 	}
+	if (matches.length === 1) return matches[0];
 	// N guides, no selector → interactive pick (TUI) or the menu fallback
 	// (headless/RPC/print or cancelled), nothing run yet.
 	const picked = await pickGuide(ctx, matches);
@@ -111,7 +111,7 @@ export async function pickGuideForCommand(
 		[
 			`${matches.length} ${label} for '${domain}':`,
 			formatGuideListings(matches),
-			`Call ${command} ${domain} <shortName> to pick one.`,
+			`Call ${command} ${domain} --guide=<shortName> to pick one.`,
 		].join("\n"),
 		"info",
 	);

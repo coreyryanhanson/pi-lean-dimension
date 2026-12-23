@@ -2,16 +2,67 @@
 
 ## [Unreleased]
 
+### New Features
+
+- **Tab completion across `/api`** — typing the command now completes its
+  subcommands, verbs, flags, and context-aware names as you type, instead of
+  requiring the whole invocation from memory.
+
+### Breaking Changes
+
+- **`/api` grammar follows the shared command layer** — flags take
+  `--flag=value` (quote the whole token when a value contains spaces).
+  Subcommand words, verbs, and grants are reserved tree-wide, so a matching
+  domain is unaddressable; use `--guide=` / `--grant=` instead, and reserved
+  words are rejected as secret names. Missing slots, extra words, and
+  no-argument misfires refuse. `help` is payload everywhere, while `--help`
+  renders help at every tier and outranks payload words, arity, missing slots,
+  and flags.
+- **`/api oauth` is verb-based** — boolean action flags (`--status`,
+  `--refresh`, `--revoke`) and positional selector overloads are replaced by
+  `status [<domain>]`, `refresh <domain>`, `revoke <domain>`, `<domain>` (mint),
+  or bare `/api oauth`. `--guide=` selects a guide on guide-backed arms;
+  `--grant=` only on guide-less `status`/`revoke`. `init` drops `--grant` and
+  `--authorize-url` inference: headless callers use a grant leaf
+  (`/api oauth init client_credentials|authorization_code <domain> [flags]`),
+  while `/api oauth init <domain>` stays the wizard. `--redirect-uri` and
+  `--code` are mutually exclusive.
+
+### Added
+
+- **Command completion.** `/api` completes its whole vocabulary — subcommands,
+  verbs, flags, and `--help` — plus enumerable word slots from live state:
+  helper names for `helpers`, guide domains for `verify`/`delete`, domains then
+  secret names for `secrets`, and OAuth2 guide, token-store, or secrets domains
+  for the `oauth` arms. The `bootstrap` `<spec>` slot offers no completions.
+
 ### Changed
 
+- **The `/api` command surface now runs on
+  [`pi-input`](https://github.com/coreyryanhanson/pi-input)** (new regular
+  runtime dependency), which owns tokenization, dispatch, completion, help, and
+  usage. Help is spec-derived; bare `/api` and `/api bootstrap` print only help,
+  with toggle/learn status under `/api status`; refusals come from the router at
+  `error` level with `See: <command> --help.` pointers.
 - **Data paths follow the pi agent dir** (`--agent-dir` / `PI_CODING_AGENT_DIR`
-  relocate secrets, OAuth tokens and user guides). Data under the default
+  relocate secrets, OAuth tokens, and user guides). Data under the default
   `~/.pi/agent/pi-lean-host/` is not migrated — move the directory to keep it.
-- **Subcommand keywords and flags are now case-sensitive** (`/api ON` reports
-  the unknown-subcommand line instead of actuating). Payloads (domains, secret
-  names) were and remain case-sensitive. No-argument subcommands (`on`, `off`,
-  `learn`, `status`) now reject trailing tokens (`/api on please` reports the
-  unknown-subcommand line instead of enabling).
+- **Subcommand keywords and flags are case-sensitive** (`/api ON` refuses).
+  Payloads (domains, secret names) remain case-sensitive. No-argument
+  subcommands (`on`, `off`, `learn`, `status`) reject trailing tokens.
+- **`oauth-mint` cancellation** points at `/api oauth init <domain>` instead of
+  a serialized headless command; headless `/api oauth init` teaches the
+  same-flags two-call completion.
+
+### Fixed
+
+- **`/api delete <malformed-dir> --guide=<shortName>`** refuses instead of
+  ignoring the selector and deleting the whole directory.
+- **`/api verify`** reports a missing OAuth2 token once across the op loop
+  instead of once per operation.
+- **`/api oauth init`** validates auth methods and authorize-params with leaf
+  help before provisioning, and its no-pending-flow hint points at the start
+  command rather than the wrong entry path.
 
 ## [0.8.0] - 2026-12-06
 

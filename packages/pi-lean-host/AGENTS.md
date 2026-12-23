@@ -42,23 +42,33 @@ the `saveTo` download param).
   objects, so they cannot leak into text **or** `details` (test-enforced).
 - `oauth-mint` — prompts (token URL confirmed first; the human is the trust
   root), scopes checklist, paste prompt, then `mintAuthCodeToken` /
-  `resolveAccessToken`. A cancel throws the two-call `/api oauth init … --code`
-  escape hatch.
+  `resolveAccessToken`. A cancel points at the interactive
+  `/api oauth init <domain>` wizard (a re-call starts a fresh authorization).
 
 **`/api` subcommands:**
 `on|off|learn|status|helpers|secrets|verify|delete|oauth|bootstrap`.
 
-Command casing is deliberate: dispatch is case-strict — don't re-add keyword
-folding. The guide short-name selector stays case-insensitive and the
-guide-domain lookup stays exact (`guide-catalog.ts`, `guide-store.ts`).
+The guide short-name selector stays case-insensitive and the guide-domain lookup
+stays exact (`guide-catalog.ts`, `guide-store.ts`).
 
-- `verify <domain> [guide] [--force]` — runs every runnable op against the live
-  API and stamps `verified: today` into frontmatter **only when all runnable ops
-  pass** (skips ≠ failures; transform failures are non-blocking). A
-  `requiresAnyOf` op with >1 supplied member **fans out** — one run per member,
-  isolating that member (non-group params carried on every run), all runs must
-  pass for the op to count. `--force` stamps with no HTTP (human-attested). An
-  opt-in param sidecar
+Command routing, help and refusals are spec-driven (`core/api-spec.ts`). Flag
+values use the `--flag=value` form only (space-separated values are refused;
+quote the whole token when a value contains spaces), and the spec vocabulary
+(`on`, `off`, `learn`, `status`, `helpers`, `secrets`, `verify`, `delete`,
+`oauth`, `bootstrap`, `init`, `refresh`, `revoke`, `client_credentials`,
+`authorization_code`) is tree-wide reserved — a positional domain matching one
+refuses as `reserved` (selectors go through `--guide=` / `--grant=`), and
+reserved words and `--`-prefixed flag tokens are rejected as secret names at
+provisioning and guide-parse boundaries so every stored secret stays
+addressable.
+
+- `verify <domain> [--guide=<shortName>] [--force]` — runs every runnable op
+  against the live API and stamps `verified: today` into frontmatter **only when
+  all runnable ops pass** (skips ≠ failures; transform failures are
+  non-blocking). A `requiresAnyOf` op with >1 supplied member **fans out** — one
+  run per member, isolating that member (non-group params carried on every run),
+  all runs must pass for the op to count. `--force` stamps with no HTTP
+  (human-attested). An opt-in param sidecar
   `<agent dir>/pi-lean-host/api-guides/<dirName>/verify.json`
   (`{ "<opName>": { "<param>": "<value>" } }`) supplies inputs for ops with
   unsatisfiable params (path `{token}` unless store-filled via `secretPathRefs`,
@@ -66,35 +76,40 @@ guide-domain lookup stays exact (`guide-catalog.ts`, `guide-store.ts`).
   learn-gated, not focus-guarded (writes no toolset state). Shares the
   guide→helper→transform→auth→dispatch sequence with `api-fetch` via
   `core/resolve-op.ts`; don't duplicate it.
-- `delete <domain> [guide]` — `rm -rf`s a guide directory **and**
+- `delete <domain> [--guide=<shortName>]` — `rm -rf`s a guide directory **and**
   `invalidateCache()`s the guide store so the next `api-guide`/`api-fetch`
   doesn't see a ghost. Whole domain = interactive confirm; single guide (by
   shortName) = no confirm. Always available, not focus-guarded. The agent has
   **no** delete surface: `api-learn`'s collision/malformed errors route here.
-- `bootstrap oauth <domain> <spec>` — validates args (both required, domain
-  first; `oauth` is the only mode), auto-enables learn when off
-  (`ctx.ui.notify`s the flip; loud abort when the focus-mode guard blocks the
-  enable), composes the research brief and injects it via
-  `pi.sendUserMessage(brief, { deliverAs: "followUp" })`, then exits. Its entire
-  output is that one message — it never fetches the spec, mints, or supervises.
-  Refuses headless (the downstream `oauth-mint` prompts need `ctx.hasUI`).
-- `secrets [domain [name]]` — the per-domain secrets store
+- `bootstrap oauth <domain> <spec>` — the router requires both word slots
+  (`missing` refusal when short; a spec with spaces must be quoted), then
+  auto-enables learn when off (`ctx.ui.notify`s the flip; loud abort when the
+  focus-mode guard blocks the enable), composes the research brief and injects
+  it via `pi.sendUserMessage(brief, { deliverAs: "followUp" })`, then exits. Its
+  entire output is that one message — it never fetches the spec, mints, or
+  supervises. Refuses headless (the downstream `oauth-mint` prompts need
+  `ctx.hasUI`).
+- `secrets [domain [secret]]` — the per-domain secrets store
   (`<agent dir>/pi-lean-host/secrets/<domain>.json`, 0600,
   lazy-mkdir-on-write-only). Names only, never values; headless invocation
-  prints direct-file-write instructions; `--help` shows usage and the storage
-  format. Assisted `<domain>` entry is guide-aware: one declared secret prompts
+  prints direct-file-write instructions; `--help` shows usage and the store
+  path. Assisted `<domain>` entry is guide-aware: one declared secret prompts
   for the value, several show a picker, and the detail view surfaces
-  declared-vs-stored gaps. `<domain> <name>` is the manual escape valve (warns
+  declared-vs-stored gaps. `<domain> <secret>` is the manual escape valve (warns
   when the name isn't a declared secret). `--delete` removes all secrets for a
   domain (interactive confirm) or a single name (no confirm).
-- `oauth` — `<domain>` mints, plus `init` (guide-less wizard) / `--status` /
-  `--refresh` / `--revoke` / `--code <code>` / `--redirect-uri <url>`; bare
-  `/api oauth` lists token-store domains. `--status` and `--revoke` also work
-  guide-less on orphaned slots (accepting a grant qualifier when the domain has
-  2+ slots); `--revoke` hits the guide's `revokeUrl` when declared, then clears
-  the store either way — an orphaned slot has no guide, so that clear is
-  local-only. Shares `oauth-store.ts` + `oauth-flow.ts` with `oauth-mint`.
-- `helpers`, `status`, bare `/api` — read-only inventory and state.
+- `oauth` — verbs: `status [<domain>]`, `refresh <domain>`, `revoke <domain>`,
+  `<domain>` (mint), `init <domain>` (guide-less wizard) or
+  `init client_credentials|authorization_code <domain>` (guide-less headless
+  leaves), and bare `/api oauth` (lists token-store domains; `status` without a
+  domain does the same). `--guide=<shortName>` picks a guide on every
+  guide-backed leaf; `--grant=<qualifier>` is an optional selector on guide-less
+  `status`/`revoke` (needed to disambiguate when the domain has 2+ slots), while
+  guide-backed calls derive the grant from the guide. `revoke` hits the guide's
+  `revokeUrl` when declared, then clears the store either way — an orphaned slot
+  has no guide, so that clear is local-only. Shares `oauth-store.ts` +
+  `oauth-flow.ts` with `oauth-mint`.
+- `helpers`, `status` — read-only inventory and state.
 
 `pi-lean-portal` is an **optional peer dependency**; host-only installs are
 valid. When co-installed, host registers a recipe-stripped `projectToGuide()`
@@ -144,13 +159,13 @@ store, not `settings.json`.
 **Focus-mode guard:** actuating subcommands (`on`/`off`/`learn`) are refused
 while `pi-tool-masking` holds allowlist focus — the library throws
 `AllowlistModeError` before any write, and `refuseOnAllowlist` in
-`core/api-toggle.ts` catches it **by `err.name`, never `instanceof`** (the
+`core/api-command.ts` catches it **by `err.name`, never `instanceof`** (the
 shared registry may hand the toggle a different library copy), rendering a
 single warning per command. Subcommands that never actuate a toolset (`status`,
-`helpers`, `secrets`, `oauth`, `verify`, `delete`, bare `/api`) stay unguarded —
-several of them write non-toolset state (the secrets/token store, `verified`
-stamps, guide directories); `bootstrap` is guarded only when it flips learn
-(scoped inside its handler).
+`helpers`, `secrets`, `oauth`, `verify`, `delete`) stay unguarded — several of
+them write non-toolset state (the secrets/token store, `verified` stamps, guide
+directories); `bootstrap` is guarded only when it flips learn (scoped inside its
+handler).
 
 ## Key architectural properties
 
@@ -304,8 +319,15 @@ module-level state.
   both stores sit behind a swappable `SecretStore` / `TokenStore` interface over
   the 0600 file backend; path resolution (`host-paths.ts`) — the single resolver
   every store's directory root goes through; `fs-0600.ts` (the shared 0600 JSON
-  writer); `/api` subcommand handlers (`*-command.ts`, `api-toggle.ts`,
-  `select-picker.ts`, `guide-picker.ts`); `portal-projection.ts`, `staging.ts`.
+  writer); `/api` command spec, flag names, reserved vocabulary, completion
+  suppliers, and handler composition (`api-spec.ts`, `api-flags.ts`,
+  `api-vocabulary.ts`, `api-completions.ts`, `api-command.ts`) — `pi-input` is
+  the single source for `/api` routing, help, and refusals, so don't add a
+  second hand-rolled parser or help block; `/api` subcommand handlers
+  (`*-command.ts`, `oauth-init.ts`, `api-toggle.ts`, `select-picker.ts`,
+  `guide-picker.ts`); shared command-boundary validation (`command-args.ts`) and
+  init flag parsing (`oauth-init-flags.ts`); `portal-projection.ts`,
+  `staging.ts`.
 - `tools/` — one file per tool, plus `utils.ts`.
 - `__tests__/` — structural tests, no network, mocked transport (`fixtures/`
   holds `axis/`, `mediawiki/`, `oai/`).
@@ -395,7 +417,7 @@ record.
 - **Optional path segments**: trigger = variable path depth without op
   duplication → additive `optionalPathParams?: string[]`.
 - **Per-op `host?` override** (regional hosts): additive; multi-recipe domains +
-  version-prefixed op `path` cover today's cases.
+  version-prefixed op `path` cover the existing cases.
 
 **Bump rule (post-v1):** don't bump unless a guide that used to parse now fails
 to parse. An added optional field, a new enum value, or a relaxed constraint is

@@ -5,7 +5,7 @@
  * Covers the restGet hookpoint + the `loadTransform` loader:
  *  - transform shapes data; a throwing transform warns + keeps raw data,
  *    with NO disable state (a second call re-attempts).
- *  - op.transform omitted → restGet behaves as before (no transform).
+ *  - op.transform omitted → restGet does not transform.
  *  - transform returning undefined/null is returned as-is.
  *  - loadTransform resolves the named `transform` export or returns null.
  */

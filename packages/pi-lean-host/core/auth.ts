@@ -36,6 +36,7 @@ import {
 } from "./secrets-store.js";
 import { readToken, writeToken, deleteToken, slotKey } from "./oauth-store.js";
 import type { OAuthToken } from "./oauth-store.js";
+import { findGuidesByDomain } from "./guide-store.js";
 
 /**
  * The canonical secret-store key for a guide: its primary browsable domain.
@@ -219,6 +220,18 @@ export function declaredSecretRefNames(guide: ApiGuide): string[] {
 }
 
 /**
+ * Domain-level fan-out over `declaredSecretRefNames`: union of every guide
+ * claiming `domain`, deduped and sorted. Callers layer stored names or gap
+ * checks on top.
+ */
+export function declaredSecretNamesForDomain(domain: string): string[] {
+	const names = new Set<string>();
+	for (const { guide } of findGuidesByDomain(domain))
+		for (const name of declaredSecretRefNames(guide)) names.add(name);
+	return [...names].sort((a, b) => a.localeCompare(b));
+}
+
+/**
  * Metadata-only auth status footer line, shared by `api-guide` and `api-fetch`.
  * Five static-key states (no-auth → undefined / ok / nudge-provision /
  * ok-optional / optional-not-provisioned) plus the oauth2 states (ok /
@@ -291,7 +304,7 @@ export function authStatusLine(
 				return (
 					`🔑 auth: oauth2 — token expired` +
 					(token.refreshToken
-						? `, refreshable. Run /api oauth ${domain} --refresh.`
+						? `, refreshable. Run /api oauth refresh ${domain}.`
 						: `. Run /api oauth ${domain} to re-mint.`)
 				);
 			}
@@ -389,8 +402,8 @@ export function isTokenExpired(
 
 /**
  * Per-slot in-process lock keyed by `(storeDomain, slot)` — the same slot
- * derivation the token store uses (two derivations that can diverge would be
- * a second clobber), so concurrent `api-fetch` calls for the same slot
+ * derivation the token store uses (drift here would lock a different slot
+ * than the store writes), so concurrent `api-fetch` calls for the same slot
  * serialize on one read-check-refresh-write sequence. Without it, two
  * parallel calls that both see an expired token could race a refresh and
  * double-spend a rotated refresh token. Cross-slot calls don't serialize —
@@ -401,7 +414,7 @@ const tokenLocks = new Map<string, Promise<unknown>>();
 
 /**
  * Run `fn` while holding the per-slot lock — serializes any read-check-refresh-write
- * sequence for `(storeDomain, slot)`, so `--refresh`/mint paths can't race an
+ * sequence for `(storeDomain, slot)`, so refresh/mint paths can't race an
  * agent's `resolveAccessToken` into double-spending a rotated refresh token.
  */
 async function withSlotLock<T>(
@@ -620,7 +633,7 @@ export function credentialNameGap(
 	return (
 		`OAuth2 client credentials must be provisioned store NAMEs, but ${missing.map((n) => `'${n}'`).join(", ")} ` +
 		`are not in the secrets store for '${storeDomain}'. ` +
-		`Provision them first: /api secrets ${storeDomain} <name> (values never enter the transcript).`
+		`Provision them first: /api secrets ${storeDomain} <secret> (values never enter the transcript).`
 	);
 }
 
@@ -646,8 +659,8 @@ export function slotOverwriteWarning(
  * Shared by `/api oauth init` and oauth-mint — bootstrap paths that always
  * want a fresh mint, never a cached token. Both must slot-scope the delete
  * (a bare domain delete would leave a stale prior-grant/prior-issuer slot
- * surviving the re-mint). NOTE: the plain command's `--refresh` arm stays
- * inline — its delete is conditional on the flag; resolving the cached
+ * surviving the re-mint). NOTE: the plain command's `refresh` verb stays
+ * inline — its delete is conditional on the verb; resolving the cached
  * token is the default there.
  */
 export async function mintFreshClientCredentials(
@@ -920,8 +933,8 @@ async function refreshAccessToken(
 	]);
 	const fresh = tokenFromResponse(data);
 	// RFC 6749 §6: the refresh response MAY omit refresh_token (e.g. GitHub,
-	// OSM) — the old one stays valid. Carry it forward so refresh capability
-	// isn't silently destroyed on the next expiry.
+	// OSM) — the existing refresh token remains valid. Carry it forward so
+	// refresh capability isn't silently destroyed on the next expiry.
 	if (!fresh.refreshToken) fresh.refreshToken = refreshToken;
 	return fresh;
 }
@@ -1024,7 +1037,7 @@ export interface SyntheticOAuth2Fields {
 
 /**
  * Build a synthetic oauth2 auth for the guide-less bootstrap paths (`/api
- * oauth init <domain>` and api-probe's mint arm). Shared construction pattern:
+ * oauth init` leaves and api-probe's mint arm). Shared construction pattern:
  * the synthetic auth feeds the existing resolveAccessToken / mintAuthCodeToken
  * machinery, so cache/refresh/lock/stamp is shared code. Fail-closed (command
  * semantics — the probe wraps its own try/catch around the flow): invalid
@@ -1033,26 +1046,26 @@ export interface SyntheticOAuth2Fields {
 export function buildSyntheticOAuth2Auth(f: SyntheticOAuth2Fields): OAuth2Auth {
 	if (!isOAuth2Grant(f.grant)) {
 		throw new Error(
-			`--grant must be ${OAUTH2_GRANTS.join(" | ")} (got: ${String(f.grant)})`,
+			`grant must be ${OAUTH2_GRANTS.join(" | ")} (got: ${String(f.grant)})`,
 		);
 	}
 	if (!isHttpUrl(f.tokenUrl)) {
-		throw new Error(`--token-url must be an http(s) URL (got: ${f.tokenUrl})`);
+		throw new Error(`token URL must be an http(s) URL (got: ${f.tokenUrl})`);
 	}
 	if (!f.clientId) {
-		throw new Error("--client-id (a provisioned store NAME) is required.");
+		throw new Error("client ID (a provisioned store NAME) is required.");
 	}
 	if (
 		f.tokenEndpointAuthMethod !== undefined &&
 		!isOAuth2TokenEndpointAuthMethod(f.tokenEndpointAuthMethod)
 	) {
 		throw new Error(
-			`--token-endpoint-auth-method must be ${OAUTH2_TOKEN_ENDPOINT_AUTH_METHODS.join(" | ")} (got: ${String(f.tokenEndpointAuthMethod)})`,
+			`token endpoint auth method must be ${OAUTH2_TOKEN_ENDPOINT_AUTH_METHODS.join(" | ")} (got: ${String(f.tokenEndpointAuthMethod)})`,
 		);
 	}
 	if (f.authorizeUrl !== undefined && !isHttpUrl(f.authorizeUrl)) {
 		throw new Error(
-			`--authorize-url must be an http(s) URL (got: ${f.authorizeUrl})`,
+			`authorize URL must be an http(s) URL (got: ${f.authorizeUrl})`,
 		);
 	}
 	// An empty-string secret is a mistyped flag, not a credential — treat it
@@ -1095,20 +1108,20 @@ export function buildSyntheticOAuth2Auth(f: SyntheticOAuth2Fields): OAuth2Auth {
 	return auth;
 }
 
-/** CLI-flag phrasing of the shared grant-invariant codes for the
+/** Human-readable wording for the shared grant-invariant codes across the
  * bootstrap surfaces (`/api oauth init`, api-probe mint arm, oauth-mint). */
 function syntheticGrantIssueMessage(code: OAuth2GrantIssue["code"]): string {
 	switch (code) {
 		case "noneWithSecret":
-			return "--token-endpoint-auth-method none sends no client credentials — drop --client-secret.";
+			return "auth method none sends no client credentials — drop the client secret.";
 		case "ccRequiresSecret":
-			return "grant client_credentials requires --client-secret (a provisioned store NAME).";
+			return "grant client_credentials requires a client secret (a provisioned store NAME).";
 		case "ccRejectsAuthorizeUrl":
-			return "--authorize-url is only valid with --grant authorization_code (client_credentials is server-to-server).";
+			return "authorize URL is only valid with grant authorization_code (client_credentials is server-to-server).";
 		case "acRequiresAuthorizeUrl":
-			return "grant authorization_code requires --authorize-url (the provider's authorization endpoint).";
+			return "grant authorization_code requires an authorize URL (the provider's authorization endpoint).";
 		case "authorizeParamsOnCc":
-			return "--authorize-params is authorization_code-only (it customizes the consent-page URL — client_credentials has no authorize URL).";
+			return "authorize params are authorization_code-only (they customize the consent-page URL — client_credentials has no authorize URL).";
 	}
 }
 

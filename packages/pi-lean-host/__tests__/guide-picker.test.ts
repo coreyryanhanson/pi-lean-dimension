@@ -3,7 +3,7 @@
  *
  * Covers:
  *  - the TUI gate: non-TUI contexts return undefined without calling custom
- *    (the headless/RPC/print fallback keeps today's text menu).
+ *    (the headless/RPC/print fallback uses the text menu).
  *  - the pure row mapping: value=dirName, label=shortName (+ ⚠ when stale),
  *    description = guide description with an op-count fallback.
  *  - selection resolution: custom() resolving a value → the matching

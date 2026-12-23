@@ -15,9 +15,10 @@
  * Prompt order is deliberate (cheapest-to-cancel first): confirm/select →
  * picker → paste. A cancel at the confirm/select, redirect-URI input, or
  * picker never discards a completed browser
- * authorization. Any cancel throws with the two-call `init … --code`
- * escape-hatch hint (plain `/api oauth <domain> --code` cannot complete
- * guide-less; bootstrap is guide-less by definition).
+ * authorization. Any cancel throws a generic recovery hint pointing at the
+ * interactive `/api oauth init <domain>` wizard (a re-call starts a fresh
+ * authorization; plain `/api oauth <domain> --code=<paste>` cannot complete
+ * guide-less — bootstrap is guide-less by definition).
  *
  * Learn-gated: rides the existing `pi-lean-dimension.api-learn` ToolsetSpec —
  * no new spec, no runtime re-gate (masking is the gate).
@@ -36,7 +37,6 @@ import {
 	OAuthTokenMissingError,
 } from "../core/auth.js";
 import type { SyntheticOAuth2Fields } from "../core/auth.js";
-import { initFlagsFromFields } from "../core/oauth-command.js";
 import {
 	confirmTokenUrl,
 	mintAuthCodeToken,
@@ -46,21 +46,11 @@ import { readToken } from "../core/oauth-store.js";
 import { pickChecklist } from "../core/select-picker.js";
 import { appendFooter } from "./utils.js";
 
-/** The exact two-call completion command for the escape-hatch hint. */
-export function escapeHatchCommand(
-	domain: string,
-	fields: SyntheticOAuth2Fields,
-): string {
-	const flags = initFlagsFromFields(fields);
-	return `/api oauth init ${domain} ${flags.join(" ")} --code <redirect-url-or-code>`;
-}
-
-function cancelledError(domain: string, fields: SyntheticOAuth2Fields): Error {
+function cancelledError(domain: string): Error {
 	return new Error(
 		`OAuth2 mint cancelled — nothing was provisioned. ` +
 			`Stop and ask the user how to proceed (a re-call starts a FRESH authorization). ` +
-			`If they already authorized in their browser, they can finish without re-consenting via: ` +
-			escapeHatchCommand(domain, fields),
+			`For interactive setup, run: /api oauth init ${domain}`,
 	);
 }
 
@@ -76,7 +66,7 @@ export const oauthMintTool = defineTool({
 		"The agent researches the provider's OAuth2 shape; this tool does no discovery — supply grant, tokenUrl, authorizeUrl, scopes, and credentials from your research.",
 		"Never for static-key / API-key providers — use api-probe's inline auth or /api secrets instead.",
 		"clientId / clientSecret are secrets-store NAMES, never literal values.",
-		"If the user cancels a prompt, STOP and ask how to proceed — never auto-re-call. A re-call starts a fresh authorization; the cancel error prints the /api oauth init … --code two-call form to finish without re-consenting.",
+		"If the user cancels a prompt, STOP and ask how to proceed — never auto-re-call. A re-call starts a fresh authorization; the cancel error points at the interactive `/api oauth init <domain>` wizard.",
 	],
 
 	parameters: Type.Object({
@@ -173,10 +163,10 @@ export const oauthMintTool = defineTool({
 			authorizeParams?: Record<string, string>;
 		};
 
-		// H1 — one guard at the top; no degraded half-flow.
+		// One guard at the top; no degraded half-flow.
 		if (!ctx.hasUI) {
 			throw new Error(
-				"oauth-mint requires an interactive session — use the `/api oauth init <domain> --grant … --token-url …` flags instead, or run pi interactively.",
+				"oauth-mint requires an interactive session — use the `/api oauth init <grant> <domain> --token-url=<tokenUrl>` flags instead, or run pi interactively.",
 			);
 		}
 
@@ -232,19 +222,19 @@ export const oauthMintTool = defineTool({
 					`Confirm the token endpoint for '${storeDomain}' — exchange credentials at ${p.tokenUrl} (client: '${p.clientId}'; the client secret is sent to this URL). Redirect URI: ${redirectUri}`,
 					["Confirm", "Change redirect URI"],
 				);
-				if (choice === undefined) throw cancelledError(p.domain, fields);
+				if (choice === undefined) throw cancelledError(p.domain);
 				if (choice === "Confirm") break;
 				const entered = await ctx.ui.input(
 					`Redirect URI for '${storeDomain}' — where the provider sends the auth code (must match your app registration). Proposed: ${redirectUri}`,
 					`Enter to keep ${redirectUri}, or type an override`,
 				);
-				if (entered === undefined) throw cancelledError(p.domain, fields);
+				if (entered === undefined) throw cancelledError(p.domain);
 				if (entered !== "") redirectUri = entered;
 			}
 		} else if (
 			!(await confirmTokenUrl(ctx, storeDomain, p.tokenUrl, p.clientId))
 		)
-			throw cancelledError(p.domain, fields);
+			throw cancelledError(p.domain);
 
 		// Scopes checklist — the human's affirmative grant. No scopes → skip.
 		let pickedScopes: string[] | undefined;
@@ -260,7 +250,7 @@ export const oauthMintTool = defineTool({
 						: { description: s.description }),
 				})),
 			);
-			if (picked === undefined) throw cancelledError(p.domain, fields);
+			if (picked === undefined) throw cancelledError(p.domain);
 			pickedScopes = picked;
 		}
 
@@ -279,10 +269,9 @@ export const oauthMintTool = defineTool({
 				const overwrite = slotOverwriteWarning(finalSynthetic, storeDomain);
 				if (overwrite) ctx.ui.notify(overwrite, "warning");
 				// Bootstrap wants a fresh mint, not a cached token (mirrors the
-				// init wizard / --refresh path). Slot-scoped delete inside the
-				// shared helper: a bare domain delete would leave a stale
-				// prior-grant/prior-issuer slot surviving the re-mint — the exact
-				// clobber the slot keying fixes.
+				// init wizard / refresh verb path). mintFreshClientCredentials
+				// deletes only the target slot, so a sibling grant/issuer token
+				// survives the re-mint.
 				await mintFreshClientCredentials(finalSynthetic, storeDomain);
 			} else {
 				// Prints the authorize URL + paste prompt (retry loop inside);
@@ -292,8 +281,7 @@ export const oauthMintTool = defineTool({
 				});
 			}
 		} catch (err) {
-			if (err instanceof OAuthTokenMissingError)
-				throw cancelledError(p.domain, fields);
+			if (err instanceof OAuthTokenMissingError) throw cancelledError(p.domain);
 			throw err;
 		}
 

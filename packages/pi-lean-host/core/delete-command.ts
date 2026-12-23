@@ -1,17 +1,15 @@
 /**
- * `/api delete <domain> [guide]` — remove a guide directory and invalidate
- * the per-session guide-store cache (closing the ghost-guide cache bug that
- * `bash rm` leaves behind).
+ * `/api delete <domain> [--guide=<shortName>]` — remove a guide directory and
+ * invalidate the per-session guide-store cache so the next api-guide /
+ * api-fetch call does not serve the removed guide.
  *
- * - `delete <domain>`         — whole-domain delete (interactive confirm).
- * - `delete <domain> <guide>` — delete one guide by shortName (no confirm).
- * - `delete --help`           — usage.
+ * - `delete <domain>`                    — whole-domain delete (interactive confirm).
+ * - `delete <domain> --guide=<shortName>` — delete one guide by shortName (no confirm).
  *
  * Whole-domain delete mirrors `/api secrets --delete` (interactive confirm);
- * single-guide delete mirrors `/api secrets --delete <domain> <name>` (no
- * confirm). After the `rm -rf` of the directory, `invalidateCache()` so the
- * next api-guide / api-fetch doesn't see a ghost guide — the load-bearing
- * reason this beats `bash rm`.
+ * single-guide delete mirrors `/api secrets --delete <domain> <secret>` (no
+ * confirm). After the `rm -rf` of the directory, `invalidateCache()` drops the
+ * stale entry so a shell-side removal is not served from cache.
  *
  * Always-available (runs in **on** mode), not learn-gated, and not refused by
  * the focus-mode guard — it writes no toolset state (peer of secrets/verify).
@@ -21,84 +19,58 @@
  */
 
 import type { ExtensionCommandContext } from "@earendil-works/pi-coding-agent";
+import type { Flags } from "pi-input/command";
 import { existsSync, rmSync } from "node:fs";
 import { join } from "node:path";
+import { API_FLAG_NAMES, stringFlag } from "./api-flags.js";
 import {
 	findGuidesByDomain,
 	invalidateCache,
 	getUserGuidesDir,
 } from "./guide-store.js";
-import {
-	formatGuideListings,
-	selectGuideByShortName,
-	shortNameErrorText,
-} from "./guide-catalog.js";
-import { pickGuide } from "./guide-picker.js";
-import { assertSafeDomain } from "./path-template.js";
-
-/** Usage, surfaced by `--help`. */
-function helpText(): string {
-	return [
-		"Usage: /api delete <domain> [guide]",
-		"  /api delete <domain>            delete the whole guide directory (interactive confirm)",
-		"  /api delete <domain> <guide>    delete one guide by shortName (no confirm)",
-		"  /api delete --help              this help",
-		"",
-		"  Removes the directory and invalidates the per-session guide cache, so the",
-		"  next api-guide / api-fetch no longer lists it (bash rm leaves a ghost).",
-		"  The agent has no delete tool — this is a human-typed recovery gesture.",
-	].join("\n");
-}
+import { formatGuideListings } from "./guide-catalog.js";
+import { pickGuide, pickGuideForCommand } from "./guide-picker.js";
+import { guardSafeDomain } from "./command-args.js";
 
 /**
- * Handle the `delete` subcommand of `/api`.
+ * Handle the `delete` rule of `/api`.
  *
- * @param args  The text after "delete" ("" / "<domain>" / "<domain> <guide>").
+ * @param args  Structured positional args (`[domain]`)
+ * @param flags Resolved declared flags (`guide`)
  * @param ctx   The extension command context
  */
 export async function handleDeleteSubcommand(
-	args: string,
+	args: readonly string[],
+	flags: Flags,
 	ctx: ExtensionCommandContext,
 ): Promise<void> {
-	const parts = args.trim().split(/\s+/).filter(Boolean);
-
-	if (parts.includes("--help") || parts.includes("help")) {
-		ctx.ui.notify(helpText(), "info");
-		return;
-	}
-
-	const domain = parts[0];
-	const guideSelector = parts[1];
-
-	if (!domain) {
-		ctx.ui.notify(
-			"Usage: /api delete <domain> [guide] — see /api delete --help.",
-			"warning",
-		);
-		return;
-	}
+	const domain = args[0]!;
+	const guideSelector = stringFlag(flags, API_FLAG_NAMES.guide);
 
 	// Path-traversal guard before any filesystem access — the literal-dir
 	// fallback below joins the domain into the guides dir.
-	try {
-		assertSafeDomain(domain);
-	} catch (err) {
-		ctx.ui.notify(
-			err instanceof Error ? err.message : `Invalid domain '${domain}'.`,
-			"warning",
-		);
-		return;
-	}
+	if (guardSafeDomain(ctx, domain) === undefined) return;
 
 	const matches = findGuidesByDomain(domain);
 
 	if (matches.length === 0) {
+		const literalDir = join(getUserGuidesDir(), domain);
+		if (guideSelector !== undefined) {
+			ctx.ui.notify(
+				`No guide named '${guideSelector}' for '${domain}'. ` +
+					(existsSync(literalDir)
+						? `Run /api delete ${domain} without --guide to remove the malformed guide directory.`
+						: `Call api-guide({}) to list available guides, or api-learn({domain: "${domain}"}) to author one.`),
+				"warning",
+			);
+			return;
+		}
 		// Literal-dir fallback: a malformed guide's `domains:` block is
 		// unreadable, so findGuidesByDomain can't address it — but the
 		// malformed catalog line shows its dirName. `/api delete <dirName>`
 		// recovers it. Whole-domain delete (confirm) since the guide can't be
 		// enumerated from it.
-		if (existsSync(join(getUserGuidesDir(), domain))) {
+		if (existsSync(literalDir)) {
 			await deleteDir(ctx, domain, true);
 			return;
 		}
@@ -112,19 +84,14 @@ export async function handleDeleteSubcommand(
 
 	// guide selector present → resolve by shortName (1 or N guides), no confirm.
 	if (guideSelector) {
-		const sel = selectGuideByShortName(matches, guideSelector);
-		if (!sel.ok) {
-			ctx.ui.notify(
-				shortNameErrorText(
-					sel,
-					domain,
-					guideSelector,
-					`Call /api delete ${domain} to see the menu.`,
-				),
-				"warning",
-			);
-			return;
-		}
+		const sel = await pickGuideForCommand(
+			ctx,
+			domain,
+			guideSelector,
+			matches,
+			"/api delete",
+		);
+		if (!sel) return;
 		await deleteDir(ctx, sel.dirName, false);
 		return;
 	}
@@ -143,7 +110,7 @@ export async function handleDeleteSubcommand(
 			[
 				`${matches.length} API guides for '${domain}':`,
 				formatGuideListings(matches),
-				`Call /api delete ${domain} <shortName> to delete one guide (no confirm).`,
+				`Call /api delete ${domain} --guide=<shortName> to delete one guide (no confirm).`,
 			].join("\n"),
 			"info",
 		);

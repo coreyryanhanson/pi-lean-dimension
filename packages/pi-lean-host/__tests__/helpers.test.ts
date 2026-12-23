@@ -2176,7 +2176,7 @@ describe("listStyle — multi-value query params", () => {
 		expect(r.params["id[]"]).toBeUndefined();
 	});
 
-	it("a scalar ignores listStyle (today's wire bytes unchanged)", async () => {
+	it("a scalar ignores listStyle (wire bytes unchanged)", async () => {
 		const r = await fetchUrlFor({ id: { listStyle: "comma" } }, { id: "solo" });
 		expect(r.url).toContain("id=solo");
 		expect(r.url).not.toContain("%2C");
