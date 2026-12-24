@@ -1,10 +1,6 @@
 /**
- * Tests for /web cookies subcommands (list, clear, import) and the
- * case-strict sub-command dispatch (keywords and flags match exact-case;
- * payload case is preserved).
- *
- * Dispatcher-level casing pins (payload case survival, strictness at the
- * /web dispatch step) live in browser-toggle.test.ts.
+ * Tests for /web cookies subcommands: dispatch, target resolution, and
+ * flow behavior through the production /web spec.
  */
 
 import { describe, it, expect, beforeEach, afterEach, vi } from "vitest";
@@ -77,10 +73,9 @@ vi.mock("node:os", async (importOriginal) => {
 	};
 });
 
-import browserToggle from "../browser-toggle.js";
-import { handleCookiesSubcommand } from "../browser-cookies.js";
 import { setConversationDefaultProfile } from "../core/shared/portal-state.js";
-import { mockPi, mockCtx, captureWebHandler } from "./helpers/mock-pi.js";
+import { mockCtx } from "./helpers/mock-pi.js";
+import { runWebForTest } from "./helpers/web-command-adapter.js";
 import { uniqueName } from "./helpers/setup-temp-dir.js";
 import {
 	profileFilePath,
@@ -108,24 +103,16 @@ import {
 	withProbe,
 } from "./helpers/cookie-fixtures.js";
 
-async function dispatch(args: string): Promise<ReturnType<typeof mockCtx>> {
-	const { pi } = mockPi();
-	browserToggle(pi);
-	const ctx = mockCtx();
-	await captureWebHandler(pi)(args, ctx);
-	return ctx;
-}
-
 /** Set the conversation default in portal-state (which the handler reads
- * directly), then dispatch. Every call names its default explicitly, so
- * tests stay order-independent. */
+ * directly), then dispatch through the production spec. Every call names its
+ * default explicitly, so tests stay order-independent. */
 async function runCookiesSubcommand(
 	kw: string,
 	ctx: ReturnType<typeof mockCtx>,
 	conversationDefaultProfile: string | undefined,
 ): Promise<void> {
 	setConversationDefaultProfile(conversationDefaultProfile);
-	await handleCookiesSubcommand(kw, ctx);
+	await runWebForTest(`cookies ${kw}`, ctx);
 }
 
 // Shared isolation for every describe: module state, the on-disk profile
@@ -322,7 +309,7 @@ describe("/web cookies import", () => {
 	it("bare import under a non-TUI mode falls through to the usage text and writes nothing", async () => {
 		const ctx = mockCtx({ mode: "rpc" });
 		await runCookiesSubcommand("import", ctx, "p");
-		expect(lastNotify(ctx)).toContain("Usage: /web cookies import [file]");
+		expect(lastNotify(ctx)).toContain("Usage: /web cookies import [<file>]");
 		// The paste dialog is TUI-only — the hint must still surface here.
 		expect(lastNotify(ctx)).toContain("paste dialog");
 		expect(lastNotify(ctx)).toContain("Nothing was written.");
@@ -330,15 +317,28 @@ describe("/web cookies import", () => {
 		expect(existsSync(profileFilePath("p"))).toBe(false);
 	});
 
-	it("keyword case is strict: 'IMPORT <path>' lands in the unknown-subcommand error", async () => {
-		const p = writeFixture(`${nsLine("example.com", "sid", "v1")}\n`);
+	it("a quoted path with spaces imports cleanly", async () => {
+		const p = writeFixture(
+			`${nsLine("example.com", "sid", "v1")}\n`,
+			"with space.txt",
+		);
 		const profile = uniqueName("p");
 		const ctx = mockCtx();
-		await runCookiesSubcommand(`IMPORT ${p}`, ctx, profile);
-		expect(lastNotify(ctx)).toContain(
-			`Unknown cookies sub-command: "IMPORT ${p}"`,
-		);
-		expect(existsSync(profileFilePath(profile))).toBe(false);
+		await runCookiesSubcommand(`import "${p}"`, ctx, profile);
+		expect(lastNotify(ctx)).toContain("Imported 1 cookie(s)");
+	});
+
+	it("a quoted empty path is present data — refuses as a non-file in TUI and non-TUI, never opens the paste dialog", async () => {
+		const cwd = join(HOMEDIR, uniqueName("cwd-empty-import"));
+		mkdirSync(cwd, { recursive: true });
+		for (const mode of ["tui", "rpc"] as const) {
+			const profile = uniqueName("p");
+			const ctx = mockCtx({ mode, cwd });
+			await runCookiesSubcommand('import ""', ctx, profile);
+			expect(lastNotify(ctx)).toContain("not a regular file");
+			expect(ctx.ui.editor).not.toHaveBeenCalled();
+			expect(existsSync(profileFilePath(profile))).toBe(false);
+		}
 	});
 
 	// ── Profile resolution ──
@@ -822,11 +822,14 @@ describe("/web cookies import", () => {
 
 	it("import honors the conversation default set via /web profile", async () => {
 		const profile = uniqueName("p");
-		await dispatch(`profile create ${profile}`);
-		await dispatch(`profile ${profile}`);
+		await runWebForTest(`profile create ${profile}`, mockCtx());
+		await runWebForTest(`profile ${profile}`, mockCtx());
 		const p = writeFixture(`${nsLine("example.com", "sid", "v1")}\n`);
-		const ctx = await dispatch(`cookies import ${p}`);
-		expect(lastNotify(ctx)).toContain(`'${profile}'`);
+		const ctx = mockCtx();
+		await runWebForTest(`cookies import ${p}`, ctx);
+		expect(lastNotify(ctx)).toContain(
+			`Imported 1 cookie(s) into profile '${profile}'`,
+		);
 		expect(existsSync(profileFilePath(profile))).toBe(true);
 	});
 
@@ -846,10 +849,10 @@ describe("/web cookies import", () => {
 		return ctx;
 	}
 
-	it("bare IMPORT (mis-cased) is an unknown subcommand under the TUI mock", async () => {
+	it("bare IMPORT (mis-cased) is refused without opening the paste dialog", async () => {
 		const ctx = mockCtx();
 		await runCookiesSubcommand("IMPORT", ctx, "p");
-		expect(lastNotify(ctx)).toContain('Unknown cookies sub-command: "IMPORT"');
+		expect(ctx.ui.notify).toHaveBeenCalledWith(expect.any(String), "error");
 		expect(ctx.ui.editor).not.toHaveBeenCalled();
 	});
 
@@ -1206,6 +1209,34 @@ describe("/web cookies export", () => {
 		);
 	});
 
+	it("a quoted path with spaces exports cleanly", async () => {
+		const profile = uniqueName("work");
+		saveCookie(profile, "sid", "disk-value");
+		mkdirSync(HOMEDIR, { recursive: true });
+		const out = join(HOMEDIR, `${uniqueName("export")} with space.txt`);
+		const ctx = mockCtx();
+		await runCookiesSubcommand(`export "${out}"`, ctx, profile);
+		expect(lastNotify(ctx)).toContain("Exported 1 cookie(s)");
+		expect(readFileSync(out, "utf-8")).toContain("\tsid\tdisk-value");
+	});
+
+	it("a quoted empty path is present data — fails the write and writes nothing in TUI and non-TUI", async () => {
+		const profile = uniqueName("work");
+		saveCookie(profile, "sid", "disk-value");
+		const cwd = join(HOMEDIR, uniqueName("cwd-empty-export"));
+		mkdirSync(cwd, { recursive: true });
+		for (const mode of ["tui", "rpc"] as const) {
+			const ctx = mockCtx({ mode, cwd });
+			await runCookiesSubcommand('export ""', ctx, profile);
+			expect(lastNotify(ctx)).toContain("Nothing was written.");
+			expect(lastNotify(ctx)).not.toContain("Exported");
+			const calls = ctx.ui.notify.mock.calls as unknown as Array<
+				[string, string]
+			>;
+			expect(calls[calls.length - 1]?.[1]).toBe("warning");
+		}
+	});
+
 	it("a live session on the target profile exports the live jar", async () => {
 		const profile = uniqueName("work");
 		const live = addLiveSession(profile);
@@ -1355,17 +1386,6 @@ describe("/web cookies clear", () => {
 		expect(plugin.calls.get("navigate")).toBeUndefined();
 		expect(plugin.calls.get("getCookies")).toBeUndefined();
 		expect(plugin.calls.get("clearCookies")).toBeUndefined();
-	});
-
-	it("inner whitespace before --confirm is normalized, like remove/forget", async () => {
-		const profile = uniqueName("work");
-		saveStateWithOrigin(profile, "old-sid");
-		const ctx = mockCtx();
-		await runCookiesSubcommand("clear  --confirm", ctx, profile);
-		const msg = lastNotify(ctx);
-		expect(msg).not.toContain("Unknown cookies sub-command");
-		expect(msg).toContain(`Cleared cookies for profile '${profile}'`);
-		expect(readState(profile).cookies).toHaveLength(0);
 	});
 
 	it("a missing saved-state file is a reported no-op — nothing written, no profile directory recreated, sweep still runs", async () => {
@@ -1583,6 +1603,37 @@ describe("/web cookies clear", () => {
 
 	// ── None target ──
 
+	it("a none target with no live session refuses at the pre-confirm warning", async () => {
+		const ctx = mockCtx();
+		await runCookiesSubcommand("clear", ctx, "none");
+		const msg = lastNotify(ctx);
+		expect(msg).toContain("Profile mode is 'none'");
+		expect(msg).toContain("/web profile session");
+		expect(msg).not.toContain("This will clear ALL cookies");
+	});
+
+	it("a degraded session target refuses at the pre-confirm warning with the degrade notice", async () => {
+		const ctx = mockCtx({
+			sessionManager: { getSessionId: () => undefined },
+		});
+		await runCookiesSubcommand("clear", ctx, "session");
+		const msg = lastNotify(ctx);
+		expect(msg).toContain("degraded to none");
+		expect(msg).toContain("Profile mode is 'none'");
+		expect(msg).not.toContain("This will clear ALL cookies");
+	});
+
+	it("a none target with a live none-mode session warns before clearing", async () => {
+		addLiveSession(undefined);
+		const ctx = mockCtx();
+		await runCookiesSubcommand("clear", ctx, "none");
+		const msg = lastNotify(ctx);
+		expect(msg).toContain(
+			"This will clear ALL cookies for the current session",
+		);
+		expect(msg).toContain("clear --confirm");
+	});
+
 	it("a none target clears a live none-mode session's ephemeral jar and persists nothing", async () => {
 		const live = addLiveSession(undefined);
 		const ctx = mockCtx();
@@ -1682,27 +1733,12 @@ describe("/web cookies remove", () => {
 	});
 
 	describe("subcommand case-strictness", () => {
-		it("'LIST' and 'CLEAR --CONFIRM' are unknown subcommands echoing the original case", async () => {
-			const listCtx = mockCtx();
-			await runCookiesSubcommand("LIST", listCtx, uniqueName("p"));
-			expect(lastNotify(listCtx)).toContain(
-				'Unknown cookies sub-command: "LIST"',
-			);
-			const clearCtx = mockCtx();
-			await runCookiesSubcommand("CLEAR --CONFIRM", clearCtx, uniqueName("p"));
-			expect(lastNotify(clearCtx)).toContain(
-				'Unknown cookies sub-command: "CLEAR --CONFIRM"',
-			);
-		});
-
-		it("a mis-cased --CONFIRM flag removes nothing and reports no match (fail-closed)", async () => {
+		it("a mis-cased --CONFIRM flag is refused and removes nothing", async () => {
 			const profile = uniqueName("work");
 			saveCookies(profile, [savedCookie("X")]);
 			const ctx = mockCtx();
 			await runCookiesSubcommand("remove X --CONFIRM", ctx, profile);
-			expect(lastNotify(ctx)).toContain(
-				`No cookies named 'X --CONFIRM' in profile '${profile}'.`,
-			);
+			expect(ctx.ui.notify).toHaveBeenCalledWith(expect.any(String), "error");
 			expect(readState(profile).cookies).toHaveLength(1);
 		});
 
@@ -2058,6 +2094,19 @@ describe("/web cookies remove", () => {
 			"Usage: /web cookies remove <name> [--confirm]",
 		);
 	});
+
+	it("a quoted empty name is present data — filters for '' instead of opening the picker or usage warning", async () => {
+		const profile = uniqueName("work");
+		saveCookies(profile, [savedCookie("sid")]);
+		for (const mode of ["tui", "rpc"] as const) {
+			const ctx = mockCtx({ mode });
+			await runCookiesSubcommand('remove ""', ctx, profile);
+			expect(ctx.ui.custom).not.toHaveBeenCalled();
+			expect(lastNotify(ctx)).toContain("No cookies named ''");
+			expect(lastNotify(ctx)).not.toContain("Usage:");
+			expect(readState(profile).cookies).toHaveLength(1);
+		}
+	});
 });
 
 describe("/web cookies forget", () => {
@@ -2204,6 +2253,19 @@ describe("/web cookies forget", () => {
 		);
 	});
 
+	it("a quoted empty domain is present data — filters for '' instead of opening the picker or usage warning", async () => {
+		const profile = uniqueName("work");
+		saveCookies(profile, [savedCookie("sid")]);
+		for (const mode of ["tui", "rpc"] as const) {
+			const ctx = mockCtx({ mode });
+			await runCookiesSubcommand('forget ""', ctx, profile);
+			expect(ctx.ui.custom).not.toHaveBeenCalled();
+			expect(lastNotify(ctx)).toContain("No cookies with domain ''");
+			expect(lastNotify(ctx)).not.toContain("Usage:");
+			expect(readState(profile).cookies).toHaveLength(1);
+		}
+	});
+
 	it("the no-argument form opens the domain picker in the TUI and forgets the checked domains dot-blind", async () => {
 		const profile = uniqueName("work");
 		saveCookies(profile, [
@@ -2226,11 +2288,40 @@ describe("/web cookies forget", () => {
 		]);
 	});
 
-	it("the unknown-subcommand usage line names the new subcommands", async () => {
+	it("an unknown subcommand is refused as unknown input", async () => {
 		const ctx = mockCtx();
 		await runCookiesSubcommand("bogus", ctx, undefined);
-		const msg = lastNotify(ctx);
-		expect(msg).toContain("remove <name> [--confirm]");
-		expect(msg).toContain("forget <domain> [--confirm]");
+		expect(ctx.ui.notify).toHaveBeenCalledWith(expect.any(String), "error");
 	});
+});
+
+describe("/web cookies --confirm placement", () => {
+	it.each([
+		["clear", "", (p: string) => `Cleared cookies for profile '${p}'`],
+		["remove", "sid", () => "Removed 1 cookie(s) named 'sid'"],
+		[
+			"forget",
+			"example.com",
+			() => "Removed 1 cookie(s) with domain 'example.com'",
+		],
+	] as const)(
+		"%s accepts --confirm in any structured-head slot",
+		async (verb, payload, notice) => {
+			const arg = payload ? ` ${payload}` : "";
+			// clear has no payload, so its after-verb and after-payload slots are the same line.
+			const lines = new Set([
+				`--confirm ${verb}${arg}`,
+				`${verb} --confirm${arg}`,
+				`${verb}${arg} --confirm`,
+			]);
+			for (const line of lines) {
+				const profile = uniqueName("work");
+				saveCookies(profile, [savedCookie("sid", "example.com")]);
+				const ctx = mockCtx();
+				await runCookiesSubcommand(line, ctx, profile);
+				expect(lastNotify(ctx)).toContain(notice(profile));
+				expect(readState(profile).cookies).toHaveLength(0);
+			}
+		},
+	);
 });

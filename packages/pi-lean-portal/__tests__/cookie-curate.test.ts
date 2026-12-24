@@ -1,13 +1,12 @@
 /**
  * Unit tests for cookie-curate.ts — the pure, context-free half of the
- * curated-removal flow: argument splitting, match predicates, the
+ * curated-removal flow: match predicates, the
  * pre-removal gate, the readability cap, and the per-session sweep
  * outcome rendering. No ExtensionContext, no browser, no disk.
  */
 
 import { describe, it, expect } from "vitest";
 import {
-	splitConfirm,
 	nameFilter,
 	domainFilter,
 	cappedList,
@@ -22,34 +21,6 @@ const cookie = (name: string, domain?: string, path?: string): Cookie =>
 	domain === undefined || path === undefined
 		? { name, value: "v" }
 		: { name, value: "v", domain, path };
-
-describe("splitConfirm", () => {
-	it("splits the argument from a trailing --confirm", () => {
-		expect(splitConfirm("session-id --confirm")).toEqual({
-			arg: "session-id",
-			confirm: true,
-		});
-	});
-	it("treats a bare --confirm as the flag, not a name", () => {
-		expect(splitConfirm("--confirm")).toEqual({ arg: "", confirm: true });
-	});
-	it("keeps the argument without the flag", () => {
-		expect(splitConfirm("session-id")).toEqual({
-			arg: "session-id",
-			confirm: false,
-		});
-	});
-	it("treats a mis-cased flag as part of the argument; only exact '--confirm' splits", () => {
-		expect(splitConfirm("Session-ID --CONFIRM")).toEqual({
-			arg: "Session-ID --CONFIRM",
-			confirm: false,
-		});
-		expect(splitConfirm("Session-ID --confirm")).toEqual({
-			arg: "Session-ID",
-			confirm: true,
-		});
-	});
-});
 
 describe("nameFilter", () => {
 	it("matches the exact case-sensitive name", () => {

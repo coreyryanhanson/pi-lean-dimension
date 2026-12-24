@@ -336,6 +336,18 @@ describe("Router session / profile dispatch", () => {
 			expect(result.error).toContain("Profile name must be a non-empty string");
 			expect(result.errorKind).toBe("profile-refusal");
 		});
+
+		it("refuses a reserved /web command word with the shared validation message", async () => {
+			const result = await router.navigate("https://example.com", {
+				tiers: { explicit: "import" },
+			});
+
+			expect(result.success).toBe(false);
+			expect(result.errorKind).toBe("profile-refusal");
+			expect(result.error).toContain(
+				"'import' is a reserved /web command word",
+			);
+		});
 	});
 
 	// ─── Explicit named-profile existence ──────────────────

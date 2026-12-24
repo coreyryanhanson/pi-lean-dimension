@@ -64,6 +64,17 @@ first: explicit `profile` tool param > conversation default
 - The refusal text is `formatProfileRefusal`: at most 10 existing names, the
   `/web profile create <name>` remedy, and a labelled `profile="session"` /
   `"none"` fallback last.
+- **Profile name policy.** `sanitizeProfileName` is the single
+  validation-wording owner: the regex is `^[a-zA-Z0-9_][a-zA-Z0-9_-]{0,63}$` (no
+  leading `-`), and reserved names come from the neutral `core/web-words.ts`
+  vocabulary shared with `web-spec.ts` (pinned to `reservedLiterals(webSpec)` by
+  tests). Those exact messages surface from the profile handler warning, the
+  `browser.defaultProfile` config-load warning (which then falls back to
+  `session`), and the navigate refusal. The use-time reserved check folds case
+  (`None`, `SESSION`) because pi-input's reserved words match exactly.
+  Directories whose names fail validation stay on disk unaddressable — no
+  migration or rename; `clear-all --confirm` clears valid profiles and reports
+  the skipped invalid directories as failures.
 - **Session names are not user-facing.** A `_session-*` name is accepted only
   when it is exactly this conversation's `sessionProfileName(piSessionId)` — a
   foreign one would adopt another conversation's cookies. Name-taking
@@ -114,22 +125,19 @@ production orphans saved state).
   its freshly-raised `httpOnly` / `secure`. The import lift narrows that window
   in-process only; a concurrent process can still race it.
 
-## Cookies (`browser-cookies.ts`)
+## Cookies (`browser-cookies.ts`, `cookies-*.ts`)
 
-Every `/web cookies` subcommand targets the **resolved profile** (above), with
-**no live-session tier**: the running session never redefines the target. The
-import/export formats live in `core/shared/cookie-import.ts`; paste and file
-acquisition in `core/shared/cookie-source.ts`. Live calls go straight to the
-owning plugin, never through the router — `requireInteractiveSession` would
-create a session and navigate.
+Flows live in `cookies-read.ts`, `cookies-clear.ts`, `cookies-remove.ts`, and
+`cookies-import.ts`; the shared target, live-vs-disk, sweep, and corrupt-state
+contract is canonical in `cookies-shared.ts`'s module header. Import/export
+formats live in `core/shared/cookie-import.ts`; paste/file acquisition in
+`core/shared/cookie-source.ts`.
 
-The read source is the live jar only when this conversation's own session record
-holds a running, non-crashed context on that profile whose plugin is still
-registered and passes the synchronous `hasLiveContext(taskId)` probe — a field
-read no backend may answer with browser contact, so a cookie command cannot
-respawn a dead bridge or launch a browser (family detail under "Engine parity
-notes"). Otherwise it is the target's saved state on disk, labelled as such (a
-missing file lists empty; corrupt state warns and lists nothing).
+Structured input: optional `remove`/`forget`/`import`/`export` payload slots
+distinguish an omitted slot (`args[0] === undefined`) from a presented token
+(`args[0] === ""`) — the latter is data (write error, non-file refusal, or
+no-match notice) and never opens a picker or paste dialog. Cookie payload slots
+have no completion suppliers.
 
 | subcommand          | live jar                 | disk                 | refuses                                     |
 | ------------------- | ------------------------ | -------------------- | ------------------------------------------- |
@@ -138,62 +146,6 @@ missing file lists empty; corrupt state warns and lists nothing).
 | `remove` / `forget` | swept through the filter | filtered write       | multi-match without a picker, corrupt state |
 | `import`            | synced best-effort       | written last         | corrupt state, none-mode                    |
 | `export`            | read                     | read                 | existing file, none-mode                    |
-
-Shared lifecycle rules:
-
-- **Destructive writes sweep first, and sweep outcomes matter.**
-  `clearProfileState(profileName, { mode })` in `core/live-jars.ts` is the one
-  sweep-then-write lifecycle: `mode: "cookies"` keeps origins/localStorage on
-  disk (`clear --confirm`), `mode: "all"` unlinks the state file
-  (`profile clear`). Handlers render, the helper owns ordering and the write
-  result — a failure is reported, never claimed as success. Results distinguish
-  `removed` / `partial` / `failed`; `partial`/`failed` escalate to a stale-jar
-  warning, and a verified-alive own-jar mid-batch failure aborts and skips the
-  disk write. A sweep warns that swept sessions still hold localStorage, which
-  their next save restores (shortcut: `BrowserPlugin` cannot clear localStorage
-  yet).
-- Traversal is `forEachLiveSession` / `stillOnProfile`, over **running**
-  sessions (`getRunningSessions()`, not the display filter, so a session whose
-  first navigation has not resolved is still reached), skipping sessions the
-  probe verifies dead. A session whose plugin is gone is `unreachable`, not
-  failed: its jar cannot be called, so it can neither revive a clear nor clobber
-  an import — reported neutrally via `unreachableJarNotice`, never as a warning.
-- **Corrupt state.** Default `onCorrupt: "repair"`: `clear` overwrites corrupt
-  state with a valid empty one, and _is_ the repair. `remove` / `forget` pass
-  `onCorrupt: "refuse"`, and `import` refuses over corrupt state too, so the
-  preflight fires before any jar is touched or a picker opens.
-- **Couldn't classify is a re-probe.** A failed live call is classified by
-  re-running the probe: verified-dead → the disk path, verified-alive → refusal
-  with nothing modified.
-
-Per-subcommand detail:
-
-- **`clear --confirm`** replaces the saved set (`removeSavedCookies()`) rather
-  than merging — a merge would let a stale jar revive cleared cookies — and
-  sweeps every _other_ running session's jar on the target first, other
-  conversations' included, best-effort. A missing saved-state file is a reported
-  no-op that does not re-materialize the profile dir.
-- **`remove <name> --confirm`** removes the single case-sensitive name match; a
-  multi-match refuses toward the picker. **`forget <domain> --confirm`** removes
-  every dot-blind domain match (`example.com` and `.example.com` are one bucket;
-  subdomains never cascade).
-- **Pickers** (`cookie-picker.ts` owns the design and keybindings): the checked
-  subset (membership over `cookieKey()` triples) is what gets removed, never the
-  whole name-match set, and a picker never also demands `--confirm`. Non-TUI
-  modes refuse, listing the matching domains.
-- **`export [file]`** reads through the same path as `list`
-  (`readCookieView()`), refuses to overwrite and never mkdirs; `sameSite` is
-  dropped and cookies the format cannot represent are omitted and counted.
-- **`import [file]`** syncs matching live sessions through the plugin, then
-  persists via `saveStorageState` last so its write is final. Imported cookies
-  never lower an existing `httpOnly` / `secure` on collision
-  (`liftSecurityAttributes()`, dot-blind key) — the lift is import-scoped by
-  design, because backend saves stay jar-authoritative. Paste mode is TUI-only
-  and lossy at the editor boundary (submit trims trailing spaces), so file mode
-  is the exact path for such values.
-- **None-mode** targets act on a live session's ephemeral jar with no lifecycle
-  call (`list` / `clear` / `remove` / `forget`), refusing without one; `import`
-  / `export` always refuse.
 
 ## Guides (`core/guides.ts`)
 
@@ -372,17 +324,16 @@ package on Linux; true headless (the template's default) does not.
 
 ## Testing
 
-The monorepo file owns the split principle and the counts table. Portal
-structural tests are mocked unit tests in `__tests__/`, plus
-`ship-manifest.test.ts` at the package root; per-backend contract tests
-auto-skip without their engine. `run-contributed-suites.test.ts` runs the shared
-contract, persistence, parity and quirks suites (builders in
-`__tests__/helpers/`) against every discovered `user-backends/` backend, gated
-by `CONTRIB_RUN=1`; `firefox-remote.test.ts` carries a live-container smoke test
-gated by `FIREFOX_REMOTE_ENDPOINT`. Python bridge unit tests are pure-logic
-pytest under `backends/python-base/tests/` (`npm run test:py-bridge`), including
-a template contract that loads `contributed/camoufox-py/bridge.py` and pins its
-flag declarations.
+The monorepo file owns the split principle. Portal structural tests are mocked
+unit tests in `__tests__/`, plus `ship-manifest.test.ts` at the package root;
+per-backend contract tests auto-skip without their engine.
+`run-contributed-suites.test.ts` runs the shared contract, persistence, parity
+and quirks suites (builders in `__tests__/helpers/`) against every discovered
+`user-backends/` backend, gated by `CONTRIB_RUN=1`; `firefox-remote.test.ts`
+carries a live-container smoke test gated by `FIREFOX_REMOTE_ENDPOINT`. Python
+bridge unit tests are pure-logic pytest under `backends/python-base/tests/`
+(`npm run test:py-bridge`), including a template contract that loads
+`contributed/camoufox-py/bridge.py` and pins its flag declarations.
 
 ## Limits, invariants and debt
 
@@ -425,18 +376,25 @@ flag declarations.
   `updated` and `currentDate`.
 - **Toggle specifics.** Co-activation, packaged defaults and the focus-mode
   guard are in the monorepo file. Portal-side: `SEARCH_TOOLSET_ID` in
-  `browser-toggle.ts` is the only coupling to `pi-lean-search` (portal imports
+  `web-command.ts` is the only coupling to `pi-lean-search` (portal imports
   nothing from it), `refuseOnAllowlist` catches `AllowlistModeError` from
   `pi-tool-masking` **by `err.name`, never `instanceof`** (the shared registry
   may hand the toggle a different copy of the library), `/web learn` is off on a
   fresh session, and the agent never calls `web-learn` unprompted.
-- **Command casing is deliberate.** Dispatch is case-strict — don't re-add
-  keyword folding.
+- **Command routing.** The `/web` tree is a `pi-input` spec
+  (`core/web-spec.ts`): the handler map composes in `web-command.ts` over the
+  package-root command modules, with completions in `core/web-completions.ts`.
+  Parsing, help, refusals, and the case-strict policy belong to pi-input; this
+  package owns handler copy, non-run route notifications (`renderRoute`; portal
+  wording for `reserved` errors), and the use-time reserved-name check for
+  programmatic/default callers.
 - **Install errors.** Backends tag executable-missing failures
   `errorKind: "not-installed"` on `NavigateResult`; `tools/browser-navigate.ts`
   keeps the generic message and adds a `/web install` notify (`INSTALL_HINT` in
-  `core/plugin-api.ts`). Python backends never set the tag — their fix is a pip
-  install.
+  `core/plugin-api.ts`). The install command takes combinable bool flags
+  `--chromium` / `--firefox` (selected engines pass to one spawn in declared
+  order; neither opens the dialog/manual path). Python backends never set the
+  tag — their fix is a pip install.
 - **Nav settle** (`core/shared/nav-settle.ts`). After click or press, a
   `framenavigated` listener plus a capped, error-swallowing `load`+`networkidle`
   wait runs before reading URL, title and snapshot; framework-agnostic via the

@@ -5,7 +5,7 @@
  * (backend health, active sessions, plugins, profiles on disk).
  */
 
-import type { ExtensionContext } from "@earendil-works/pi-coding-agent";
+import type { ExtensionCommandContext } from "@earendil-works/pi-coding-agent";
 import { sessionManager } from "./core/shared/session-manager.js";
 import { pluginRegistry } from "./core/plugin-registry.js";
 import { listProfiles } from "./browser-profile.js";
@@ -23,7 +23,7 @@ import {
  * @param learnOn   - whether learn tools are currently active in context
  */
 export function handleStatusSubcommand(
-	ctx: ExtensionContext,
+	ctx: ExtensionCommandContext,
 	browserOn: boolean,
 	learnOn: boolean,
 ): void {

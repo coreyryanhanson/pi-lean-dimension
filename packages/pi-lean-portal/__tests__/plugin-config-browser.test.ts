@@ -4,7 +4,6 @@
  * Covers:
  * - loadFullConfig().browser defaults when no config exists
  * - defaultProfile validation ("none", "session", or a named profile)
- * - defaultProfile validation
  * - maxStorageStateSize validation
  * - profiles section validation
  * - Reserved name rejection for profile names
@@ -142,6 +141,17 @@ describe("loadFullConfig().browser", () => {
 			// "none" is reserved as a profile name but valid as a defaultProfile mode
 			const config = loadFullConfig().browser;
 			expect(config.defaultProfile).toBe("none");
+		});
+
+		it("rejects a reserved /web command word with the shared validation message", () => {
+			const warnSpy = vi.spyOn(console, "warn").mockImplementation(() => {});
+			mockGlobalSettings({ defaultProfile: "import" });
+			const config = loadFullConfig().browser;
+			expect(config.defaultProfile).toBe("session");
+			expect(warnSpy).toHaveBeenCalledWith(
+				expect.stringContaining("'import' is a reserved /web command word"),
+			);
+			warnSpy.mockRestore();
 		});
 
 		it("rejects 'session' as a profile name for named profiles", () => {

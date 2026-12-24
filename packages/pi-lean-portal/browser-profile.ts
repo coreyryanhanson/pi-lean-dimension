@@ -1,13 +1,22 @@
 /**
  * Browser Profile management.
  *
- * Provides profile listing, formatting, and the `/web profile` subcommand
- * handler. The conversation default is read from portal-state directly;
+ * Provides profile listing, formatting, and the `/web profile` handlers.
+ * The conversation default is read from portal-state directly;
  * writes go through the setter callback, which bundles persistence and a
  * status-bar repaint owned by browser-toggle.
  */
 
-import type { ExtensionContext } from "@earendil-works/pi-coding-agent";
+import type {
+	ExtensionCommandContext,
+	ExtensionContext,
+} from "@earendil-works/pi-coding-agent";
+import {
+	optionOf,
+	type CommandPaths,
+	type HandlerInput,
+	type Handlers,
+} from "pi-input/command";
 import { existsSync, statSync } from "node:fs";
 import {
 	profileFilePath,
@@ -31,6 +40,16 @@ import {
 	unreachableJarNotice,
 } from "./cookie-render.js";
 import { getConversationDefaultProfile } from "./core/shared/portal-state.js";
+import { errMessage } from "./core/shared/errors.js";
+import { WEB_WORDS as W } from "./core/web-words.js";
+import {
+	WEB_BULK_OPTIONS,
+	WEB_MUTATE_OPTIONS,
+	WEB_SWITCH_OPTIONS,
+	type webSpec,
+} from "./core/web-spec.js";
+
+type ProfilePath = Extract<CommandPaths<typeof webSpec>, `profile/${string}`>;
 
 /** Human-readable sweep summary for destructive profile commands. Cookies
  * are swept from every live jar on the profile; localStorage is not —
@@ -70,12 +89,16 @@ async function clearAllProfileStates(
 	let unreachable = 0;
 	const failedWrites: string[] = [];
 	for (const p of profiles) {
-		const { sweep, write } = await clearProfileState(p.name, { mode: "all" });
-		swept += sweep.cleared;
-		failed += sweep.failed;
-		unreachable += sweep.unreachable;
-		if (write.status === "error") {
-			failedWrites.push(`${p.name}: ${write.error}`);
+		try {
+			const { sweep, write } = await clearProfileState(p.name, { mode: "all" });
+			swept += sweep.cleared;
+			failed += sweep.failed;
+			unreachable += sweep.unreachable;
+			if (write.status === "error") {
+				failedWrites.push(`${p.name}: ${write.error}`);
+			}
+		} catch (err) {
+			failedWrites.push(`${p.name}: ${errMessage(err)}`);
 		}
 	}
 	const notice = sweepNotice({ cleared: swept, failed, unreachable });
@@ -105,7 +128,7 @@ async function clearAllProfileStates(
  * One stat per profile state file: the human-readable size label plus the
  * raw byte count `formatProfileList` aggregates over session profiles.
  * `bytes` is undefined exactly when the label could not come from a stat
- * (including names that no longer sanitize, which render as "?").
+ * (including names that fail validation, which render as "?").
  */
 function stateSizeOf(profileName: string): {
 	label: string;
@@ -115,7 +138,7 @@ function stateSizeOf(profileName: string): {
 		const path = profileFilePath(profileName);
 		if (!existsSync(path)) return { label: "no state" };
 		const bytes = statSync(path).size;
-		if (bytes === 0) return { label: "empty" };
+		if (bytes === 0) return { label: "empty", bytes: 0 };
 		return { label: formatBytes(bytes), bytes };
 	} catch {
 		return { label: "?" };
@@ -193,244 +216,227 @@ function sanitizeOrNotify(
 		sanitizeProfileName(name);
 		return true;
 	} catch (err) {
-		ctx.ui.notify(err instanceof Error ? err.message : String(err), "warning");
+		ctx.ui.notify(errMessage(err), "warning");
 		return false;
 	}
 }
 
 /**
- * Handle the `/web profile` subcommand.
- *
- * The conversation default is read from portal-state at entry (before the
- * command can change it), and written back through the `setConversationDefaultProfile`
- * callback — which bundles the state write with persistence and a status-bar
- * repaint owned by browser-toggle.
- *
- * @param sub     The sub-command text after "profile" (e.g. "", "list", "create shopping")
- * @param ctx     The extension context (for UI notifications)
- * @param setConversationDefaultProfile  Callback setter — accepts "none" or a profile name
+ * Build the `/web profile` leaf handlers. The conversation default is written
+ * through `setConversationDefaultProfile`, which bundles state persistence
+ * and status-bar repaint in browser-toggle.
  */
-export async function handleProfileSubcommand(
-	sub: string,
-	ctx: ExtensionContext,
-	setConversationDefaultProfile: (profile: string) => void,
-): Promise<void> {
-	// Snapshot the pre-command default at entry: `delete` uses it to detect
-	// that it removed the conversation's default.
-	const defaultAtEntry = getConversationDefaultProfile();
-	// Keywords are case-strict (CLI convention); profile-name payloads keep their case.
-	if (sub === "" || sub === "list") {
-		const profiles = listProfiles();
-		const formatted = formatProfileList(profiles);
-		ctx.ui.notify(formatted, "info");
+export function createProfileHandlers(
+	setConversationDefaultProfile: (
+		profile: string,
+		ctx: ExtensionCommandContext,
+	) => void,
+) {
+	return {
+		"profile/list": async (ctx: ExtensionCommandContext) => {
+			const profiles = listProfiles();
+			const formatted = formatProfileList(profiles);
+			ctx.ui.notify(formatted, "info");
+		},
 
-		// --- mode switches (special keywords) ---
-	} else if (sub === "none") {
-		setConversationDefaultProfile("none");
-		ctx.ui.notify(
-			"Default profile set to 'none' (ephemeral, no persistence).",
-			"info",
-		);
-	} else if (sub === "session") {
-		setConversationDefaultProfile("session");
-		ctx.ui.notify(
-			"Default profile set to 'session' (persists for this conversation).",
-			"info",
-		);
+		"profile/mutate": async (
+			ctx: ExtensionCommandContext,
+			input: HandlerInput<"profile/mutate">,
+		) => {
+			const verb = optionOf(input.args[0], { options: WEB_MUTATE_OPTIONS });
+			const name = input.args[1] ?? "";
+			if (verb === "create") {
+				if (!sanitizeOrNotify(ctx, name)) return;
+				try {
+					ensureProfileDir(name);
+					ctx.ui.notify(
+						`Created profile '${name}'. Use browser-navigate profile="${name}" to start.`,
+						"info",
+					);
+				} catch (err) {
+					ctx.ui.notify(
+						`Failed to create profile '${name}': ${errMessage(err)}`,
+						"warning",
+					);
+				}
+				return;
+			}
+			if (verb === "delete") {
+				// Snapshot before any await: `delete` uses it to detect that it
+				// removed the conversation's default.
+				const defaultAtEntry = getConversationDefaultProfile();
+				if (
+					!sanitizeOrNotify(
+						ctx,
+						name,
+						"Use /web profile prune to remove stale session profiles.",
+					)
+				) {
+					return;
+				}
+				if (!profileExists(name)) {
+					ctx.ui.notify(
+						`Profile '${name}' does not exist. Nothing to delete.`,
+						"info",
+					);
+					return;
+				}
+				try {
+					const sweep = await sweepLiveJarsOnProfile(name);
+					deleteProfileDir(name);
+					const resetDefault = defaultAtEntry === name;
+					if (resetDefault) setConversationDefaultProfile(W.session, ctx);
+					const notice = sweepNotice(sweep);
+					// A swept live session still saves (localStorage, no cookies), and
+					// saveStorageState re-materializes the deleted directory.
+					const recreate =
+						sweep.cleared + sweep.failed > 0
+							? " Live session(s) on this profile will recreate the directory on their next save (localStorage restored, cookies not)."
+							: "";
+					ctx.ui.notify(
+						`Deleted profile '${name}'.${resetDefault ? " Conversation default reset to 'session'." : ""}${notice ? ` ${notice}` : ""}${recreate}`,
+						sweepSeverity(sweep.cleared, sweep.failed),
+					);
+				} catch (err) {
+					ctx.ui.notify(
+						`Failed to delete profile '${name}': ${errMessage(err)}`,
+						"warning",
+					);
+				}
+				return;
+			}
+			if (verb === "clear") {
+				if (
+					!sanitizeOrNotify(
+						ctx,
+						name,
+						"Use /web profile prune to remove stale session profiles.",
+					)
+				) {
+					return;
+				}
+				const file = profileFilePath(name);
+				if (!existsSync(file)) {
+					ctx.ui.notify(
+						`Profile '${name}' has no saved state. Nothing to clear.`,
+						"info",
+					);
+					return;
+				}
+				const { sweep, write } = await clearProfileState(name, {
+					mode: "all",
+				});
+				const notice = sweepNotice(sweep);
+				if (write.status === "error") {
+					ctx.ui.notify(
+						[
+							`Failed to clear profile '${name}' state: ${write.error}.`,
+							`   ${ALL_MODE_WRITE_HAZARD}`,
+							notice,
+						]
+							.filter(Boolean)
+							.join("\n"),
+						"warning",
+					);
+					return;
+				}
+				ctx.ui.notify(
+					`Cleared profile '${name}' state.${notice ? ` ${notice}` : ""}`,
+					sweepSeverity(sweep.cleared, sweep.failed),
+				);
+			}
+		},
 
-		// --- create <name> ---
-	} else if (sub === "create" || sub.startsWith("create ")) {
-		const name = sub === "create" ? "" : sub.slice("create ".length).trim();
-		if (!name) {
+		"profile/bulk": async (
+			ctx: ExtensionCommandContext,
+			input: HandlerInput<"profile/bulk">,
+		) => {
+			const verb = optionOf(input.args[0], { options: WEB_BULK_OPTIONS });
+			const confirm = input.flags.get("confirm") === true;
+			if (verb === "prune") {
+				const result = pruneStaleSessionProfiles({ dryRun: !confirm });
+				if (result.pruned.length === 0) {
+					ctx.ui.notify("No stale session profiles to prune.", "info");
+					return;
+				}
+				if (!confirm) {
+					ctx.ui.notify(
+						`Found ${result.pruned.length} stale session profile(s): ${result.pruned.join(", ")}\n` +
+							`  Run /web profile prune --confirm to delete.`,
+						"warning",
+					);
+				} else {
+					ctx.ui.notify(
+						`Pruned ${result.pruned.length} stale session profile(s).`,
+						"info",
+					);
+				}
+				return;
+			}
+			if (verb === "clear-all") {
+				// Session profiles are GC'd by prune, never bulk-cleared here.
+				const profiles = listProfiles().filter(
+					(p) => !isSessionProfile(p.name),
+				);
+				if (profiles.length === 0) {
+					ctx.ui.notify(
+						"No profiles to clear. (Stale session profiles: /web profile prune.)",
+						"info",
+					);
+					return;
+				}
+				if (!confirm) {
+					const names = profiles.map((p) => p.name).join(", ");
+					ctx.ui.notify(
+						`⚠ This will clear ALL profile states: ${names}\n` +
+							`  Run /web profile clear-all --confirm to proceed.`,
+						"warning",
+					);
+				} else {
+					await clearAllProfileStates(ctx, profiles);
+				}
+			}
+		},
+
+		"profile/switch": async (
+			ctx: ExtensionCommandContext,
+			input: HandlerInput<"profile/switch">,
+		) => {
+			const name = input.args[0] ?? "";
+			const mode = optionOf(name, { options: WEB_SWITCH_OPTIONS });
+			if (mode === W.none) {
+				setConversationDefaultProfile(W.none, ctx);
+				ctx.ui.notify(
+					"Default profile set to 'none' (ephemeral, no persistence).",
+					"info",
+				);
+				return;
+			}
+			if (mode === W.session) {
+				setConversationDefaultProfile(W.session, ctx);
+				ctx.ui.notify(
+					"Default profile set to 'session' (persists for this conversation).",
+					"info",
+				);
+				return;
+			}
+			if (!sanitizeOrNotify(ctx, name)) return;
+			if (!profileExists(name)) {
+				ctx.ui.notify(
+					`Profile '${name}' does not exist.\n` +
+						`  Create it first with /web profile create ${name}`,
+					"warning",
+				);
+				return;
+			}
+			setConversationDefaultProfile(name, ctx);
 			ctx.ui.notify(
-				"Usage: /web profile create <name>\n" +
-					"  Profile names must be alphanumeric, hyphens, and underscores only.\n" +
-					"  Reserved names: none, session, create, list, clear, clear-all, delete, prune.",
-				"warning",
-			);
-			return;
-		}
-		if (!sanitizeOrNotify(ctx, name)) return;
-		try {
-			ensureProfileDir(name);
-			ctx.ui.notify(
-				`Created profile '${name}'. Use browser-navigate profile="${name}" to start.`,
+				`Default profile set to '${name}' (shared across tasks).`,
 				"info",
 			);
-		} catch (err) {
-			ctx.ui.notify(
-				`Failed to create profile '${name}': ${err instanceof Error ? err.message : String(err)}`,
-				"warning",
-			);
-		}
-
-		// --- prune [--confirm] ---
-	} else if (sub === "prune" || sub === "prune --confirm") {
-		const result = pruneStaleSessionProfiles();
-		if (result.pruned.length === 0) {
-			ctx.ui.notify("No stale session profiles to prune.", "info");
-			return;
-		}
-		if (sub === "prune") {
-			ctx.ui.notify(
-				`Found ${result.pruned.length} stale session profile(s): ${result.pruned.join(", ")}\n` +
-					`  Run /web profile prune --confirm to delete.`,
-				"warning",
-			);
-		} else {
-			ctx.ui.notify(
-				`Pruned ${result.pruned.length} stale session profile(s).`,
-				"info",
-			);
-		}
-
-		// --- delete <name> ---
-	} else if (sub === "delete" || sub.startsWith("delete ")) {
-		const name = sub === "delete" ? "" : sub.slice("delete ".length).trim();
-		if (!name) {
-			ctx.ui.notify(
-				"Usage: /web profile delete <name> — provide a profile name.",
-				"warning",
-			);
-			return;
-		}
-		if (
-			!sanitizeOrNotify(
-				ctx,
-				name,
-				"Use /web profile prune to remove stale session profiles.",
-			)
-		) {
-			return;
-		}
-		if (!profileExists(name)) {
-			ctx.ui.notify(
-				`Profile '${name}' does not exist. Nothing to delete.`,
-				"info",
-			);
-			return;
-		}
-		try {
-			const sweep = await sweepLiveJarsOnProfile(name);
-			deleteProfileDir(name);
-			const resetDefault = defaultAtEntry === name;
-			if (resetDefault) setConversationDefaultProfile("session");
-			const notice = sweepNotice(sweep);
-			// A swept live session still saves (localStorage, no cookies), and
-			// saveStorageState re-materializes the deleted directory.
-			const recreate =
-				sweep.cleared + sweep.failed > 0
-					? " Live session(s) on this profile will recreate the directory on their next save (localStorage restored, cookies not)."
-					: "";
-			ctx.ui.notify(
-				`Deleted profile '${name}'.${resetDefault ? " Conversation default reset to 'session'." : ""}${notice ? ` ${notice}` : ""}${recreate}`,
-				sweepSeverity(sweep.cleared, sweep.failed),
-			);
-		} catch (err) {
-			ctx.ui.notify(
-				`Failed to delete profile '${name}': ${err instanceof Error ? err.message : String(err)}`,
-				"warning",
-			);
-			return;
-		}
-
-		// --- clear <name> ---
-	} else if (sub === "clear" || sub.startsWith("clear ")) {
-		const name = sub === "clear" ? "" : sub.slice("clear ".length).trim();
-		if (!name) {
-			ctx.ui.notify(
-				"Usage: /web profile clear <name> — provide a profile name.",
-				"warning",
-			);
-			return;
-		}
-		if (
-			!sanitizeOrNotify(
-				ctx,
-				name,
-				"Use /web profile prune to remove stale session profiles.",
-			)
-		) {
-			return;
-		}
-		const path = profileFilePath(name);
-		if (!existsSync(path)) {
-			ctx.ui.notify(
-				`Profile '${name}' has no saved state. Nothing to clear.`,
-				"info",
-			);
-			return;
-		}
-		const { sweep, write } = await clearProfileState(name, { mode: "all" });
-		const notice = sweepNotice(sweep);
-		if (write.status === "error") {
-			ctx.ui.notify(
-				[
-					`Failed to clear profile '${name}' state: ${write.error}.`,
-					`   ${ALL_MODE_WRITE_HAZARD}`,
-					notice,
-				]
-					.filter(Boolean)
-					.join("\n"),
-				"warning",
-			);
-			return;
-		}
-		ctx.ui.notify(
-			`Cleared profile '${name}' state.${notice ? ` ${notice}` : ""}`,
-			sweepSeverity(sweep.cleared, sweep.failed),
-		);
-
-		// --- clear-all [--confirm] ---
-	} else if (sub === "clear-all" || sub === "clear-all --confirm") {
-		// Session profiles are GC'd by prune, never bulk-cleared here.
-		const profiles = listProfiles().filter((p) => !isSessionProfile(p.name));
-		if (profiles.length === 0) {
-			ctx.ui.notify(
-				"No profiles to clear. (Stale session profiles: /web profile prune.)",
-				"info",
-			);
-			return;
-		}
-		if (sub === "clear-all") {
-			const names = profiles.map((p) => p.name).join(", ");
-			ctx.ui.notify(
-				`⚠ This will clear ALL profile states: ${names}\n` +
-					`  Run /web profile clear-all --confirm to proceed.`,
-				"warning",
-			);
-		} else {
-			await clearAllProfileStates(ctx, profiles);
-		}
-
-		// --- unknown ---
-	} else if (sub.includes(" ")) {
-		ctx.ui.notify(
-			`Unknown profile sub-command: "${sub}". ` +
-				`Usage: /web profile [list|create <name>|<name>|none|session|clear <name>|clear-all [--confirm]|delete <name>|prune [--confirm]]`,
-			"warning",
-		);
-	} else {
-		// --- switch to existing named profile ---
-		// Ordered last: specific subcommands above win by matching first. A
-		// single word is tried as a profile switch; sanitize first so invalid
-		// names report "Invalid profile name" rather than the generic
-		// missing-profile message.
-		// Case-strict dispatch: a mis-cased verb falls through here and is
-		// refused as a reserved name.
-		if (!sanitizeOrNotify(ctx, sub)) return;
-		if (!profileExists(sub)) {
-			ctx.ui.notify(
-				`Profile '${sub}' does not exist.\n` +
-					`  Create it first with /web profile create ${sub}`,
-				"warning",
-			);
-			return;
-		}
-		setConversationDefaultProfile(sub);
-		ctx.ui.notify(
-			`Default profile set to '${sub}' (shared across tasks).`,
-			"info",
-		);
-	}
+		},
+	} satisfies Pick<
+		Handlers<typeof webSpec, ExtensionCommandContext>,
+		ProfilePath
+	>;
 }

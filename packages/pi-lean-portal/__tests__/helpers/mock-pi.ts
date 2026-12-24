@@ -3,14 +3,13 @@ import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
 import { EventEmitter } from "node:events";
 
 /**
- * Shared ExtensionAPI stub for command-handler tests (lifted from
- * browser-toggle.test.ts's local mockPi). Defaults to no tools — dispatch
- * tests exercise command handlers, not toolset membership; pass
- * `initialTools`/`extraTools` when a test needs them.
+ * Shared ExtensionAPI stub for command-handler tests. `initialTools` seeds the
+ * active set; `allTools` and `extraTools` form getAllTools.
  */
 export function mockPi(
 	initialTools?: string[],
 	extraTools: { name: string; description?: string }[] = [],
+	allTools: { name: string; description?: string }[] = [],
 ): {
 	pi: ExtensionAPI;
 	events: EventEmitter;
@@ -23,7 +22,7 @@ export function mockPi(
 	const entryCalls: Array<{ customType: string; data: unknown }> = [];
 
 	const pi = {
-		getAllTools: vi.fn(() => [...extraTools] as any),
+		getAllTools: vi.fn(() => [...allTools, ...extraTools] as any),
 		getActiveTools: vi.fn(() => [...active]),
 		setActiveTools: vi.fn((names: string[]) => {
 			active = [...names];

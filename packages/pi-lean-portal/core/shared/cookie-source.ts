@@ -1,6 +1,6 @@
 /**
- * Import/export source acquisition for `/web cookies import [file]` and
- * `/web cookies export [file]`: turn the subcommand's path argument (or,
+ * Import/export source acquisition for `/web cookies import [<file>]` and
+ * `/web cookies export [<file>]`: turn the subcommand's path argument (or,
  * for import, a TUI paste dialog) into cookies.txt text, with the shared
  * path-safety and size-cap rules. Sits next to `cookie-import.ts` — the
  * pure parser/serializer — as its only I/O consumer; that module stays
@@ -43,10 +43,11 @@ const refused = (msg: string): CookieSource => ({ ok: false, msg });
 // class as the /reload disposal noted below.
 export async function readPasteSource(
 	ctx: ExtensionContext,
+	usage: string,
 ): Promise<CookieSource | undefined> {
 	if (ctx.mode !== "tui") {
 		return refused(
-			"Usage: /web cookies import [file] — provide the path to a Netscape cookies.txt export. In the TUI, calling it with no file opens a paste dialog instead.",
+			`${usage} — provide the path to a Netscape cookies.txt export. In the TUI, calling it with no file opens a paste dialog instead.`,
 		);
 	}
 	// shortcut: a dialog disposed by resetExtensionUI() (/reload, session

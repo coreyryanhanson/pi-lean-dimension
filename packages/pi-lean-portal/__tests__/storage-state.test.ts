@@ -16,6 +16,9 @@
  */
 
 import { describe, it, expect, afterEach, vi } from "vitest";
+import { reservedLiterals } from "pi-input/command";
+import { webSpec } from "../core/web-spec.js";
+import { WEB_RESERVED_WORDS } from "../core/web-words.js";
 import {
 	sanitizeProfileName,
 	profilesRoot,
@@ -111,34 +114,66 @@ describe("sanitizeProfileName()", () => {
 		expect(sanitizeProfileName("work_project")).toBe("work_project");
 		expect(sanitizeProfileName("a")).toBe("a");
 		expect(sanitizeProfileName("a1b2")).toBe("a1b2");
+		expect(sanitizeProfileName("onwards")).toBe("onwards");
 	});
 
 	it("rejects empty string", () => {
 		expect(() => sanitizeProfileName("")).toThrow("non-empty string");
 	});
 
-	it("rejects reserved names 'none', 'session', 'create', 'delete'", () => {
-		expect(() => sanitizeProfileName("none")).toThrow("reserved");
-		expect(() => sanitizeProfileName("session")).toThrow("reserved");
-		expect(() => sanitizeProfileName("create")).toThrow("reserved");
-		expect(() => sanitizeProfileName("delete")).toThrow("reserved");
+	it("pins the tree-wide reserved /web vocabulary at 19 words", () => {
+		expect([...reservedLiterals(webSpec)].sort()).toEqual(
+			[
+				"clear",
+				"clear-all",
+				"cookies",
+				"create",
+				"delete",
+				"export",
+				"forget",
+				"import",
+				"install",
+				"learn",
+				"list",
+				"none",
+				"off",
+				"on",
+				"prune",
+				"profile",
+				"remove",
+				"session",
+				"status",
+			].sort(),
+		);
+		expect([...WEB_RESERVED_WORDS].sort()).toEqual(
+			[...reservedLiterals(webSpec)].sort(),
+		);
 	});
 
-	it("rejects reserved names case-insensitively", () => {
-		expect(() => sanitizeProfileName("None")).toThrow("reserved");
-		expect(() => sanitizeProfileName("SESSION")).toThrow("reserved");
-		expect(() => sanitizeProfileName("Create")).toThrow("reserved");
+	it("rejects every reserved /web command word case-insensitively", () => {
+		for (const word of reservedLiterals(webSpec)) {
+			expect(() => sanitizeProfileName(word)).toThrow(
+				`'${word}' is a reserved /web command word and cannot be used as a profile name.`,
+			);
+			expect(() => sanitizeProfileName(word.toUpperCase())).toThrow(
+				`'${word.toUpperCase()}' is a reserved /web command word and cannot be used as a profile name.`,
+			);
+		}
 	});
 
 	it("rejects names with special characters", () => {
-		expect(() => sanitizeProfileName("../evil")).toThrow(
-			"Invalid profile name",
-		);
+		const message = (name: string) =>
+			`Invalid profile name '${name}'. Profile names must be 1-64 characters, start with a letter, digit, or underscore, and contain only letters, digits, hyphens, and underscores.`;
+		expect(() => sanitizeProfileName("../evil")).toThrow(message("../evil"));
 		expect(() => sanitizeProfileName("with space")).toThrow(
-			"Invalid profile name",
+			message("with space"),
 		);
-		expect(() => sanitizeProfileName("with.dot")).toThrow(
-			"Invalid profile name",
+		expect(() => sanitizeProfileName("with.dot")).toThrow(message("with.dot"));
+	});
+
+	it("rejects leading-hyphen names", () => {
+		expect(() => sanitizeProfileName("-legacy")).toThrow(
+			"Invalid profile name '-legacy'. Profile names must be 1-64 characters, start with a letter, digit, or underscore, and contain only letters, digits, hyphens, and underscores.",
 		);
 	});
 

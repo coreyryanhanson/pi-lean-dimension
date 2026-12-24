@@ -61,9 +61,8 @@ changelog.
 
 [^1]:
     **Browser binaries aren't downloaded during `npm install`.** Run
-    `/web install` inside pi to fetch them (or `/web install chromium|firefox`
-    for a single engine). If you'd rather download manually, run the bundled-CLI
-    command `/web install` prints — a bare
+    `/web install` inside pi to fetch them. If you'd rather download manually,
+    run the bundled-CLI command `/web install` prints — a bare
     `npx playwright install chromium firefox` may resolve a different playwright
     copy and install revisions the backends don't match.
 

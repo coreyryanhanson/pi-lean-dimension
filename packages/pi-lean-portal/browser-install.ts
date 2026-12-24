@@ -9,10 +9,11 @@
  * revision parity.
  *
  * Forms:
- *   /web install            — checkbox dialog (TUI only; other modes print
- *                             the manual bundled-CLI command)
- *   /web install chromium   — direct download, no dialog (TUI + RPC spawn;
- *                             print/JSON modes print the manual command)
+ *   /web install                      — checkbox dialog (TUI only; other modes
+ *                                       print the manual bundled-CLI command)
+ *   /web install [--chromium] [--firefox] — direct download, no dialog (TUI +
+ *                                       RPC spawn; print/JSON modes print the
+ *                                       manual command)
  *
  * Never throws: resolution, detection, and download failures all fall back
  * to printing a manual command. Removal is intentionally out of scope —
@@ -24,7 +25,11 @@ import { spawn } from "node:child_process";
 import { existsSync, readFileSync } from "node:fs";
 import { createRequire } from "node:module";
 import { basename, dirname, join } from "node:path";
-import type { ExtensionContext } from "@earendil-works/pi-coding-agent";
+import type {
+	ExtensionCommandContext,
+	ExtensionContext,
+} from "@earendil-works/pi-coding-agent";
+import type { HandlerInput } from "pi-input/command";
 import {
 	Container,
 	type SelectItem,
@@ -394,24 +399,15 @@ async function runInstall(
 // ─── Handler ─────────────────────────────────────────────────────
 
 /**
- * Handle the `/web install` subcommand.
- *
- * @param sub The text after "install" ("" | "chromium" | "firefox")
+ * Handle `/web install` — the selected engine flags pick direct engines;
+ * neither flag keeps the dialog/manual path.
  */
 export async function handleInstallSubcommand(
-	sub: string,
-	ctx: ExtensionContext,
+	ctx: ExtensionCommandContext,
+	input: HandlerInput<"install">,
 ): Promise<void> {
-	const arg = sub.trim();
-	const direct: Engine[] | null =
-		arg === "chromium" || arg === "firefox" ? [arg] : null;
-	if (arg !== "" && !direct) {
-		ctx.ui.notify(
-			`Unknown install sub-command: "${arg}". Usage: /web install [chromium|firefox]`,
-			"warning",
-		);
-		return;
-	}
+	const selected = ENGINES.filter((engine) => input.flags.get(engine) === true);
+	const direct: Engine[] | null = selected.length > 0 ? selected : null;
 
 	// Lazy resolution — see resolveBundledPlaywright. On failure the bundled
 	// path doesn't exist to print, so only the generic command remains.

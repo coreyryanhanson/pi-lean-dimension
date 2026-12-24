@@ -10,7 +10,7 @@
  */
 
 import { describe, it, expect, vi, beforeEach } from "vitest";
-import type { ExtensionContext } from "@earendil-works/pi-coding-agent";
+import type { ExtensionCommandContext } from "@earendil-works/pi-coding-agent";
 import type { BrowserSession } from "../core/shared/session-manager.js";
 import { handleStatusSubcommand } from "../browser-status.js";
 import { sessionManager } from "../core/shared/session-manager.js";
@@ -87,7 +87,7 @@ type Profile = ReturnType<typeof listProfiles>[number];
 // ─── Tests ──────────────────────────────────────────────────────
 
 describe("handleStatusSubcommand", () => {
-	let ctx: ExtensionContext;
+	let ctx: ExtensionCommandContext;
 	let notifySpy: ReturnType<typeof vi.fn>;
 
 	beforeEach(() => {

@@ -10,7 +10,6 @@
 
 import { describe, it, expect, beforeEach, vi, type Mock } from "vitest";
 import { existsSync, mkdirSync, readdirSync, rmSync, statSync } from "node:fs";
-import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
 
 // Mock node:fs to control the filesystem for profile tests
 vi.mock("node:fs", () => ({
@@ -23,13 +22,13 @@ vi.mock("node:fs", () => ({
 	writeFileSync: vi.fn(),
 }));
 
-import browserToggle from "../browser-toggle.js";
 import { listProfiles, formatProfileList } from "../browser-profile.js";
-import { captureWebHandler, mockCtx, mockPi } from "./helpers/mock-pi.js";
+import { mockCtx, mockPi } from "./helpers/mock-pi.js";
+import { registerWebForTest as captureHandler } from "./helpers/web-command-adapter.js";
 
 // The destructive-write lifecycle (sweep → disk write) talks to real
 // plugins/sessions; mock it here — its own behavior is pinned in
-// cookies-command.test.ts through browser-cookies.
+// cookies-command.test.ts through the `/web cookies` handlers.
 vi.mock("../core/live-jars.js", async (importOriginal) => {
 	const actual = await importOriginal<typeof import("../core/live-jars.js")>();
 	return {
@@ -49,18 +48,9 @@ import {
 	clearProfileState,
 	sweepLiveJarsOnProfile,
 } from "../core/live-jars.js";
+import { profileFilePath } from "../core/shared/storage-state.js";
 
 // ─── Helpers ─────────────────────────────────────────────────────
-
-/**
- * Register the /web command and capture its handler.
- */
-function captureHandler(
-	pi: ExtensionAPI,
-): (args: string, ctx: any) => Promise<void> {
-	browserToggle(pi);
-	return captureWebHandler(pi);
-}
 
 beforeEach(() => {
 	vi.clearAllMocks();
@@ -119,7 +109,7 @@ describe("listProfiles()", () => {
 		]);
 	});
 
-	it("renders '?' for a legacy dir whose name no longer sanitizes", () => {
+	it("renders '?' for a legacy dir whose name fails validation", () => {
 		(existsSync as Mock).mockImplementation((path: string) =>
 			path.includes("browser-state"),
 		);
@@ -177,36 +167,20 @@ describe("formatProfileList()", () => {
 // ─── Command handler: /web profile ───────────────────────────────
 
 describe("/web profile command handler", () => {
-	it("handles 'profile' — lists profiles", async () => {
+	it("bare 'profile' renders the group help block", async () => {
 		const { pi } = mockPi(["web-fetch", "browser-navigate"]);
 		const handler = captureHandler(pi);
 
-		// Mock filesystem to return some profiles
-		(existsSync as Mock).mockImplementation((path: string) => {
-			if (path.includes("browser-state")) return true;
-			if (path.includes("storage-state.json")) return true;
-			return false;
-		});
-		(readdirSync as Mock).mockReturnValue([
-			{ name: "default", isDirectory: () => true },
-		]);
-		(statSync as Mock).mockReturnValue({ size: 200 });
-
 		const ctx = mockCtx();
-		const notify = ctx.ui.notify;
 		await handler("profile", ctx);
 
-		expect(notify).toHaveBeenCalledWith(
-			expect.stringContaining("Profiles (1):"),
-			"info",
-		);
-		expect(notify).toHaveBeenCalledWith(
-			expect.stringContaining("default"),
+		expect(ctx.ui.notify).toHaveBeenCalledWith(
+			expect.stringContaining("/web profile"),
 			"info",
 		);
 	});
 
-	it("handles 'profile list' — same as 'profile'", async () => {
+	it("handles 'profile list' — lists profiles", async () => {
 		const { pi } = mockPi(["web-fetch"]);
 		const handler = captureHandler(pi);
 
@@ -217,6 +191,25 @@ describe("/web profile command handler", () => {
 		await handler("profile list", ctx);
 
 		expect(notify).toHaveBeenCalledWith("No profiles found on disk.", "info");
+	});
+
+	it("handles 'profile none' and 'profile session' — set the conversation default", async () => {
+		const { pi } = mockPi(["web-fetch"]);
+		const handler = captureHandler(pi);
+
+		const noneCtx = mockCtx();
+		await handler("profile none", noneCtx);
+		expect(noneCtx.ui.notify).toHaveBeenCalledWith(
+			"Default profile set to 'none' (ephemeral, no persistence).",
+			"info",
+		);
+
+		const sessionCtx = mockCtx();
+		await handler("profile session", sessionCtx);
+		expect(sessionCtx.ui.notify).toHaveBeenCalledWith(
+			"Default profile set to 'session' (persists for this conversation).",
+			"info",
+		);
 	});
 
 	it("handles 'profile clear <name>' — deletes state", async () => {
@@ -255,7 +248,7 @@ describe("/web profile command handler", () => {
 		);
 	});
 
-	it("handles 'profile clear' with no name — shows usage", async () => {
+	it("handles 'profile clear' with no name — refused without clearing", async () => {
 		const { pi } = mockPi(["web-fetch"]);
 		const handler = captureHandler(pi);
 
@@ -263,10 +256,8 @@ describe("/web profile command handler", () => {
 		const notify = ctx.ui.notify;
 		await handler("profile clear", ctx);
 
-		expect(notify).toHaveBeenCalledWith(
-			expect.stringContaining("Usage: /web profile clear <name>"),
-			"warning",
-		);
+		expect(notify).toHaveBeenCalledWith(expect.any(String), "error");
+		expect(clearProfileState).not.toHaveBeenCalled();
 	});
 
 	it("handles 'profile clear' with an invalid name — notifies instead of throwing", async () => {
@@ -275,7 +266,7 @@ describe("/web profile command handler", () => {
 
 		const ctx = mockCtx();
 		const notify = ctx.ui.notify;
-		await handler("profile clear my profile", ctx);
+		await handler("profile clear bad.name", ctx);
 
 		expect(notify).toHaveBeenCalledWith(
 			expect.stringContaining("Invalid profile name"),
@@ -305,24 +296,159 @@ describe("/web profile command handler", () => {
 		);
 	});
 
-	it("handles 'profile clear-all --confirm' — clears named profiles only, not sessions", async () => {
+	it.each([
+		[
+			"profile clear-all --confirm",
+			["default", "shopping", "_session-abc123"],
+			2,
+		],
+		["profile --confirm clear-all", ["default"], 1],
+	] as const)(
+		"%s clears named profiles only, not sessions",
+		async (line, dirs, cleared) => {
+			const { pi } = mockPi(["web-fetch"]);
+			const handler = captureHandler(pi);
+
+			(existsSync as Mock).mockReturnValue(true);
+			(readdirSync as Mock).mockReturnValue(
+				dirs.map((name) => ({ name, isDirectory: () => true })),
+			);
+			(statSync as Mock).mockReturnValue({ size: 100 });
+
+			const ctx = mockCtx();
+			const notify = ctx.ui.notify;
+			await handler(line, ctx);
+
+			// Session profiles are GC'd by prune, not bulk-cleared.
+			expect(clearProfileState).toHaveBeenCalledTimes(cleared);
+			expect(clearProfileState).toHaveBeenCalledWith("default", {
+				mode: "all",
+			});
+			expect(notify).toHaveBeenCalledWith(
+				`Cleared ${cleared} profile(s).`,
+				"info",
+			);
+		},
+	);
+
+	it("handles 'profile --help' — renders help without switching profiles", async () => {
+		const { pi } = mockPi(["web-fetch"]);
+		const handler = captureHandler(pi);
+
+		const ctx = mockCtx();
+		await handler("profile --help", ctx);
+
+		expect(ctx.ui.notify).toHaveBeenCalledWith(expect.any(String), "info");
+		expect(pi.appendEntry).not.toHaveBeenCalled();
+		expect(ctx.ui.setStatus).not.toHaveBeenCalled();
+	});
+
+	it("handles 'profile clear-all --confirm' — clears valid profiles and reports invalid legacy directories", async () => {
 		const { pi } = mockPi(["web-fetch"]);
 		const handler = captureHandler(pi);
 
 		(existsSync as Mock).mockReturnValue(true);
 		(readdirSync as Mock).mockReturnValue([
 			{ name: "default", isDirectory: () => true },
-			{ name: "shopping", isDirectory: () => true },
-			{ name: "_session-abc123", isDirectory: () => true },
+			{ name: "-legacy", isDirectory: () => true },
 		]);
 		(statSync as Mock).mockReturnValue({ size: 100 });
+		const originalImpl = vi.mocked(clearProfileState).getMockImplementation();
+		vi.mocked(clearProfileState).mockImplementation(async (name: string) => {
+			profileFilePath(name);
+			return {
+				sweep: { cleared: 0, failed: 0, unreachable: 0 },
+				write: { status: "ok", removedCookies: 0, repairedCorrupt: false },
+			};
+		});
+
+		try {
+			const ctx = mockCtx();
+			const notify = ctx.ui.notify;
+			await handler("profile clear-all --confirm", ctx);
+
+			expect(clearProfileState).toHaveBeenCalledWith("default", {
+				mode: "all",
+			});
+			expect(notify).toHaveBeenCalledWith(
+				expect.stringContaining("Cleared 1 of 2 profile(s)"),
+				"warning",
+			);
+			expect(notify).toHaveBeenCalledWith(
+				expect.stringContaining("  - -legacy: Invalid profile name"),
+				"warning",
+			);
+		} finally {
+			if (originalImpl) {
+				vi.mocked(clearProfileState).mockImplementation(originalImpl);
+			}
+		}
+	});
+
+	it("handles 'profile prune' — reports stale profiles without deleting", async () => {
+		const { pi } = mockPi(["web-fetch"]);
+		const handler = captureHandler(pi);
+
+		(existsSync as Mock).mockImplementation(
+			(path: string) => !path.endsWith(".json"),
+		);
+		(readdirSync as Mock).mockReturnValue(["_session-stale"]);
 
 		const ctx = mockCtx();
 		const notify = ctx.ui.notify;
-		await handler("profile clear-all --confirm", ctx);
+		await handler("profile prune", ctx);
 
-		// Session profiles are GC'd by prune, not bulk-cleared
-		expect(notify).toHaveBeenCalledWith("Cleared 2 profile(s).", "info");
+		expect(notify).toHaveBeenCalledWith(
+			expect.stringContaining(
+				"Found 1 stale session profile(s): _session-stale",
+			),
+			"warning",
+		);
+		expect(notify).toHaveBeenCalledWith(
+			expect.stringContaining("Run /web profile prune --confirm to delete."),
+			"warning",
+		);
+		expect(rmSync).not.toHaveBeenCalled();
+	});
+
+	it("handles 'profile prune --confirm' — deletes stale session profiles", async () => {
+		const { pi } = mockPi(["web-fetch"]);
+		const handler = captureHandler(pi);
+
+		(existsSync as Mock).mockImplementation(
+			(path: string) => !path.endsWith(".json"),
+		);
+		(readdirSync as Mock).mockReturnValue(["_session-stale"]);
+
+		const ctx = mockCtx();
+		const notify = ctx.ui.notify;
+		await handler("profile prune --confirm", ctx);
+
+		expect(rmSync).toHaveBeenCalledWith(
+			expect.stringContaining("_session-stale"),
+			{ recursive: true, force: true },
+		);
+		expect(notify).toHaveBeenCalledWith(
+			"Pruned 1 stale session profile(s).",
+			"info",
+		);
+	});
+
+	it("handles 'profile prune' with no stale profiles", async () => {
+		const { pi } = mockPi(["web-fetch"]);
+		const handler = captureHandler(pi);
+
+		(existsSync as Mock).mockReturnValue(true);
+		(readdirSync as Mock).mockReturnValue([]);
+
+		const ctx = mockCtx();
+		await handler("profile prune", ctx);
+
+		expect(ctx.ui.notify).toHaveBeenCalledWith(
+			"No stale session profiles to prune.",
+			"info",
+		);
+		expect(rmSync).not.toHaveBeenCalled();
 	});
 
 	it("handles nonexistent profile name — suggests create", async () => {
@@ -345,7 +471,7 @@ describe("/web profile command handler", () => {
 		);
 	});
 
-	it("handles 'profile delete' with no name — shows usage", async () => {
+	it("handles 'profile delete' with no name — refused without deleting", async () => {
 		const { pi } = mockPi(["web-fetch"]);
 		const handler = captureHandler(pi);
 
@@ -353,10 +479,7 @@ describe("/web profile command handler", () => {
 		const notify = ctx.ui.notify;
 		await handler("profile delete", ctx);
 
-		expect(notify).toHaveBeenCalledWith(
-			expect.stringContaining("Usage: /web profile delete <name>"),
-			"warning",
-		);
+		expect(notify).toHaveBeenCalledWith(expect.any(String), "error");
 		expect(rmSync as Mock).not.toHaveBeenCalled();
 	});
 
@@ -430,18 +553,14 @@ describe("/web profile command handler", () => {
 		expect(mkdirSync as Mock).not.toHaveBeenCalled();
 	});
 
-	it("handles 'profile delete <reserved>' — invalid name", async () => {
+	it("handles 'profile delete <reserved>' — refused as a reserved word", async () => {
 		const { pi } = mockPi(["web-fetch"]);
 		const handler = captureHandler(pi);
 
 		const ctx = mockCtx();
-		const notify = ctx.ui.notify;
 		await handler("profile delete session", ctx);
 
-		expect(notify).toHaveBeenCalledWith(
-			expect.stringContaining("reserved profile name"),
-			"warning",
-		);
+		expect(ctx.ui.notify).toHaveBeenCalledWith(expect.any(String), "error");
 		expect(rmSync as Mock).not.toHaveBeenCalled();
 	});
 
@@ -647,7 +766,6 @@ describe("sweep before destructive profile writes", () => {
 			(call) => typeof call[0] === "string" && call[0].startsWith("Deleted"),
 		)?.[0] as string;
 		expect(message).toContain("Swept cookies from 1 live session jar(s)");
-		expect(message).not.toContain("Existing sessions using it");
 		expect(notify).toHaveBeenCalledWith(expect.anything(), "warning");
 	});
 

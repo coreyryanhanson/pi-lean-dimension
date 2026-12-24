@@ -15,19 +15,23 @@
  *   spawn `error` event fallback
  */
 
-import { describe, it, expect, vi, beforeEach, type Mock } from "vitest";
+import { describe, it, expect, vi, beforeEach } from "vitest";
 import { spawn } from "node:child_process";
 import { EventEmitter } from "node:events";
 import { mkdtempSync, mkdirSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import {
-	handleInstallSubcommand,
 	pickBrowsersToInstall,
 	detectInstalledBrowsers,
 	resolveNodeInterpreter,
 } from "../browser-install.js";
-import { mockCtx, captureWebHandler } from "./helpers/mock-pi.js";
+import {
+	mockPi as sharedMockPi,
+	mockCtx,
+	captureWebHandler,
+} from "./helpers/mock-pi.js";
+import { runWebForTest } from "./helpers/web-command-adapter.js";
 
 // ─── Module mocks ────────────────────────────────────────────────
 
@@ -65,6 +69,11 @@ beforeEach(() => {
 afterAll(() => {
 	requireState.impl = null;
 });
+
+function runInstall(rest: string, ctx: any): Promise<void> {
+	const raw = rest === "" ? "install" : `install ${rest}`;
+	return runWebForTest(raw, ctx);
+}
 
 /** Stub the module resolution so browser-install sees a fake playwright. */
 function stubPlaywrightResolution(
@@ -365,32 +374,12 @@ describe("detectInstalledBrowsers", () => {
 // ==================================================================
 
 describe("handleInstallSubcommand — routing", () => {
-	it("unknown engine name → usage warning, no spawn", async () => {
-		const ctx = mockCtx();
-		await handleInstallSubcommand("webkit", ctx);
-		expect(ctx.ui.notify).toHaveBeenCalledWith(
-			expect.stringContaining("Usage: /web install [chromium|firefox]"),
-			"warning",
-		);
-		expect(spawnMock).not.toHaveBeenCalled();
-	});
-
-	it("mis-cased engine name 'Chromium' → usage warning echoing the original case", async () => {
-		const ctx = mockCtx();
-		await handleInstallSubcommand("Chromium", ctx);
-		expect(ctx.ui.notify).toHaveBeenCalledWith(
-			expect.stringContaining('Unknown install sub-command: "Chromium"'),
-			"warning",
-		);
-		expect(spawnMock).not.toHaveBeenCalled();
-	});
-
 	it("resolution failure → generic manual command, no throw, no spawn", async () => {
 		requireState.impl = () => {
 			throw new Error("ERR_MODULE_NOT_FOUND");
 		};
 		const ctx = mockCtx();
-		await handleInstallSubcommand("", ctx);
+		await runInstall("", ctx);
 		expect(ctx.ui.notify).toHaveBeenCalledWith(
 			expect.stringContaining("npx playwright install chromium firefox"),
 			"info",
@@ -405,7 +394,7 @@ describe("handleInstallSubcommand — routing", () => {
 			.mockImplementation(() => true);
 		try {
 			const ctx = mockCtx({ mode: "print", hasUI: false });
-			await handleInstallSubcommand("chromium", ctx);
+			await runInstall("--chromium", ctx);
 			expect(ctx.ui.notify).toHaveBeenCalledWith(
 				expect.stringContaining(
 					`Install: ${process.execPath} /fake/node_modules/playwright/cli.js install chromium`,
@@ -425,7 +414,7 @@ describe("handleInstallSubcommand — routing", () => {
 	it("bare form in RPC mode → manual command, no spawn (no dialog outside TUI)", async () => {
 		stubPlaywrightResolution();
 		const ctx = mockCtx({ mode: "rpc", hasUI: true });
-		await handleInstallSubcommand("", ctx);
+		await runInstall("", ctx);
 		expect(ctx.ui.notify).toHaveBeenCalledWith(
 			expect.stringContaining(
 				`Install: ${process.execPath} /fake/node_modules/playwright/cli.js install chromium firefox`,
@@ -440,7 +429,7 @@ describe("handleInstallSubcommand — routing", () => {
 		const child = fakeChild();
 		spawnMock.mockImplementation(() => child);
 		const ctx = mockCtx({ mode: "rpc", hasUI: true });
-		const pending = handleInstallSubcommand("firefox", ctx);
+		const pending = runInstall("--firefox", ctx);
 		await vi.waitFor(() => expect(spawnMock).toHaveBeenCalledTimes(1));
 		expect(spawnMock).toHaveBeenCalledWith(
 			process.execPath,
@@ -449,6 +438,32 @@ describe("handleInstallSubcommand — routing", () => {
 		);
 		child.emit("close", 0);
 		await pending;
+	});
+
+	it("both engine flags spawn one install with both engines in declared order", async () => {
+		stubPlaywrightResolution();
+		const child = fakeChild();
+		spawnMock.mockImplementation(() => child);
+		const ctx = mockCtx();
+		const pending = runInstall("--chromium --firefox", ctx);
+		await vi.waitFor(() => expect(spawnMock).toHaveBeenCalledTimes(1));
+		expect(spawnMock).toHaveBeenCalledWith(
+			process.execPath,
+			[
+				"/fake/node_modules/playwright/cli.js",
+				"install",
+				"chromium",
+				"firefox",
+			],
+			{ stdio: "pipe" },
+		);
+		expect(spawnMock).toHaveBeenCalledTimes(1);
+		child.emit("close", 0);
+		await pending;
+		expect(ctx.ui.notify).toHaveBeenCalledWith(
+			expect.stringContaining("Installed: chromium, firefox"),
+			"info",
+		);
 	});
 });
 
@@ -462,8 +477,13 @@ describe("handleInstallSubcommand — spawn streaming", () => {
 		const child = fakeChild();
 		spawnMock.mockImplementation(() => child);
 		const ctx = mockCtx();
-		const pending = handleInstallSubcommand("chromium", ctx);
+		const pending = runInstall("--chromium", ctx);
 		await vi.waitFor(() => expect(spawnMock).toHaveBeenCalledTimes(1));
+		expect(spawnMock).toHaveBeenCalledWith(
+			process.execPath,
+			["/fake/node_modules/playwright/cli.js", "install", "chromium"],
+			{ stdio: "pipe" },
+		);
 		child.stdout.emit("data", Buffer.from("Downloading chromium 1243\n"));
 		child.emit("close", 0);
 		await pending;
@@ -485,7 +505,7 @@ describe("handleInstallSubcommand — spawn streaming", () => {
 		const child = fakeChild();
 		spawnMock.mockImplementation(() => child);
 		const ctx = mockCtx();
-		const pending = handleInstallSubcommand("chromium", ctx);
+		const pending = runInstall("--chromium", ctx);
 		await vi.waitFor(() => expect(spawnMock).toHaveBeenCalledTimes(1));
 		child.stderr.emit(
 			"data",
@@ -506,7 +526,7 @@ describe("handleInstallSubcommand — spawn streaming", () => {
 		const child = fakeChild();
 		spawnMock.mockImplementation(() => child);
 		const ctx = mockCtx();
-		const pending = handleInstallSubcommand("chromium", ctx);
+		const pending = runInstall("--chromium", ctx);
 		await vi.waitFor(() => expect(spawnMock).toHaveBeenCalledTimes(1));
 		child.emit("close", 1);
 		await pending;
@@ -521,7 +541,7 @@ describe("handleInstallSubcommand — spawn streaming", () => {
 		const child = fakeChild();
 		spawnMock.mockImplementation(() => child);
 		const ctx = mockCtx();
-		const pending = handleInstallSubcommand("chromium", ctx);
+		const pending = runInstall("--chromium", ctx);
 		await vi.waitFor(() => expect(spawnMock).toHaveBeenCalledTimes(1));
 		child.emit("error", new Error("spawn node ENOENT"));
 		await pending;
@@ -537,7 +557,7 @@ describe("handleInstallSubcommand — spawn streaming", () => {
 		const child = fakeChild();
 		spawnMock.mockImplementation(() => child);
 		const ctx = mockCtx();
-		const pending = handleInstallSubcommand("chromium", ctx);
+		const pending = runInstall("--chromium", ctx);
 		await vi.waitFor(() => expect(spawnMock).toHaveBeenCalledTimes(1));
 		child.emit("error", new Error("spawn node ENOENT"));
 		child.emit("close", 1);
@@ -574,7 +594,7 @@ describe("handleInstallSubcommand — dialog", () => {
 					custom: vi.fn(async () => ["chromium"]),
 				},
 			});
-			const pending = handleInstallSubcommand("", ctx);
+			const pending = runInstall("", ctx);
 			await vi.waitFor(() => expect(spawnMock).toHaveBeenCalledTimes(1));
 			(spawnMock.mock.results[0]!.value as EventEmitter).emit("close", 0);
 			await pending;
@@ -686,37 +706,20 @@ describe("/web install dispatcher wiring", () => {
 		{ name: "web-learn", description: "learn" },
 	];
 
-	function mockPi(): any {
-		const emitter = new EventEmitter();
-		const active: any[] = [...ALL_TOOLS];
-		return {
-			getAllTools: vi.fn(() => ALL_TOOLS),
-			getActiveTools: vi.fn(() => [...active]),
-			setActiveTools: vi.fn((names: string[]) => {
-				active.length = 0;
-				active.push(...names);
-			}),
-			appendEntry: vi.fn(),
-			registerCommand: vi.fn(),
-			on: vi.fn(),
-			get events() {
-				return {
-					emit: (channel: string, data: unknown) => emitter.emit(channel, data),
-					on: (channel: string, handler: (data: unknown) => void) => {
-						emitter.on(channel, handler);
-						return () => emitter.off(channel, handler);
-					},
-				};
-			},
-		};
-	}
+	const mockPi = (): any =>
+		sharedMockPi(
+			ALL_TOOLS.map((t) => t.name),
+			[],
+			ALL_TOOLS,
+		).pi;
 
 	beforeEach(() => {
 		delete (globalThis as any)[REGISTRY_KEY];
 		delete (globalThis as any)[RESTORE_EVENT_KEY];
+		vi.resetModules();
 	});
 
-	it("'/web install chromium' routes the engine to the install handler", async () => {
+	it("'/web install --chromium' routes the flag to the install handler", async () => {
 		vi.doMock("../browser-install.js", () => ({
 			handleInstallSubcommand: vi.fn(async () => {}),
 		}));
@@ -724,36 +727,15 @@ describe("/web install dispatcher wiring", () => {
 		const pi = mockPi();
 		mod.default(pi);
 		const ctx = mockCtx();
-		await captureWebHandler(pi)("install chromium", ctx);
+		await captureWebHandler(pi)("install --chromium", ctx);
 		const { handleInstallSubcommand } = await import("../browser-install.js");
-		expect(handleInstallSubcommand).toHaveBeenCalledWith("chromium", ctx);
+		expect(handleInstallSubcommand).toHaveBeenCalledWith(
+			ctx,
+			expect.objectContaining({ path: "install", args: [] }),
+		);
+		const input = vi.mocked(handleInstallSubcommand).mock.calls[0]?.[1] as any;
+		expect(input.flags.get("chromium")).toBe(true);
 		vi.doUnmock("../browser-install.js");
 		vi.resetModules();
-	});
-
-	it("bare '/web install' routes an empty sub", async () => {
-		vi.doMock("../browser-install.js", () => ({
-			handleInstallSubcommand: vi.fn(async () => {}),
-		}));
-		const mod = await import("../browser-toggle.js");
-		const pi = mockPi();
-		mod.default(pi);
-		const ctx = mockCtx();
-		await captureWebHandler(pi)("install", ctx);
-		const { handleInstallSubcommand } = await import("../browser-install.js");
-		expect(handleInstallSubcommand).toHaveBeenCalledWith("", ctx);
-		vi.doUnmock("../browser-install.js");
-		vi.resetModules();
-	});
-
-	it("usage line advertises the install subcommand", () => {
-		const pi = mockPi();
-		// Re-import: browser-toggle must be re-importable after resetModules.
-		return import("../browser-toggle.js").then((mod) => {
-			mod.default(pi);
-			const [name, opts] = (pi.registerCommand as Mock).mock.calls[0]!;
-			expect(name).toBe("web");
-			expect(opts.description).toContain("install");
-		});
 	});
 });

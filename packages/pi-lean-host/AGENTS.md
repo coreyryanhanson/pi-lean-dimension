@@ -51,16 +51,13 @@ the `saveTo` download param).
 The guide short-name selector stays case-insensitive and the guide-domain lookup
 stays exact (`guide-catalog.ts`, `guide-store.ts`).
 
-Command routing, help and refusals are spec-driven (`core/api-spec.ts`). Flag
-values use the `--flag=value` form only (space-separated values are refused;
-quote the whole token when a value contains spaces), and the spec vocabulary
-(`on`, `off`, `learn`, `status`, `helpers`, `secrets`, `verify`, `delete`,
-`oauth`, `bootstrap`, `init`, `refresh`, `revoke`, `client_credentials`,
-`authorization_code`) is tree-wide reserved — a positional domain matching one
-refuses as `reserved` (selectors go through `--guide=` / `--grant=`), and
-reserved words and `--`-prefixed flag tokens are rejected as secret names at
-provisioning and guide-parse boundaries so every stored secret stays
-addressable.
+Command routing, help, refusals, and completion suppliers come from the
+`pi-input` spec (`core/api-spec.ts`). `core/api-vocabulary.ts` mirrors its
+reserved words so the guide parser and secrets store stay below the command
+layer (tripwire-tested against `reservedLiterals(apiCommand)`). Reserved words
+and `--`-prefixed tokens are rejected as secret names at provisioning and
+guide-parse boundaries so every stored secret stays addressable; don't add a
+second parser or vocabulary.
 
 - `verify <domain> [--guide=<shortName>] [--force]` — runs every runnable op
   against the live API and stamps `verified: today` into frontmatter **only when
@@ -81,8 +78,7 @@ addressable.
   doesn't see a ghost. Whole domain = interactive confirm; single guide (by
   shortName) = no confirm. Always available, not focus-guarded. The agent has
   **no** delete surface: `api-learn`'s collision/malformed errors route here.
-- `bootstrap oauth <domain> <spec>` — the router requires both word slots
-  (`missing` refusal when short; a spec with spaces must be quoted), then
+- `bootstrap oauth <domain> <spec>` — requires both word slots, then
   auto-enables learn when off (`ctx.ui.notify`s the flip; loud abort when the
   focus-mode guard blocks the enable), composes the research brief and injects
   it via `pi.sendUserMessage(brief, { deliverAs: "followUp" })`, then exits. Its

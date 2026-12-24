@@ -2,22 +2,60 @@
 
 ## [Unreleased]
 
+### New Features
+
+- **Tab completion across `/web`** — typing the command now offers context-aware
+  suggestions as you go, instead of requiring the whole invocation from memory.
+
+### Breaking Changes
+
+- **Profile names are stricter** — at most 64 chars containing only letters,
+  digits, hyphens, or `_`, starting with a letter, digit, or `_` (no leading
+  `-`), and not a `/web` command word (19 reserved words, up from 8). Existing
+  profile directories that fail this stay on disk but are unaddressable:
+  `clear-all --confirm` skips and reports them, and a matching
+  `browser.defaultProfile` warns at load and falls back to `session`. Remove
+  such directories manually.
+
+### Added
+
+- **Command completion.** `/web` completes its whole vocabulary — subcommands,
+  verbs, flags, and `--help` — plus live named profiles for switching and
+  `profile clear|delete`. Cookie payload slots deliberately offer no supplier
+  candidates.
+- **`--help` at every tier** — outranks payloads, arity, and flags without
+  running a handler.
+
 ### Changed
 
+- **`/web` now runs on [`pi-input`](https://github.com/coreyryanhanson/pi-input)
+  0.1.1**, which owns tokenization, dispatch, completions, and refusal wording.
+  Unknown verbs, extra words, missing slots, and unknown flags now refuse with a
+  `--help` pointer instead of dumping usage; keywords and flags remain
+  case-sensitive.
+- **`/web install` uses flags instead of positional engine names** —
+  `--chromium` / `--firefox` are combinable; bare `/web install` keeps the
+  interactive path.
+- **Bare `/web`, `/web cookies`, and `/web profile` now show help instead of
+  status/list** — use `/web status` for live state and `list` for inventories.
+- **Tokenization follows `pi-input`** — quote paths containing spaces, prefix
+  flag-shaped filenames with `./` (e.g. `./--x`), and a quoted empty token stays
+  a payload: `export ""` / `import ""` error instead of using the no-argument
+  form, and `remove ""` / `forget ""` match nothing.
 - **Project `browser.*` settings now merge with the global ones per key** (pi's
   `SettingsManager` deep-merge) instead of replacing the whole `browser`
   section. Settings are read through pi itself; requires pi ≥ 0.46.0.
 - **Data paths follow the pi agent dir** (`--agent-dir` / `PI_CODING_AGENT_DIR`
   relocate profiles, sessions and user guides). Data under the default
   `~/.pi/agent/pi-lean-portal/` is not migrated — move the directory to keep it.
-- **Subcommand keywords and flags are now case-sensitive** (an unrecognized
-  top-level `/web` verb gets `Unknown /web subcommand: "…"` above the menu
-  instead of the previously silent bare menu). Payloads (profile names, file
-  paths) were and remain case-sensitive. `/web profile LIST` reports the
-  reserved-profile-name refusal rather than a missing-profile error — by design.
 
 ### Fixed
 
+- **`/web profile prune` respects `--confirm`** — without it, reports stale
+  session profiles without deleting them (previously deleted immediately while
+  telling the user to rerun with `--confirm`).
+- **`/web profile create --help` no longer creates a `--help` directory** — the
+  flag renders help instead.
 - **Install guidance for the `-py` backends** — the README and the
   browser-not-installed hints no longer reference the monorepo's `.venv`;
   install Playwright into the backend's interpreter (`python3` by default).

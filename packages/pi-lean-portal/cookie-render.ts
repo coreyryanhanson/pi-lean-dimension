@@ -3,8 +3,8 @@
  * cookie table, the live-list wrapper, and the shared refusal/degrade
  * notices. Line-building is pure; the only context touch is the final
  * `ctx.ui.notify`, so the column set, truncation rule, and table alignment
- * stay testable without a mocked `ExtensionContext`. The command handler
- * (`browser-cookies.ts`) owns dispatch and flow control.
+ * stay testable without a mocked `ExtensionContext`. The cookie command flows
+ * (`cookies-*.ts`) own dispatch and flow control.
  */
 
 import type { ExtensionContext } from "@earendil-works/pi-coding-agent";
@@ -141,6 +141,16 @@ export function degradeNotice(): string {
 		"⚠ No pi session id — the 'session' target degraded to none (nothing persists). " +
 		"Set a named profile: /web profile <name>."
 	);
+}
+
+/** The degrade prefix every degraded none-mode message carries. */
+export function degradePrefix(degraded: boolean): string {
+	return degraded ? `${degradeNotice()}\n` : "";
+}
+
+/** Severity for a degraded none-mode message; info otherwise. */
+export function degradeSeverity(degraded: boolean): "info" | "warning" {
+	return degraded ? "warning" : "info";
 }
 
 /** The corrupt-saved-state notice for the read paths — the verb names

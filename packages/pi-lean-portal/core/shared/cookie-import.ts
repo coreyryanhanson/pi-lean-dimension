@@ -1,7 +1,7 @@
 /**
  * Cookie import/export — Netscape `cookies.txt` parsing and serialization,
  * plus the shared security-lift and paste-restore helpers for
- * `/web cookies import [file]` and `/web cookies export [file]`.
+ * `/web cookies import [<file>]` and `/web cookies export [<file>]`.
  *
  * All exports are pure logic (no I/O):
  *

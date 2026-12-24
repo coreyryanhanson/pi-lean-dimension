@@ -1,27 +1,29 @@
 /**
- * Integration tests for browser-toggle.ts — portal-specific concerns.
+ * Integration tests for browser-toggle.ts — portal-specific wiring:
+ *   - /web command dispatch, help, and refusal routing
+ *   - profile/cookie handler dispatch through the production spec
+ *   - conversation-default persistence and status-bar repaint
+ *   - co-activation batches and the focus-mode guard
+ *   - cached toggle state and glyph sync on session_start
  *
  * Invariant tests (peer composition, persist shape, restore) live in the
- * pi-tool-masking library. These tests cover portal-specific wiring:
- *   - /web command dispatch
- *   - cookies/profile subcommand dispatch casing (payload case preserved,
- *     keywords lowered, compound literals)
- *   - defaultProfile persistence under portal-conversation-state
- *   - glyph render on session_start
- *   - cached state (getToggleState / getLearnState) reflects library state
+ * pi-tool-masking library.
  */
 
 import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
-import { EventEmitter } from "node:events";
-import { existsSync, mkdirSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, rmSync } from "node:fs";
 import { join } from "node:path";
-import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
 import { TOOLSET_EVENTS, defineToolset } from "pi-tool-masking";
-import { mockCtx, captureWebHandler } from "./helpers/mock-pi.js";
+import {
+	mockPi as sharedMockPi,
+	mockCtx,
+	captureWebHandler,
+} from "./helpers/mock-pi.js";
 import { uniqueName } from "./helpers/setup-temp-dir.js";
+import { runWebForTest } from "./helpers/web-command-adapter.js";
 import {
 	listNamedProfiles,
-	profileFilePath,
+	profilesRoot,
 } from "../core/shared/storage-state.js";
 import { BROWSER_TEMP_DIR } from "../core/shared/paths.js";
 import browserToggle, { resetToggleModuleState } from "../browser-toggle.js";
@@ -75,64 +77,23 @@ const BROWSER_TOOL_NAMES = new Set(
 
 // ─── Mock builder ────────────────────────────────────────────────
 
-interface MockPi {
-	pi: ExtensionAPI;
-	events: EventEmitter;
-	handlers: Map<string, Array<(...args: any[]) => void>>;
-	entryCalls: Array<{ customType: string; data: unknown }>;
-}
-
-function mockPi(
-	initialTools?: string[],
+const mockPi = (
+	initialTools = ALL_TOOLS.map((t) => t.name),
 	extraTools: { name: string; description?: string }[] = [],
-): MockPi {
-	let active = initialTools ?? ALL_TOOLS.map((t) => t.name);
-	const eventEmitter = new EventEmitter();
-	const handlers = new Map<string, Array<(...args: any[]) => void>>();
-	const entryCalls: Array<{ customType: string; data: unknown }> = [];
+) => sharedMockPi(initialTools, extraTools, ALL_TOOLS);
 
-	const pi = {
-		getAllTools: vi.fn(() => [...ALL_TOOLS, ...extraTools] as any),
-		getActiveTools: vi.fn(() => [...active]),
-		setActiveTools: vi.fn((names: string[]) => {
-			active = [...names];
-		}),
-		appendEntry: vi.fn((customType: string, data?: unknown) => {
-			entryCalls.push({ customType, data });
-		}),
-		registerCommand: vi.fn(),
-		registerTool: vi.fn(),
-		on: vi.fn(<T>(event: string, handler: (event: T, ctx: any) => void) => {
-			if (!handlers.has(event)) handlers.set(event, []);
-			handlers.get(event)!.push(handler as any);
-		}),
-		get events() {
-			return {
-				emit: (channel: string, data: unknown) =>
-					eventEmitter.emit(channel, data),
-				on: (channel: string, handler: (data: unknown) => void) => {
-					eventEmitter.on(channel, handler);
-					return () => eventEmitter.off(channel, handler);
-				},
-			};
-		},
-	} as unknown as ExtensionAPI;
-
-	return { pi, events: eventEmitter, handlers, entryCalls };
-}
-
-// Cookies subcommand dispatch exercises the real handler (browser-cookies.ts),
-// which calls the owning plugin directly — the router mock exists so the pins
+// Cookies subcommand dispatch exercises the real handlers (`cookies-*.ts`),
+// which call the owning plugin directly — the router mock exists so the pins
 // can assert the router is NOT on the cookie path.
 vi.mock("../core/router.js", () => ({
 	getCookies: vi.fn(async () => ({ success: true, cookies: [] })),
 	clearCookies: vi.fn(async () => ({ success: true })),
 }));
 
-// Hermetic settings tier: the /web profile setter now repaints the status
-// bar, whose composer reads the settings default through loadFullConfig()'s
+// Hermetic settings tier: the /web profile setter repaints the status bar,
+// whose composer reads the settings default through loadFullConfig()'s
 // module-global cache — against a developer's real settings the render
-// assertions would be machine-dependent. Also serves browser-cookies's
+// assertions would be machine-dependent. Also serves the cookie flows'
 // maxStorageStateSize reads in the dispatch tests below.
 const mockConfig = vi.hoisted(() => ({
 	defaultProfile: "session",
@@ -151,13 +112,15 @@ vi.mock("../core/plugin-config.js", () => ({
 //  Default export
 // ==================================================================
 describe("initBrowserToggle", () => {
-	it("registers the /web command", () => {
+	it("registers the /web command with the spec-derived description", async () => {
 		const { pi } = mockPi();
 		browserToggle(pi);
+		const { describeCommand } = await import("pi-input/command");
+		const { webSpec } = await import("../core/web-spec.js");
 		expect(pi.registerCommand).toHaveBeenCalledWith(
 			"web",
 			expect.objectContaining({
-				description: expect.stringContaining("browser"),
+				description: describeCommand(webSpec),
 			}),
 		);
 	});
@@ -184,7 +147,7 @@ describe("initBrowserToggle", () => {
 //  /web command dispatch
 // ==================================================================
 describe("/web command dispatch", () => {
-	it("empty args — plain menu, no state change", async () => {
+	it("empty args — root help block only, no live status lines or state change", async () => {
 		const { pi } = mockPi([]);
 		browserToggle(pi);
 
@@ -193,28 +156,59 @@ describe("/web command dispatch", () => {
 		await captureWebHandler(pi)("", ctx);
 
 		expect(pi.setActiveTools).not.toHaveBeenCalled();
-		expect(ctx.ui.notify).not.toHaveBeenCalledWith(
-			expect.stringContaining("Unknown /web subcommand"),
-			expect.anything(),
+		expect(ctx.ui.notify).toHaveBeenCalledWith(
+			expect.stringContaining("/web"),
+			"info",
 		);
+		const text = String(ctx.ui.notify.mock.calls[0]?.[0] ?? "");
+		expect(text).not.toContain("Browser tools:");
+		expect(text).not.toContain("Learn mode:");
 	});
 
-	it("'/web ON' gets the unknown-subcommand line above the menu; bare '/web' shows the plain menu", async () => {
+	it("unknown and root-reserved words refuse at error", async () => {
+		for (const input of ["bogus", "import", "session", "ON"]) {
+			const ctx = await dispatch(input);
+			expect(ctx.ui.notify).toHaveBeenCalledWith(expect.any(String), "error");
+		}
+	});
+
+	it("refuses malformed lines through pi-input before any handler runs", async () => {
+		for (const input of [
+			"cookies IMPORTED.TXT",
+			"cookies LIST",
+			"cookies clear foo",
+			"cookies clear --confirm=true",
+			"profile Clear-all --confirm",
+			"profile clear p --confirm",
+			"cookies export --",
+			"install chromium",
+			"install Chromium",
+		]) {
+			const ctx = await dispatch(input);
+			expect(ctx.ui.notify).toHaveBeenCalledWith(expect.any(String), "error");
+		}
+	});
+
+	it("help token outranks destructive handlers at info and writes nothing", async () => {
+		const dir = join(BROWSER_TEMP_DIR, uniqueName("help"));
+		mkdirSync(dir, { recursive: true });
 		const { pi } = mockPi([]);
 		browserToggle(pi);
-
-		const on = mockCtx();
-		await captureWebHandler(pi)("ON", on);
-		const onMsg = on.ui.notify.mock.calls[0]?.[0] as string;
-		expect(onMsg).toContain('Unknown /web subcommand: "ON".');
-		expect(onMsg).toContain("/web status      detailed runtime status");
-
-		const bare = mockCtx();
-		await captureWebHandler(pi)("", bare);
-		expect(bare.ui.notify).not.toHaveBeenCalledWith(
-			expect.stringContaining("Unknown /web subcommand"),
-			expect.anything(),
+		const exportCtx = mockCtx({ cwd: dir });
+		await captureWebHandler(pi)("cookies export --help", exportCtx);
+		expect(exportCtx.ui.notify).toHaveBeenCalledWith(
+			expect.any(String),
+			"info",
 		);
+		expect(existsSync(join(dir, "--help"))).toBe(false);
+
+		const createCtx = mockCtx();
+		await captureWebHandler(pi)("profile create --help", createCtx);
+		expect(createCtx.ui.notify).toHaveBeenCalledWith(
+			expect.any(String),
+			"info",
+		);
+		expect(existsSync(join(profilesRoot(), "--help"))).toBe(false);
 	});
 
 	it("no-argument verbs reject trailing tokens", async () => {
@@ -226,32 +220,39 @@ describe("/web command dispatch", () => {
 		await captureWebHandler(pi)("on please", ctx);
 
 		expect(pi.setActiveTools).not.toHaveBeenCalled();
+		expect(ctx.ui.notify).toHaveBeenCalledWith(expect.any(String), "error");
+	});
+
+	it("reserved words in payload slots refuse with reserved-word wording", async () => {
+		const ctx = await dispatch("cookies remove session --confirm");
 		expect(ctx.ui.notify).toHaveBeenCalledWith(
-			expect.stringContaining('Unknown /web subcommand: "on please".'),
-			"info",
+			expect.stringContaining("reserved by /web"),
+			"error",
+		);
+		expect(ctx.ui.notify).toHaveBeenCalledWith(
+			expect.stringContaining("See: /web cookies --help."),
+			"error",
+		);
+		expect(ctx.ui.notify).not.toHaveBeenCalledWith(
+			expect.stringContaining("Unknown input"),
+			"error",
 		);
 	});
 });
 
-// Shared dispatch helpers for the subcommand-casing describes below: the
-// /web handler is registered per test and captured for direct invocation.
-async function dispatch(args: string): Promise<ReturnType<typeof mockCtx>> {
-	const { pi } = mockPi();
-	browserToggle(pi);
-	const ctx = mockCtx();
-	await captureWebHandler(pi)(args, ctx);
-	return ctx;
-}
-
+// Register /web on a fresh mock pi and invoke its captured handler.
 async function dispatchWithPi(args: string): Promise<{
 	ctx: ReturnType<typeof mockCtx>;
 	entryCalls: Array<{ customType: string; data: unknown }>;
 }> {
 	const { pi, entryCalls } = mockPi();
-	browserToggle(pi);
 	const ctx = mockCtx();
-	await captureWebHandler(pi)(args, ctx);
+	await runWebForTest(args, ctx, pi);
 	return { ctx, entryCalls };
+}
+
+async function dispatch(args: string): Promise<ReturnType<typeof mockCtx>> {
+	return (await dispatchWithPi(args)).ctx;
 }
 
 // The /web dispatcher is case-strict: verbs and flags match exact-case;
@@ -261,17 +262,22 @@ describe("/web cookies dispatch", () => {
 		vi.clearAllMocks();
 	});
 
-	it("treats bare '' and 'list' as the list alias — dispatched to the cookie handler, off the router", async () => {
+	it("bare 'cookies' renders the group help block; 'cookies list' dispatches to the cookie handler", async () => {
 		const { getCookies } = (await import("../core/router.js")) as any;
-		for (const args of ["cookies", "cookies list"]) {
-			(getCookies as ReturnType<typeof vi.fn>).mockClear();
-			const { ctx } = await dispatchWithPi(args);
-			// The alias reaches the handler, which answers from the resolved
-			// target (live jar or saved state) — exactly one notify, and the
-			// router is no longer on the list path.
-			expect(ctx.ui.notify).toHaveBeenCalledTimes(1);
-			expect(getCookies).not.toHaveBeenCalled();
-		}
+
+		const bare = await dispatchWithPi("cookies");
+		expect(bare.ctx.ui.notify).toHaveBeenCalledWith(
+			expect.stringContaining("/web cookies"),
+			"info",
+		);
+		expect(getCookies).not.toHaveBeenCalled();
+
+		(getCookies as ReturnType<typeof vi.fn>).mockClear();
+		const listed = await dispatchWithPi("cookies list");
+		// The handler answers from the resolved target (live jar or saved
+		// state) — exactly one notify, and the router is not on the list path.
+		expect(listed.ctx.ui.notify).toHaveBeenCalledTimes(1);
+		expect(getCookies).not.toHaveBeenCalled();
 	});
 
 	it("'clear' warns naming the target profile, 'clear --confirm' dispatches to the handler off the router", async () => {
@@ -302,43 +308,6 @@ describe("/web cookies dispatch", () => {
 			"info",
 		);
 	});
-
-	// The dispatcher must hand the case-preserved remainder to the handler —
-	// matched whole-string against the unknown-verb catch-all, not via a
-	// bare `import` prefix (`/web cookies imported.txt` must never import
-	// a file named ed.txt).
-	it("case-preserved payload survives dispatch and unknown verbs still warn", async () => {
-		const { getCookies, clearCookies } =
-			(await import("../core/router.js")) as any;
-		const ctx = await dispatch("cookies IMPORTED.TXT");
-		expect(ctx.ui.notify).toHaveBeenCalledWith(
-			expect.stringContaining('Unknown cookies sub-command: "IMPORTED.TXT"'),
-			"warning",
-		);
-		expect(getCookies).not.toHaveBeenCalled();
-		expect(clearCookies).not.toHaveBeenCalled();
-	});
-
-	// The import flow's I/O refusals are pinned in cookies-command.test.ts;
-	// here the pin is the dispatch wiring: a well-formed `/web cookies import`
-	// reaches the real handler and succeeds end-to-end.
-	it("/web cookies import dispatches with the conversation default set via /web profile", async () => {
-		const profile = uniqueName("p");
-		await dispatch(`profile create ${profile}`);
-		await dispatch(`profile ${profile}`);
-		const p = join(BROWSER_TEMP_DIR, uniqueName("cookies"));
-		mkdirSync(BROWSER_TEMP_DIR, { recursive: true });
-		writeFileSync(
-			p,
-			"#HttpOnly_example.com\tTRUE\t/\tTRUE\t1999999999\tsid\tv1\n",
-		);
-		const ctx = await dispatch(`cookies import ${p}`);
-		expect(ctx.ui.notify).toHaveBeenCalledWith(
-			expect.stringContaining(`Imported 1 cookie(s) into profile '${profile}'`),
-			"info",
-		);
-		expect(existsSync(profileFilePath(profile))).toBe(true);
-	});
 });
 
 describe("/web profile dispatch", () => {
@@ -366,16 +335,6 @@ describe("/web profile dispatch", () => {
 		expect(persisted).toBeDefined();
 	});
 
-	it("compound literals are strict: 'profile Clear-all --confirm' matches no verb and warns", async () => {
-		const ctx = await dispatch("profile Clear-all --confirm");
-		expect(ctx.ui.notify).toHaveBeenCalledWith(
-			expect.stringContaining(
-				'Unknown profile sub-command: "Clear-all --confirm"',
-			),
-			"warning",
-		);
-	});
-
 	it("'create _SESSION-x' is refused as a session profile (case-insensitive)", async () => {
 		const name = uniqueName("_SESSION");
 		const ctx = await dispatch(`profile create ${name}`);
@@ -389,12 +348,12 @@ describe("/web profile dispatch", () => {
 	it("'create None' is refused as a reserved name (case-insensitive check)", async () => {
 		const ctx = await dispatch("profile create None");
 		expect(ctx.ui.notify).toHaveBeenCalledWith(
-			expect.stringContaining("reserved profile name"),
+			expect.stringContaining("reserved /web command word"),
 			"warning",
 		);
 	});
 
-	it("'profile WORK' reaches the single-word fallback and reports the missing profile", async () => {
+	it("'profile WORK' routes to the profile switch and reports the missing profile", async () => {
 		const ctx = await dispatch("profile WORK");
 		expect(ctx.ui.notify).toHaveBeenCalledWith(
 			expect.stringContaining("Profile 'WORK' does not exist."),
@@ -402,10 +361,10 @@ describe("/web profile dispatch", () => {
 		);
 	});
 
-	it("'profile LIST' lands in the reserved-name refusal — strict dispatch does not reinstate folding", async () => {
+	it("'profile LIST' is treated as a profile name and refused as reserved", async () => {
 		const ctx = await dispatch("profile LIST");
 		expect(ctx.ui.notify).toHaveBeenCalledWith(
-			expect.stringContaining("is a reserved profile name"),
+			expect.stringContaining("reserved /web command word"),
 			"warning",
 		);
 	});
@@ -628,8 +587,6 @@ describe("/web co-activation batches", () => {
 		]);
 	});
 
-	// Also the only positive /web learn active-set assertion left after the
-	// batch tests: the learn batch test asserts deltas, not the active set.
 	it("on/learn/off — search op filtered on a portal-only install, no throw", async () => {
 		const { pi } = mockPi([]);
 		browserToggle(pi);

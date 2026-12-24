@@ -148,11 +148,12 @@ glyph.
 toggle states & focus-mode guard, and the two-state cascade live in
 [`packages/pi-lean-host/AGENTS.md`](packages/pi-lean-host/AGENTS.md).
 
-Portal implements `/web` dispatch itself: case-strict — don't re-add keyword
-folding — and no-argument verbs (`on`/`off`/`learn`/`status`) reject trailing
-tokens: a trailing token is a misfire, not payload. Host routes `/api` through
-the `pi-input` spec in `core/api-spec.ts` (`--flag=value` only). Host cannot
-import portal (pinned by `host-only-boundary.test.ts`).
+Portal routes `/web` through the `pi-input` spec in `core/web-spec.ts` (handler
+map composed in `web-command.ts` from the package-root command modules;
+completions in `core/web-completions.ts`). Host routes `/api` through the
+`pi-input` spec in `core/api-spec.ts`. Parsing, routing, help, refusals, and
+completions belong to pi-input — keep command grammar in the specs, not package
+code. Host cannot import portal (pinned by `host-only-boundary.test.ts`).
 
 **Defaults for new sessions** are resolved by the `pi-tool-masking` library, not
 portal/search/host code: `initBrowserToggle` and `initApiToggle` pass the
@@ -173,12 +174,12 @@ handler issues one `toggleBatch` naming the ids that subcommand needs (`on`:
 web + search + web-learn; `learn`: web-learn + search, web cascades on; `off`:
 web + search, web-learn cascades off), so `/web` drags search along
 unconditionally — even when web itself hasn't drifted. The search toolset id is
-a string constant in portal's `browser-toggle.ts` (the one coupling point;
-portal imports nothing from `pi-lean-search`), and batch ops for unregistered
-toolsets are filtered via masking's `getRegisteredToolsets()`, so portal-only
-installs are unaffected. Non-`/web` paths (`/tbox`, groups, focus, restore)
-apply only to the toolsets they name — search remains independently togglable,
-and search's glyph follows `changed`/`restored` on search's own id.
+a string constant in portal's `web-command.ts` (the one coupling point; portal
+imports nothing from `pi-lean-search`), and batch ops for unregistered toolsets
+are filtered via masking's `getRegisteredToolsets()`, so portal-only installs
+are unaffected. Non-`/web` paths (`/tbox`, groups, focus, restore) apply only to
+the toolsets they name — search remains independently togglable, and search's
+glyph follows `changed`/`restored` on search's own id.
 
 ## Testing
 

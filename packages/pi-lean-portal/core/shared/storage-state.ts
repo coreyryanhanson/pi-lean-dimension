@@ -24,6 +24,7 @@ import { join, dirname } from "node:path";
 import { randomBytes } from "node:crypto";
 import { portalDataDir, sessionsDir } from "./paths.js";
 import { cookieKey, type CookieFilter } from "./cookie.js";
+import { WEB_RESERVED_WORDS } from "../web-words.js";
 
 // ─── Constants ────────────────────────────────────────────────────────
 
@@ -42,21 +43,21 @@ const STORAGE_STATE_VERSION = 1;
 export const DEFAULT_MAX_STORAGE_STATE_SIZE = 10 * 1024 * 1024;
 
 /** Profile name validation regex. */
-const PROFILE_NAME_RE = /^[a-zA-Z0-9_-]{1,64}$/;
+const PROFILE_NAME_RE = /^[a-zA-Z0-9_][a-zA-Z0-9_-]{0,63}$/;
 
-const RESERVED_PROFILE_NAMES = new Set([
-	"none",
-	"session", // profile modes
-	"create",
-	"list",
-	"clear",
-	"clear-all",
-	"delete",
-	"prune", // subcommands
-]);
+const RESERVED_PROFILE_NAMES = WEB_RESERVED_WORDS;
 
 /** Prefix for auto-generated session-scoped profiles. */
 const SESSION_PROFILE_PREFIX = "_session-";
+
+// Bumped whenever a profile directory is created or removed so derived
+// inventories (e.g. argument completions) can invalidate without rescanning.
+let profileInventoryVersion = 0;
+
+/** Monotonic counter for profile-directory inventory changes. */
+export function getProfileInventoryVersion(): number {
+	return profileInventoryVersion;
+}
 
 // ─── Types ────────────────────────────────────────────────────────────
 
@@ -109,8 +110,9 @@ function validSessionId(sessionId: string): boolean {
  *
  * Rules:
  * - Must be 1-64 characters long
+ * - Must start with a letter, digit, or underscore
  * - Only alphanumeric, hyphens, and underscores allowed
- * - Must not be a reserved keyword ("none", "session", "create", "list", "clear", "clear-all", "delete", "prune")
+ * - Must not be a `/web` command word
  * - Session-scoped names (`_session-*`) are allowed with embedded ID validation
  *
  * @throws {Error} If the name is invalid.
@@ -136,7 +138,7 @@ export function sanitizeProfileName(name: string): string {
 	if (!PROFILE_NAME_RE.test(name)) {
 		throw new Error(
 			`Invalid profile name '${name}'. ` +
-				"Profile names must be 1-64 characters, alphanumeric, hyphens, and underscores only.",
+				"Profile names must be 1-64 characters, start with a letter, digit, or underscore, and contain only letters, digits, hyphens, and underscores.",
 		);
 	}
 
@@ -145,7 +147,7 @@ export function sanitizeProfileName(name: string): string {
 	// address (`create None`, `create SESSION`).
 	if (RESERVED_PROFILE_NAMES.has(name.toLowerCase())) {
 		throw new Error(
-			`'${name}' is a reserved profile name or subcommand and cannot be used as a profile name.`,
+			`'${name}' is a reserved /web command word and cannot be used as a profile name.`,
 		);
 	}
 
@@ -174,7 +176,11 @@ export function profileFilePath(profileName: string): string {
  * @throws {Error} If the name is invalid or the mkdir fails.
  */
 export function ensureProfileDir(profileName: string): void {
-	mkdirSync(profileDir(profileName), { recursive: true, mode: 0o700 });
+	const created = mkdirSync(profileDir(profileName), {
+		recursive: true,
+		mode: 0o700,
+	});
+	if (created !== undefined) profileInventoryVersion++;
 }
 
 /**
@@ -184,6 +190,7 @@ export function ensureProfileDir(profileName: string): void {
  */
 export function deleteProfileDir(profileName: string): void {
 	rmSync(profileDir(profileName), { recursive: true, force: true });
+	profileInventoryVersion++;
 }
 
 /**
@@ -804,9 +811,10 @@ export function isSessionStale(profileName: string): boolean {
  *
  * Named profiles (non-`_session-*`) are never touched.
  *
- * @returns An object with `pruned` (removed profile names) and `kept` (active session profile names).
+ * @param opts.dryRun - Report stale and active profiles without deleting.
+ * @returns An object with `pruned` (removed, or stale when dryRun) and `kept` (active session profile names).
  */
-export function pruneStaleSessionProfiles(): {
+export function pruneStaleSessionProfiles(opts: { dryRun?: boolean } = {}): {
 	pruned: string[];
 	kept: string[];
 } {
@@ -826,7 +834,7 @@ export function pruneStaleSessionProfiles(): {
 
 		try {
 			if (isSessionStale(entry)) {
-				deleteProfileDir(entry);
+				if (!opts.dryRun) deleteProfileDir(entry);
 				result.pruned.push(entry);
 			} else {
 				result.kept.push(entry);

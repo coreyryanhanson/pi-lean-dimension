@@ -50,12 +50,14 @@ toggles guide-saving mode, and manages browser profiles.
 
 ### Check Current State
 
-| Command                          | Effect                                                                                                                             |
-| -------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------- |
-| `/web`                           | Show current toggle status and available sub-commands.                                                                             |
-| `/web status`                    | **Detailed runtime status** including toggle state, plugin health, browser-binary presence, active sessions, and profiles on disk. |
-| `/web install`                   | **Install browser binaries** via the bundled playwright CLI (checkbox dialog in the TUI; prints the manual command elsewhere).     |
-| `/web install chromium\|firefox` | Directly download one engine, no dialog.                                                                                           |
+| Command        | Effect                                                                                                                             |
+| -------------- | ---------------------------------------------------------------------------------------------------------------------------------- |
+| `/web`         | Show the `/web` help block (grammar, sub-commands, and flags). Live toggle state lives in `/web status` and the status bar.        |
+| `/web status`  | **Detailed runtime status** including toggle state, plugin health, browser-binary presence, active sessions, and profiles on disk. |
+| `/web install` | **Install browser binaries** via the bundled playwright CLI (checkbox dialog in the TUI; prints the manual command elsewhere).     |
+
+`--help` works at every level, e.g. `/web --help` and
+`/web cookies remove --help`.
 
 ```text
 🌐 Browser tools: ✅ on  |  📖 Learn mode: ❌ off
@@ -124,14 +126,14 @@ default (set via `/web profile <name>`), else the settings default
 (`browser.defaultProfile`); the running session's own profile never overrides
 it:
 
-| Sub-command                    | Effect                                                                                                                                                                                                                                                                         |
-| ------------------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
-| `/web cookies list`            | List cookies of the selected profile (live jar if this conversation runs on it, else its saved state on disk)                                                                                                                                                                  |
-| `/web cookies clear --confirm` | Clear ALL cookies of the selected profile, wherever they live                                                                                                                                                                                                                  |
-| `/web cookies remove [name]`   | Remove individual cookies of the selected profile: with a `name` and `--confirm`, every case-sensitive name match; with several matches, choose the subset in a TUI picker pre-filtered to the matches; with no argument, a TUI multi-select picker over the profile's cookies |
-| `/web cookies forget [domain]` | Forget whole domains of the selected profile: with a `domain` and `--confirm`, every domain match (`example.com` covers `.example.com`, never subdomains); with no argument, a TUI multi-select picker over the profile's domains                                              |
-| `/web cookies import [file]`   | Import a Netscape `cookies.txt` export (from a browser cookie-export extension) into the selected profile; with no file, paste the export into an editor dialog (TUI only)                                                                                                     |
-| `/web cookies export [file]`   | Write the selected profile's cookies as a Netscape `cookies.txt` file (round-trips back through import; `sameSite` is not expressible in the format and is dropped); with no file, render the text for copy-out. Refuses to overwrite an existing file                         |
+| Sub-command                      | Effect                                                                                                                                                                                                                                                                         |
+| -------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| `/web cookies list`              | List cookies of the selected profile (live jar if this conversation runs on it, else its saved state on disk)                                                                                                                                                                  |
+| `/web cookies clear --confirm`   | Clear ALL cookies of the selected profile, wherever they live                                                                                                                                                                                                                  |
+| `/web cookies remove [<name>]`   | Remove individual cookies of the selected profile: with a `name` and `--confirm`, every case-sensitive name match; with several matches, choose the subset in a TUI picker pre-filtered to the matches; with no argument, a TUI multi-select picker over the profile's cookies |
+| `/web cookies forget [<domain>]` | Forget whole domains of the selected profile: with a `domain` and `--confirm`, every domain match (`example.com` covers `.example.com`, never subdomains); with no argument, a TUI multi-select picker over the profile's domains                                              |
+| `/web cookies import [<file>]`   | Import a Netscape `cookies.txt` export (from a browser cookie-export extension) into the selected profile; with no file, paste the export into an editor dialog (TUI only)                                                                                                     |
+| `/web cookies export [<file>]`   | Write the selected profile's cookies as a Netscape `cookies.txt` file (round-trips back through import; `sameSite` is not expressible in the format and is dropped); with no file, render the text for copy-out. Refuses to overwrite an existing file                         |
 
 > Cookies are saved as part of profile state. When you switch profiles, the
 > cookies from the old profile are preserved and the new profile's cookies are
@@ -265,12 +267,11 @@ parameter.
 | `chromium-py`     | Chromium | Python/Playwright   | Opt-in (parity reference)        |
 | `firefox-py`      | Firefox  | Python/Playwright   | Opt-in (parity reference)        |
 
-> **Install Firefox:** run `/web install firefox` inside pi to download the
-> Firefox binary for the Node `firefox` backend. For the Python parity backends,
-> install Playwright into the Python interpreter that runs the backend
-> (`python3` by default): `python3 -m playwright install firefox`, or set
-> `pythonPath` on the backend's `browser.plugins[]` entry to a venv interpreter
-> that already has it.
+> **Install Firefox:** run `/web install` inside pi to download the Firefox
+> binary for the Node `firefox` backend. For the Python parity backends, install
+> Playwright into the Python interpreter that runs the backend (`python3` by
+> default): `python3 -m playwright install firefox`, or set `pythonPath` on the
+> backend's `browser.plugins[]` entry to a venv interpreter that already has it.
 
 All shipped backends support screenshots (viewport-sized, not full-page),
 console capture, JS evaluation, bot detection, and dialog auto-dismissal. The

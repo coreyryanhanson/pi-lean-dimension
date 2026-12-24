@@ -1,8 +1,8 @@
 /**
  * Curation policy for `/web cookies remove` / `forget` — the pure,
- * context-free half of the curated-removal flow: argument parsing, match
- * predicates, the pre-removal gate, and the per-session outcome rendering.
- * The command handler (browser-cookies.ts) owns dispatch and notification,
+ * context-free half of the curated-removal flow: match predicates, the
+ * pre-removal gate, and the per-session outcome rendering.
+ * The command-flow module (cookies-remove.ts) owns dispatch and notification,
  * and the picker dialogs live in cookie-picker.ts; this module owns the
  * decisions, so they are unit-testable without a mocked ExtensionContext.
  *
@@ -14,16 +14,6 @@
 import type { Cookie } from "./core/plugin-api.js";
 import { normalizeDomain, type CookieFilter } from "./core/shared/cookie.js";
 import type { SweepSessionOutcome } from "./core/live-jars.js";
-
-/** Split a curated subcommand's payload into its argument and the
- * `--confirm` flag. The trailing `--confirm` token is the flag; the
- * remainder (trimmed) is the case-preserved name or domain. */
-export function splitConfirm(rest: string): { arg: string; confirm: boolean } {
-	if (/^--confirm$/.test(rest)) return { arg: "", confirm: true };
-	const m = rest.match(/^(.*?)\s+--confirm$/);
-	if (m) return { arg: m[1]?.trim() ?? "", confirm: true };
-	return { arg: rest.trim(), confirm: false };
-}
 
 /** `remove <name>`: exact, case-sensitive name equality over the shared
  * cookie shape. A jar cookie without `domain`/`path` matches here but
