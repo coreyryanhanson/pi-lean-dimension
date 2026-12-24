@@ -2,6 +2,8 @@
 
 ## [Unreleased]
 
+## [0.9.0] - 2026-12-24
+
 ### New Features
 
 - **Tab completion across `/web`** — typing the command now offers context-aware
