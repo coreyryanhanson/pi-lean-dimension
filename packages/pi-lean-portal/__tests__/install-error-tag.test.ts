@@ -6,25 +6,17 @@
  */
 
 import { describe, it, expect } from "vitest";
-import type { Browser } from "playwright";
-import { PlaywrightPluginBase } from "../backends/playwright-base/playwright-plugin.js";
-import { DEFAULT_CAPABILITIES } from "../core/plugin-api.js";
+import { makeTestPlugin } from "./helpers/playwright-fakes.js";
 
-function makePlugin(launchError: string): PlaywrightPluginBase {
-	class TestPlugin extends PlaywrightPluginBase {
-		readonly name = "test-uninstalled";
-		readonly capabilities = DEFAULT_CAPABILITIES;
-		protected get userAgent(): string {
-			return "test-agent";
-		}
-		protected get installHint(): string {
-			return "Browser not installed. Run /web install to install it.";
-		}
-		protected async launchBrowser(): Promise<Browser> {
+function makePlugin(launchError: string) {
+	return makeTestPlugin({
+		name: "test-uninstalled",
+		userAgent: "test-agent",
+		installHint: "Browser not installed. Run /web install to install it.",
+		launchBrowser: async () => {
 			throw new Error(launchError);
-		}
-	}
-	return new TestPlugin();
+		},
+	});
 }
 
 describe("install-error tagging", () => {

@@ -17,11 +17,8 @@ vi.mock("playwright", () => ({
 }));
 
 import { chromium, firefox } from "playwright";
-import { PlaywrightPluginBase } from "../backends/playwright-base/playwright-plugin.js";
-import {
-	DEFAULT_CAPABILITIES,
-	type PluginCapabilities,
-} from "../core/plugin-api.js";
+import type { PlaywrightPluginBase } from "../backends/playwright-base/playwright-plugin.js";
+import type { PluginCapabilities } from "../core/plugin-api.js";
 import {
 	CONNECT_TIMEOUT_MS,
 	type RemoteAttachPluginBase,
@@ -29,6 +26,7 @@ import {
 } from "../backends/playwright-base/remote-attach.js";
 import { ChromiumRemotePlugin } from "../backends/chromium-remote/index.js";
 import { FirefoxRemotePlugin } from "../backends/firefox-remote/index.js";
+import { makeTestPlugin } from "./helpers/playwright-fakes.js";
 
 interface EngineRow {
 	id: string;
@@ -224,17 +222,12 @@ describe.each(rows)("$id attach log", (row) => {
 // ─── userAgent contextOptions seam (base class, engine-agnostic) ────────
 
 function makeProbePlugin(overrideUA: boolean): PlaywrightPluginBase {
-	class ProbePlugin extends PlaywrightPluginBase {
-		readonly name = "probe";
-		readonly capabilities = DEFAULT_CAPABILITIES;
-		protected get userAgent(): string | undefined {
-			return overrideUA ? "probe-agent" : undefined;
-		}
-		protected get installHint(): string {
-			return "probe";
-		}
-		protected async launchBrowser(): Promise<Browser> {
-			return {
+	const probePlugin: PlaywrightPluginBase = makeTestPlugin({
+		name: "probe",
+		userAgent: overrideUA ? "probe-agent" : undefined,
+		installHint: "probe",
+		launchBrowser: async () =>
+			({
 				on: vi.fn(),
 				newContext: vi.fn(async (opts: Record<string, unknown>) => {
 					(probePlugin as unknown as { captured: unknown }).captured = opts;
@@ -242,10 +235,8 @@ function makeProbePlugin(overrideUA: boolean): PlaywrightPluginBase {
 						ReturnType<Browser["newContext"]>
 					>;
 				}),
-			} as unknown as Browser;
-		}
-	}
-	const probePlugin = new ProbePlugin();
+			}) as unknown as Browser,
+	});
 	return probePlugin;
 }
 

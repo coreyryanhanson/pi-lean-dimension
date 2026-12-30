@@ -35,6 +35,9 @@ const BODY_ONLY_PATTERNS: RegExp[] = BOT_SIGNALS.bodyOnlyPatterns.map(
  */
 const HTML_SIGNALS = BOT_SIGNALS.htmlSignals;
 
+/** Error-message keywords checked when navigation fails. */
+const ERROR_KEYWORDS = BOT_SIGNALS.errorKeywords;
+
 /**
  * Check page text (title or body) against BLOCK_SIGNALS.
  */
@@ -99,6 +102,13 @@ function checkHtmlContent(html: string): boolean {
 	}
 
 	return false;
+}
+
+/** Check a navigation error message for bot-block keywords. */
+export function checkBotErrorMessage(message: string): boolean {
+	if (!message) return false;
+	const lower = message.toLowerCase();
+	return ERROR_KEYWORDS.some((keyword) => lower.includes(keyword));
 }
 
 /**

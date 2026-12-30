@@ -3,7 +3,9 @@ pi_browser_bridge — Shared Python bridge library for pi-lean-portal.
 Provides PlaywrightBridge base class for Python browser backends.
 """
 
-from .playwright_base import PlaywrightBridge, SessionNotFoundError, InvalidParamsError
+from typing import TYPE_CHECKING, Any
+
+from .protocol_runtime import SessionNotFoundError, InvalidParamsError
 from .accessibility import (
     AriaCachedNode,
     AriaParseResult,
@@ -13,6 +15,9 @@ from .accessibility import (
     INFORMATIONAL_ROLES,
 )
 from .bot_detection import check_bot_detection
+
+if TYPE_CHECKING:
+    from .playwright_base import PlaywrightBridge
 
 __all__ = [
     "PlaywrightBridge",
@@ -26,3 +31,13 @@ __all__ = [
     "INFORMATIONAL_ROLES",
     "check_bot_detection",
 ]
+
+
+def __getattr__(name: str) -> Any:
+    # Deferred so importing transport helpers does not import Playwright.
+    if name == "PlaywrightBridge":
+        from .playwright_base import PlaywrightBridge
+
+        globals()[name] = PlaywrightBridge
+        return PlaywrightBridge
+    raise AttributeError(f"module {__name__!r} has no attribute {name!r}")

@@ -2,7 +2,7 @@
 name = "pi-lean-dimension"
 version = "0.0.0"
 description = "Python tooling workspace for the pi-lean-dimension monorepo"
-requires-python = ">=3.10"
+requires-python = ">=3.12"
 dependencies = ["pi-browser-bridge"]
 
 [tool.uv]

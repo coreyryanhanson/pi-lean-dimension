@@ -37,7 +37,7 @@ let _sessionCounter = 0;
  * @returns A stable, filename-safe task ID string.
  */
 export function taskId(ctx: {
-	sessionManager?: { getSessionId?(): string };
+	sessionManager?: { getSessionId?(): string | undefined };
 }): string {
 	const piSessionId = ctx?.sessionManager?.getSessionId?.();
 	if (piSessionId) {

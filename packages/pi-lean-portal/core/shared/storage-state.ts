@@ -688,52 +688,67 @@ export function deleteStorageState(
 // ─── Session Profile Helpers ───────────────────────────────────────
 
 /**
- * Persist storage state for a session if it is marked persistent.
+ * Persist storage state for a session record if it is marked persistent.
  *
- * Shared by `PlaywrightPluginBase._persistState` (which reads state directly
- * from a Playwright `BrowserContext`) and `PythonPluginAdapter._persistState`
- * (which fetches state over JSON-RPC).  Both supply a `getStorageState`
- * callback returning the raw `{ cookies, origins }` state; this helper owns
- * the `persistState` gate, the `saveStorageState` call, and the
- * warn-and-swallow error path so the two backends can't drift.
+ * Framework-owned: disposal and navigation checkpoints call this with the
+ * owning record and a getter backed by `BrowserPlugin.exportStorageState`.
+ * Plugins never call this helper. It owns the `persistState` gate, the
+ * `saveStorageState` call, and the warn-and-swallow error path.
  *
  * @param session - The session-manager entry, or null/undefined. Only
  *                  sessions with `persistState` true trigger a save.
- * @param getStorageState - Callback that produces the raw storage state.
+ * @param getStorageState - Callback that produces the raw storage state, or
+ *                  `undefined` when the plugin has no live context to export
+ *                  (skipped silently, without a warning).
  * @param opts.profileName - Name of the profile that owns the context
  *                      being saved; the save is keyed to it. A save without
  *                      an owning profile name is skipped.
- * @param opts.viaLabel - Optional backend label inserted into the warning
- *                        (e.g. `"via Python bridge"`) for diagnostic output.
- * @param opts.maxSizeBytes - Optional byte threshold for the size warning
- *                            (defaults to `DEFAULT_MAX_STORAGE_STATE_SIZE`
- *                            when omitted).
+ * @param opts.resolveMaxSizeBytes - Optional lazy size-warning threshold
+ *                        resolver (e.g.
+ *                        `() => loadFullConfig().browser.maxStorageStateSize`).
+ *                        Evaluated only when a save runs; a resolver
+ *                        failure falls back to
+ *                        `DEFAULT_MAX_STORAGE_STATE_SIZE` with a warning.
  * @returns The raw state object, or `undefined` if the session is
- *          non-persistent or the save failed.
+ *          non-persistent, has no live state, or the save failed.
  */
 export async function persistSessionState(
 	session: { persistState?: boolean } | null | undefined,
-	getStorageState: () => Promise<{ cookies: unknown[]; origins: unknown[] }>,
+	getStorageState: () => Promise<
+		{ cookies: unknown[]; origins: unknown[] } | undefined
+	>,
 	opts: {
 		profileName: string | undefined;
-		viaLabel?: string;
-		maxSizeBytes?: number;
+		resolveMaxSizeBytes?: () => number;
 	},
 ): Promise<{ cookies: unknown[]; origins: unknown[] } | undefined> {
-	const { profileName, viaLabel = "", maxSizeBytes } = opts;
+	const { profileName, resolveMaxSizeBytes } = opts;
 	if (!session?.persistState) return undefined;
 	// `persistState` is only set alongside a resolved profile; no owning
-	// profile here would mean a backend bug — saving under an undeclared
+	// profile here would mean a framework bug — saving under an undeclared
 	// profile name would create a profile the user never asked for.
 	if (!profileName) return undefined;
 	try {
 		const state = await getStorageState();
+		if (!state) return undefined;
+		let maxSizeBytes = DEFAULT_MAX_STORAGE_STATE_SIZE;
+		if (resolveMaxSizeBytes) {
+			try {
+				maxSizeBytes = resolveMaxSizeBytes();
+			} catch (err) {
+				console.warn(
+					`[pi-lean-portal] Could not read browser.maxStorageStateSize; ` +
+						`using the default warning threshold: ` +
+						`${err instanceof Error ? err.message : String(err)}`,
+				);
+			}
+		}
 		saveStorageState(profileName, state, maxSizeBytes);
 		return state;
 	} catch (err) {
 		console.warn(
 			`[pi-lean-portal] Failed to auto-save storage state for profile ` +
-				`'${profileName}'${viaLabel ? ` ${viaLabel}` : ""}: ` +
+				`'${profileName}': ` +
 				`${err instanceof Error ? err.message : String(err)}. ` +
 				"Session state may be lost.",
 		);

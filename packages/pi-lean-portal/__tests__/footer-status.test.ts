@@ -13,6 +13,7 @@
 import { describe, it, expect, beforeEach, vi } from "vitest";
 import { updateFooterStatus } from "../core/footer-status.js";
 import { sessionManager } from "../core/shared/session-manager.js";
+import { seedSession } from "./helpers/session-fixtures.js";
 import { mockCtx } from "./helpers/mock-pi.js";
 
 // ─── Mocks ───────────────────────────────────────────────────────
@@ -68,14 +69,14 @@ function addActive(
 	key = "browser-1",
 	url = "https://example.com/",
 ): void {
-	const s = sessionManager.createSession(key, "chromium");
+	const s = seedSession(key, "chromium");
 	s.currentUrl = url;
 	if (profileName !== undefined) s.profileName = profileName;
 }
 
 /** Crashed-session fixture (no URL — crashed sessions are not active). */
 function addCrashed(key: string): void {
-	sessionManager.createSession(key, "chromium").crashed = true;
+	seedSession(key, "chromium").crashed = true;
 }
 
 beforeEach(() => {
@@ -147,19 +148,19 @@ describe("updateFooterStatus — idle", () => {
 // ─── Active / crashed / multi-session states ─────────────────────
 
 describe("updateFooterStatus — session states", () => {
-	it("active single session renders the profile-free state body under the target profile", () => {
+	it("active single session renders the profile-free state body under the record baseline", () => {
 		mockConfig.defaultProfile = "work";
-		// The session runs under an off-default jar: the component still
-		// names the default target; the state body carries no profile tag.
+		// The active record's profile is the baseline and outranks the
+		// settings default; the state body carries no profile tag.
 		addActive("other");
-		expect(renderedStatus()).toBe("● work 👤 PW: example.com");
+		expect(renderedStatus()).toBe("● other 👤 PW: example.com");
 	});
 
 	it("crashed-only sessions keep the crash count after the profile component", () => {
 		mockConfig.defaultProfile = "work";
 		addCrashed("browser-1");
 		addCrashed("browser-2");
-		expect(renderedStatus()).toBe("● work 👤 2 crashed");
+		expect(renderedStatus()).toBe("● none 👻 2 crashed");
 	});
 
 	it("multiple sessions render the grouped count without the profile list", () => {

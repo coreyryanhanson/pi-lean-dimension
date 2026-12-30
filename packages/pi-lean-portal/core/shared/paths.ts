@@ -63,6 +63,11 @@ export function safeTaskId(taskId: string): string {
 	return taskId.replace(/[^a-zA-Z0-9-]/g, "_");
 }
 
+/** Path for a context's screenshot temp file. */
+export function screenshotPath(contextKey: string): string {
+	return `${BROWSER_TEMP_DIR}/screenshot-${safeTaskId(contextKey)}.jpg`;
+}
+
 /**
  * Ensure the browser temp directory exists (best-effort).
  * Creates the directory recursively. Silently ignores errors so that

@@ -391,7 +391,51 @@ describe("Integration: router + cache (via MockPlugin)", () => {
 	});
 });
 
-// ─── 7. Interaction tool caching ─────────────────────────────────────
+// ─── 7. Snapshot tool caching ────────────────────────────────────────
+
+describe("Snapshot tool caching (via MockPlugin)", () => {
+	beforeEach(async () => {
+		pluginRegistry.clear();
+		cleanCacheDir();
+
+		const mock = new MockPlugin("mock");
+		mock.navResult = { snapshot: shortSnapshot(), elementCount: 200 };
+		mock.snapResult = { snapshot: longSnapshot(), elementCount: 400 };
+		pluginRegistry.register(mock, makeConfig({ name: "mock" }));
+
+		await router.navigate("https://example.com", { strategy: "mock" });
+	});
+
+	afterEach(async () => {
+		await sessionManager.removeAll();
+		pluginRegistry.clear();
+		cleanCacheDir();
+	});
+
+	it("browser-snapshot compact result creates cache file and includes notice", async () => {
+		const result = await router.snapshot("default", false);
+
+		expect(result.success).toBe(true);
+		expect(result.snapshot).toContain("Full snapshot cached at");
+
+		const match = result.snapshot.match(/Full snapshot cached at (\/[^\s]+)/);
+		expect(match).not.toBeNull();
+		const cachePath = match![1]!;
+		expect(existsSync(cachePath)).toBe(true);
+		expect(readFileSync(cachePath, "utf-8")).toBe(longSnapshot());
+	});
+
+	it("browser-snapshot full=true returns raw tree without compaction or caching", async () => {
+		const result = await router.snapshot("default", true);
+
+		expect(result.success).toBe(true);
+		expect(result.snapshot).toBe(longSnapshot());
+		expect(result.snapshot).not.toContain("Full snapshot cached at");
+		expect(result.snapshot).not.toContain("fingerprint:");
+	});
+});
+
+// ─── 8. Interaction tool caching ─────────────────────────────────────
 
 describe("Interaction tool caching (via MockPlugin)", () => {
 	beforeEach(async () => {

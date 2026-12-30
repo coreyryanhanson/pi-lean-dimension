@@ -620,6 +620,18 @@ describe("router.browserInspect()", () => {
 		expect(result.error).toContain("No active session");
 	});
 
+	it("normalizes a throwing getElementCache into a failure result", async () => {
+		await router.navigate("https://example.com", { taskId: "throw-cache" });
+		mock.shouldThrow.add("getElementCache");
+
+		const result = await router.browserInspect("throw-cache", {});
+		expect(result).toEqual({
+			success: false,
+			content: "",
+			error: "getElementCache failed",
+		});
+	});
+
 	it("plugin without supportsJavaScriptEvaluate returns capability error", async () => {
 		const noEvalMock = new MockPlugin("noeval", {
 			supportsJavaScriptEvaluate: false,
@@ -697,11 +709,36 @@ describe("router.browserInspect()", () => {
 		expect(result.error).toContain("No elements cached yet");
 	});
 
+	it("refreshes cachePopulatedAt on short snapshots and interactions", async () => {
+		await router.navigate("https://example.com", { taskId: "test-7b" });
+		const session = sessionManager.getActiveSession("test-7b")!;
+		mock.evalResult = {
+			success: true,
+			result: MOCK_EXTRACTOR_RESPONSE,
+		};
+
+		session.cachePopulatedAt = Date.now() - 100_000;
+		session.lastInteractionAt = Date.now();
+		await router.snapshot("test-7b");
+		expect(
+			(await router.browserInspect("test-7b", { text: true }))
+				.staleCacheWarning,
+		).toBeFalsy();
+
+		session.cachePopulatedAt = Date.now() - 100_000;
+		session.lastInteractionAt = Date.now();
+		await router.click("test-7b", "@e1");
+		expect(
+			(await router.browserInspect("test-7b", { text: true }))
+				.staleCacheWarning,
+		).toBeFalsy();
+	});
+
 	it("stale cache notice present when lastInteractionAt > cachePopulatedAt", async () => {
 		await router.navigate("https://example.com", { taskId: "test-7" });
 
 		// Set cachePopulatedAt and lastInteractionAt to make stale
-		const session = sessionManager.getSession("test-7")!;
+		const session = sessionManager.getActiveSession("test-7")!;
 		session.cachePopulatedAt = Date.now() - 100_000;
 		session.lastInteractionAt = Date.now();
 
@@ -940,7 +977,7 @@ describe("router.browserInspect()", () => {
 		expect(result.error).toMatch(/\(8 elements\) is available/);
 	});
 
-	describe("Changes 3 & 4 — silent-empty guards", () => {
+	describe("silent-empty guards", () => {
 		it("correlateElements valid-but-empty result appends notice", () => {
 			const cache = new Map<string, AriaCachedNode>();
 			const result = correlateElements(

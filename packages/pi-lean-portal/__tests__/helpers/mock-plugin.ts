@@ -11,6 +11,7 @@ import type {
 	PluginCapabilities,
 	NavigateResult,
 	PluginNavigateOptions,
+	PluginStorageState,
 	SnapshotResult,
 	InteractionResult,
 	ScreenshotResult,
@@ -42,8 +43,15 @@ export class MockPlugin implements BrowserPlugin {
 	addCookieResult: Partial<ResultBase> = {};
 	clearCookieResult: Partial<ResultBase> = {};
 
+	/** Raw state returned by exportStorageState for live tasks. */
+	storageStateResult: PluginStorageState = { cookies: [], origins: [] };
+
 	/** If set, this operation throws instead of returning */
 	shouldThrow: Set<string> = new Set();
+
+	private readonly _origin: string;
+	private _lastUrl: string | undefined;
+	private _lastTitle: string | undefined;
 
 	/**
 	 * Mock element cache (ref → AriaCachedNode) for browser-inspect tests.
@@ -53,6 +61,7 @@ export class MockPlugin implements BrowserPlugin {
 
 	constructor(name = "mock", capabilities: Partial<PluginCapabilities> = {}) {
 		this.name = name;
+		this._origin = `${name}:mock-origin:${Math.random().toString(36).slice(2)}`;
 		this.capabilities = { ...DEFAULT_CAPABILITIES, ...capabilities };
 	}
 
@@ -74,48 +83,88 @@ export class MockPlugin implements BrowserPlugin {
 		this.liveTaskIds.clear();
 	}
 
-	/** TaskIds with a successful navigate whose cleanup has not run — the
-	 * mock's stand-in for the real backends' per-task entry map. Tests that
-	 * fabricate live sessions without a navigate add the taskId directly. */
+	/** Context keys with a successful navigate whose cleanup has not run —
+	 * the mock's stand-in for the real backends' per-context entry map. Tests
+	 * that fabricate live sessions without a navigate add the key directly. */
 	liveTaskIds = new Set<string>();
 
-	hasLiveContext(taskId: string): boolean {
-		this.record("hasLiveContext", [taskId]);
-		return this.liveTaskIds.has(taskId);
+	hasLiveContext(contextKey: string): boolean {
+		this.record("hasLiveContext", [contextKey]);
+		return this.liveTaskIds.has(contextKey);
+	}
+
+	async exportStorageState(
+		contextKey: string,
+	): Promise<PluginStorageState | undefined> {
+		this.record("exportStorageState", [contextKey]);
+		if (this.shouldThrow.has("exportStorageState"))
+			throw new Error("exportStorageState failed");
+		return this.liveTaskIds.has(contextKey)
+			? this.storageStateResult
+			: undefined;
 	}
 
 	async navigate(
 		url: string,
-		taskId: string,
+		contextKey: string,
 		timeoutMs: number,
 		options?: PluginNavigateOptions,
 	): Promise<NavigateResult> {
-		this.record("navigate", [url, taskId, timeoutMs, options]);
+		this.record("navigate", [url, contextKey, timeoutMs, options]);
+		if (options?.signal?.aborted) {
+			return {
+				success: false,
+				url,
+				title: "",
+				snapshot: "",
+				elementCount: 0,
+				error: "Navigation cancelled.",
+				errorKind: "cancelled",
+			};
+		}
 		if (this.shouldThrow.has("navigate")) throw new Error("navigate failed");
-		this.liveTaskIds.add(taskId);
-		return {
+		this.liveTaskIds.add(contextKey);
+		const result: NavigateResult = {
 			success: true,
 			url,
 			title: "Mock Page",
 			snapshot: "- tree [url] mock content",
 			elementCount: 5,
+			origin: this._origin,
 			...this.navResult,
 		};
+		if (result.success) {
+			this._lastUrl = result.url;
+			this._lastTitle = result.title;
+		}
+		return result;
 	}
 
-	async snapshot(taskId: string): Promise<SnapshotResult> {
-		this.record("snapshot", [taskId]);
+	async snapshot(contextKey: string): Promise<SnapshotResult> {
+		this.record("snapshot", [contextKey]);
 		if (this.shouldThrow.has("snapshot")) throw new Error("snapshot failed");
+		if (!this.liveTaskIds.has(contextKey)) {
+			return {
+				success: false,
+				snapshot: "",
+				elementCount: 0,
+				error: "No active session for task.",
+				errorKind: "context-gone",
+				...this.snapResult,
+			};
+		}
 		return {
 			success: true,
 			snapshot: "- tree [mock] snapshot",
 			elementCount: 3,
+			...(this._lastUrl === undefined ? {} : { url: this._lastUrl }),
+			...(this._lastTitle === undefined ? {} : { title: this._lastTitle }),
 			...this.snapResult,
 		};
 	}
 
-	async click(taskId: string, ref: string): Promise<InteractionResult> {
-		this.record("click", [taskId, ref]);
+	async click(contextKey: string, ref: string): Promise<InteractionResult> {
+		this.record("click", [contextKey, ref]);
 		if (this.shouldThrow.has("click")) throw new Error("click failed");
 		return {
 			success: true,
@@ -126,11 +175,11 @@ export class MockPlugin implements BrowserPlugin {
 	}
 
 	async type(
-		taskId: string,
+		contextKey: string,
 		ref: string,
 		text: string,
 	): Promise<InteractionResult> {
-		this.record("type", [taskId, ref, text]);
+		this.record("type", [contextKey, ref, text]);
 		if (this.shouldThrow.has("type")) throw new Error("type failed");
 		return {
 			success: true,
@@ -141,10 +190,10 @@ export class MockPlugin implements BrowserPlugin {
 	}
 
 	async scroll(
-		taskId: string,
+		contextKey: string,
 		direction: "up" | "down",
 	): Promise<InteractionResult> {
-		this.record("scroll", [taskId, direction]);
+		this.record("scroll", [contextKey, direction]);
 		if (this.shouldThrow.has("scroll")) throw new Error("scroll failed");
 		return {
 			success: true,
@@ -154,8 +203,8 @@ export class MockPlugin implements BrowserPlugin {
 		};
 	}
 
-	async goBack(taskId: string): Promise<InteractionResult> {
-		this.record("goBack", [taskId]);
+	async goBack(contextKey: string): Promise<InteractionResult> {
+		this.record("goBack", [contextKey]);
 		if (this.shouldThrow.has("goBack")) throw new Error("goBack failed");
 		return {
 			success: true,
@@ -166,8 +215,8 @@ export class MockPlugin implements BrowserPlugin {
 		};
 	}
 
-	async press(taskId: string, key: string): Promise<InteractionResult> {
-		this.record("press", [taskId, key]);
+	async press(contextKey: string, key: string): Promise<InteractionResult> {
+		this.record("press", [contextKey, key]);
 		if (this.shouldThrow.has("press")) throw new Error("press failed");
 		return {
 			success: true,
@@ -178,10 +227,10 @@ export class MockPlugin implements BrowserPlugin {
 	}
 
 	async screenshot(
-		taskId: string,
+		contextKey: string,
 		options?: { fullPage?: boolean },
 	): Promise<ScreenshotResult> {
-		this.record("screenshot", [taskId, options]);
+		this.record("screenshot", [contextKey, options]);
 		if (this.shouldThrow.has("screenshot"))
 			throw new Error("screenshot failed");
 		return {
@@ -191,8 +240,8 @@ export class MockPlugin implements BrowserPlugin {
 		};
 	}
 
-	async getConsoleMessages(taskId: string): Promise<ConsoleMessagesResult> {
-		this.record("getConsoleMessages", [taskId]);
+	async getConsoleMessages(contextKey: string): Promise<ConsoleMessagesResult> {
+		this.record("getConsoleMessages", [contextKey]);
 		if (this.shouldThrow.has("getConsoleMessages"))
 			throw new Error("getConsoleMessages failed");
 		return {
@@ -202,18 +251,18 @@ export class MockPlugin implements BrowserPlugin {
 		};
 	}
 
-	async clearConsole(taskId: string): Promise<void> {
-		this.record("clearConsole", [taskId]);
+	async clearConsole(contextKey: string): Promise<void> {
+		this.record("clearConsole", [contextKey]);
 		if (this.shouldThrow.has("clearConsole"))
 			throw new Error("clearConsole failed");
 	}
 
 	async evaluate(
-		taskId: string,
+		contextKey: string,
 		expression: string,
 		readOnly?: boolean,
 	): Promise<EvaluateResult> {
-		this.record("evaluate", [taskId, expression, readOnly]);
+		this.record("evaluate", [contextKey, expression, readOnly]);
 		if (this.shouldThrow.has("evaluate")) throw new Error("evaluate failed");
 		return {
 			success: true,
@@ -222,21 +271,21 @@ export class MockPlugin implements BrowserPlugin {
 		};
 	}
 
-	getElementCache(taskId: string): Map<string, AriaCachedNode> | null {
-		this.record("getElementCache", [taskId]);
+	getElementCache(contextKey: string): Map<string, AriaCachedNode> | null {
+		this.record("getElementCache", [contextKey]);
 		if (this.shouldThrow.has("getElementCache"))
 			throw new Error("getElementCache failed");
 		return this.elementCache.size > 0 ? this.elementCache : null;
 	}
 
-	async cleanup(taskId: string): Promise<void> {
-		this.record("cleanup", [taskId]);
+	async cleanup(contextKey: string): Promise<void> {
+		this.record("cleanup", [contextKey]);
 		if (this.shouldThrow.has("cleanup")) throw new Error("cleanup failed");
-		this.liveTaskIds.delete(taskId);
+		this.liveTaskIds.delete(contextKey);
 	}
 
-	async getCookies(taskId: string, urls?: string[]): Promise<CookieResult> {
-		this.record("getCookies", [taskId, urls]);
+	async getCookies(contextKey: string, urls?: string[]): Promise<CookieResult> {
+		this.record("getCookies", [contextKey, urls]);
 		if (this.shouldThrow.has("getCookies"))
 			throw new Error("getCookies failed");
 		return {
@@ -254,10 +303,10 @@ export class MockPlugin implements BrowserPlugin {
 	}
 
 	async addCookies(
-		taskId: string,
+		contextKey: string,
 		cookies: import("../../core/plugin-api.js").Cookie[],
 	): Promise<ResultBase> {
-		this.record("addCookies", [taskId, cookies]);
+		this.record("addCookies", [contextKey, cookies]);
 		if (this.shouldThrow.has("addCookies"))
 			throw new Error("addCookies failed");
 		return {
@@ -267,10 +316,10 @@ export class MockPlugin implements BrowserPlugin {
 	}
 
 	async clearCookies(
-		taskId: string,
+		contextKey: string,
 		options?: ClearCookiesOptions,
 	): Promise<ResultBase> {
-		this.record("clearCookies", [taskId, options]);
+		this.record("clearCookies", [contextKey, options]);
 		if (this.shouldThrow.has("clearCookies"))
 			throw new Error("clearCookies failed");
 		return {

@@ -32,6 +32,7 @@ const REQUIRED_OPERATIONS: ReadonlyArray<keyof BrowserPlugin> = [
 	"cleanup",
 	"getElementCache",
 	"getCookies",
+	"exportStorageState",
 	"addCookies",
 	"clearCookies",
 	"hasLiveContext",

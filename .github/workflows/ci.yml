@@ -3,11 +3,14 @@
 # Runs on every PR and push to main:
 #
 # - structural: lint/format gates (prettier, oxfmt, oxlint, and ruff
-#   via uv), structural tests (test:ci), and Python bridge unit tests
-#   (test:py-bridge); no browser required.
+#   via uv), structural tests (test:ci), and Python bridge tests
+#   (test:py-bridge; live browser tests auto-skip); no browser required.
+# - playwright-floor: live Python bridge cancellation/quiescence tests
+#   against a separate playwright==1.64.1 venv outside the workspace lock.
 # - miniwob: MiniWoB++ browser tests (test:miniwob) across chromium,
-#   firefox, and the Python bridge backends; individual backends
-#   auto-skip when prerequisites are absent.
+#   firefox, and the Python bridge backends plus -py contract/persistence
+#   and live bridge tests; individual backends auto-skip when prerequisites
+#   are absent.
 # - contributed: Camoufox backend validation; workflow_dispatch only.
 #
 # Suites run in parallel (vitest file-level parallelism).
@@ -21,7 +24,7 @@
 #
 # workflow_dispatch re-runs are available from the Actions tab; the
 # miniwob and contributed inputs default to off so a bare manual run
-# only hits structural.
+# only hits structural and playwright-floor.
 #
 # ── Environment ────────────────────────────────────────────────────
 #
@@ -137,20 +140,62 @@ jobs:
       - name: Run structural tests (test:ci)
         run: npm run test:ci
 
-      # ── Python bridge unit tests (pure-logic, no browser) ────────
+      # ── Python bridge tests (unit + live auto-skip) ──────────────
       #
       # The shared `pi_browser_bridge` library under
       # `packages/pi-lean-portal/backends/python-base/` ships a pytest
       # suite (accessibility, bot-detection, transport, the
-      # chromium-py/firefox-py routing layers, and the PlaywrightBridge
-      # stealth-quirk flags). The tests use fakes/mocks — the `playwright`
-      # import is lazily guarded (`HAS_PLAYWRIGHT`) — so no browser
-      # binaries are needed. pytest, ruff, and playwright all live in
-      # the root project's declared dependencies/dev-group; `uv run`
-      # provisions the venv on first use. Runs on every PR alongside
-      # test:ci.
+      # chromium-py/firefox-py routing layers, async protocol v2, and the
+      # PlaywrightBridge stealth-quirk flags). The unit tests use
+      # fakes/mocks — the `playwright` import is lazily guarded
+      # (`HAS_PLAYWRIGHT`); the live cancellation/disconnect tests
+      # auto-skip when browser binaries are absent. pytest, ruff, and
+      # playwright all live in the root project's declared
+      # dependencies/dev-group; `uv run` provisions the venv on first use.
+      # Runs on every PR alongside test:ci.
       - name: Run Python bridge tests (test:py-bridge)
         run: npm run test:py-bridge
+
+  # ── Python Playwright 1.64.1 floor (awaited-abort cancellation path) ─
+  playwright-floor:
+    name: Python Playwright 1.64.1 floor
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+
+    permissions:
+      contents: read
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+
+      - name: Setup Python 3.12
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      # Separate venv outside the workspace uv.lock: the workspace
+      # resolves 1.65.x (fire-and-forget abort), while this job verifies
+      # the same live cancellation/quiescence tests on the 1.64.1 floor
+      # (awaited server-side abort reply).
+      - name: Create Playwright 1.64.1 floor venv
+        run: |
+          python3 -m venv /tmp/pw-floor
+          /tmp/pw-floor/bin/pip install --quiet --disable-pip-version-check \
+            "playwright==1.64.1" "pytest>=9.0"
+
+      - name: Install Chromium for floor venv
+        run: /tmp/pw-floor/bin/python -m playwright install --with-deps chromium
+
+      - name: Run live Python bridge cancellation tests
+        env:
+          PYTHONPATH:
+            ${{ github.workspace }}/packages/pi-lean-portal/backends/python-base
+        run: |
+          /tmp/pw-floor/bin/python -m pytest \
+            packages/pi-lean-portal/backends/python-base/tests/test_live_async_bridge.py -q
 
   # ── MiniWoB browser tests (cross-engine: chromium + firefox + python) ─
   miniwob:
@@ -216,6 +261,23 @@ jobs:
 
       - name: Install bridge backend browsers (chromium, firefox)
         run: uv run playwright install chromium firefox
+
+      # The -py contract and persistence suites are excluded from test:ci by
+      # their chromium*/firefox* prefixes; run them explicitly here where both
+      # Node and Python browser binaries are installed.
+      - name: Run Python bridge contract and persistence suites
+        run: |
+          npx vitest run \
+            packages/pi-lean-portal/__tests__/chromium-py.test.ts \
+            packages/pi-lean-portal/__tests__/firefox-py.test.ts \
+            packages/pi-lean-portal/__tests__/chromium-firefox-py-persistence.test.ts
+
+      # Live cancellation/quiescence tests on the workspace lock (1.65.x,
+      # fire-and-forget abort path). The playwright-floor job covers 1.64.1.
+      - name: Run live Python bridge cancellation tests
+        run: |
+          uv run pytest \
+            packages/pi-lean-portal/backends/python-base/tests/test_live_async_bridge.py -q
 
       - name: Setup MiniWoB++ content
         run: npm run setup:miniwob

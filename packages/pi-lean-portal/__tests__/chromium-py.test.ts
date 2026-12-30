@@ -1,4 +1,4 @@
-import { PythonPluginAdapter } from "../backends/python-adapter.js";
+import { PythonPluginAdapter } from "../backends/python-adapter/adapter.js";
 import { runContractTests } from "./helpers/plugin-contract.js";
 import { createPyBackendTestHarness } from "./helpers/create-py-backend-harness.js";
 

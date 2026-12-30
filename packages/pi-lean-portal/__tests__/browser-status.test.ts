@@ -26,6 +26,8 @@ vi.mock("../core/shared/session-manager.js", () => ({
 	sessionManager: {
 		getStatus: vi.fn(() => "idle"),
 		getActiveSessions: vi.fn(() => []),
+		getRunningSessions: vi.fn(() => []),
+		isActiveContextKey: vi.fn(() => false),
 		pluginSymbol: vi.fn(() => "?"),
 	},
 }));
@@ -70,6 +72,7 @@ vi.mock("../browser-install.js", () => ({
 
 type MockSession = {
 	taskId: string;
+	contextKey?: string;
 	pluginName: string;
 	currentUrl?: string;
 	currentTitle?: string;
@@ -99,6 +102,8 @@ describe("handleStatusSubcommand", () => {
 		// Default: empty session-manager state, idle status
 		vi.mocked(sessionManager.getStatus).mockReturnValue("idle");
 		vi.mocked(sessionManager.getActiveSessions).mockReturnValue([]);
+		vi.mocked(sessionManager.getRunningSessions).mockReturnValue([]);
+		vi.mocked(sessionManager.isActiveContextKey).mockReturnValue(false);
 		vi.mocked(sessionManager.pluginSymbol).mockReturnValue("?");
 	});
 
@@ -306,6 +311,41 @@ describe("handleStatusSubcommand", () => {
 
 		const msg = notifySpy.mock.lastCall?.[0] as string;
 		expect(msg).not.toContain("Active sessions");
+	});
+
+	it("lists parked sessions separately from active ones", () => {
+		const activeSession: MockSession = {
+			taskId: "browser-1",
+			contextKey: "browser-1-active",
+			pluginName: "chromium",
+			currentUrl: "https://example.com/",
+			crashed: false,
+		};
+		const parkedSession: MockSession = {
+			taskId: "browser-1",
+			contextKey: "browser-1-parked",
+			pluginName: "firefox",
+			currentUrl: "https://parked.example/",
+			currentTitle: "Parked Page",
+			crashed: false,
+		};
+		vi.mocked(sessionManager.getActiveSessions).mockReturnValue([
+			activeSession as unknown as BrowserSession,
+		]);
+		vi.mocked(sessionManager.getRunningSessions).mockReturnValue([
+			activeSession as unknown as BrowserSession,
+			parkedSession as unknown as BrowserSession,
+		]);
+		vi.mocked(sessionManager.isActiveContextKey).mockImplementation(
+			(key) => key === "browser-1-active",
+		);
+		vi.mocked(sessionManager.pluginSymbol).mockReturnValue("🍊");
+
+		handleStatusSubcommand(ctx, true, true);
+
+		const msg = notifySpy.mock.lastCall?.[0] as string;
+		expect(msg).toContain("Parked: 1");
+		expect(msg).toContain("[firefox] https://parked.example/ — Parked Page");
 	});
 
 	// ── Profile section — no profiles ──────────────────────────

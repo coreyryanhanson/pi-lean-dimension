@@ -66,7 +66,7 @@ async function readCookieView(ctx: ExtensionContext): Promise<CookieView> {
 		const prefix = degradePrefix(target.degraded);
 		const dispatch = liveDispatch(tid, undefined);
 		if (dispatch.live) {
-			const read = await readLiveJar(dispatch.plugin, tid);
+			const read = await readLiveJar(dispatch.plugin, dispatch.contextKey);
 			if (read.ok)
 				return {
 					kind: "live",
@@ -88,7 +88,7 @@ async function readCookieView(ctx: ExtensionContext): Promise<CookieView> {
 	const label = getProfileLabel(target.profileName);
 	const dispatch = liveDispatch(tid, target.profileName);
 	if (dispatch.live) {
-		const read = await readLiveJar(dispatch.plugin, tid);
+		const read = await readLiveJar(dispatch.plugin, dispatch.contextKey);
 		if (read.ok)
 			return {
 				kind: "live",

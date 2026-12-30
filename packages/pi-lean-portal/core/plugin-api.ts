@@ -2,7 +2,7 @@
  * Plugin Architecture v2 — Core Interface & Unified Result Types
  *
  * This module defines the contract that every interactive browser backend
- * must satisfy.  The 12 required operations map to the registered tools
+ * must satisfy.  The required operations map to the registered tools
  * (screenshot is required internally for auto-capture). Lifecycle hooks
  * (init, cleanupAll) are called by the framework.
  *
@@ -79,23 +79,23 @@ export interface ResultBase {
 	error?: string;
 }
 
+/** Raw browser storage state exported by a plugin for framework-owned saving. */
+export interface PluginStorageState {
+	cookies: unknown[];
+	origins: unknown[];
+}
+
 /** Options a plugin's navigate receives — one shared definition so all
  *  plugins and the router stay in sync. (Distinct from the router's
  *  tool-facing `NavigateOptions`.) */
 export interface PluginNavigateOptions {
 	signal?: AbortSignal;
-	/** Playwright storage state for profile-based session restoration */
+	/** Playwright storage state for profile-based session restoration.
+	 *  Applied only when the plugin creates a fresh context; a live context
+	 *  reused for the same context key treats its in-memory state as
+	 *  authoritative. Profile changes are disposed by the framework before
+	 *  navigate, so plugins never own profile identity. */
 	storageState?: unknown;
-	/** Name of the profile that owns the created context. Storage-state
-	 *  saves are keyed to it (recorded on the plugin's per-task entry),
-	 *  not to the live session record, so a profile switch mid-session
-	 *  can never mislabel a context's cookies.
-	 *
-	 *  Contract: a navigate whose `profile` matches the context's owning
-	 *  profile must treat the live context's own state as authoritative
-	 *  over any preloaded `storageState`; a navigate for a different
-	 *  profile must start a fresh context from `storageState`. */
-	profile?: string;
 }
 
 export interface NavigateResult extends ResultBase {
@@ -106,9 +106,11 @@ export interface NavigateResult extends ResultBase {
 	elementCount: number;
 	/** Plugin-internal signal: page may be blocked by bot detection */
 	botDetected?: boolean;
-	/** Failure classification: the browser executable is missing and
-	 *  `/web install` can fix it. Omitted for every other failure. */
-	errorKind?: "not-installed";
+	/** Failure classification. Omitted for failures with no specific class. */
+	errorKind?: "not-installed" | "cancelled" | "context-gone";
+	/** Live-instance token matching the disconnect sink's `origin`; present
+	 *  only when the result leaves a live context behind. */
+	origin?: string;
 	/** Whether a dialog (role="dialog" or role="alertdialog") was detected in the parsed element cache */
 	dialogDetected?: boolean;
 	/** Auto-dismissed JavaScript dialogs (alert/confirm/prompt) since last navigate */
@@ -119,6 +121,12 @@ export interface SnapshotResult extends ResultBase {
 	/** Accessibility-tree text with @e refs */
 	snapshot: string;
 	elementCount: number;
+	/** Live page URL as reported by the engine (not the last navigation target) */
+	url?: string;
+	/** Live page title as reported by the engine */
+	title?: string;
+	/** Failure classification for a closed page or missing session context */
+	errorKind?: "page-closed" | "context-gone";
 	/** Auto-dismissed JavaScript dialogs (alert/confirm/prompt) since last snapshot */
 	dialogEvents?: DialogEvent[];
 }
@@ -148,6 +156,34 @@ export interface ConsoleMessagesResult extends ResultBase {
 /** Result from evaluate (browser-console JS eval) */
 export interface EvaluateResult extends ResultBase {
 	result?: unknown;
+}
+
+// ─── Disconnect Sink ─────────────────────────────────────────────
+
+/** Lifecycle fact reported by a plugin when a browser or bridge instance is
+ *  lost unexpectedly. `origin` is an opaque plugin-scoped token, never reused
+ *  for a later instance, matched against `NavigateResult.origin`. */
+export interface PluginDisconnectReport {
+	pluginName: string;
+	contextKeys: string[];
+	origin: string;
+}
+
+export type PluginDisconnectHandler = (report: PluginDisconnectReport) => void;
+
+let disconnectHandler: PluginDisconnectHandler | null = null;
+
+/** Framework registration point for the single disconnect sink consumer. */
+export function registerPluginDisconnectHandler(
+	handler: PluginDisconnectHandler | null,
+): void {
+	disconnectHandler = handler;
+}
+
+/** Synchronous, plugin-facing lifecycle sink. No-op until the framework
+ *  registers a handler. */
+export function reportPluginDisconnect(report: PluginDisconnectReport): void {
+	disconnectHandler?.(report);
 }
 
 // ─── Cookie & Storage State Types ─────────────────────────────────
@@ -197,9 +233,10 @@ export interface ClearCookiesOptions {
 /**
  * The contract every interactive browser backend must implement.
  *
- * The 18 required operations plus the optional `init` hook make up
+ * The 19 required operations plus the optional `init` hook make up
  * the full contract. Lifecycle hooks (init, cleanupAll) are called by
- * the framework, not the agent.
+ * the framework, not the agent. Plugin methods take a context key; the
+ * framework is the sole writer of session records.
  */
 export interface BrowserPlugin {
 	// ── Identity ───────────────────────────────────────────────
@@ -227,72 +264,89 @@ export interface BrowserPlugin {
 	// ── Session liveness ────────
 
 	/**
-	 * Required synchronous liveness probe: does `taskId` hold a running
+	 * Required synchronous liveness probe: does `contextKey` hold a running
 	 * browser context in this plugin's own process state?  A plain field
 	 * read — no RPC, no browser contact — so it cannot respawn a dead
 	 * subprocess or disturb a live one.  Backends without process-local
 	 * session tracking return false (cookie commands then treat their
 	 * sessions as not live and act on saved state).
 	 */
-	hasLiveContext(taskId: string): boolean;
+	hasLiveContext(contextKey: string): boolean;
 
 	// ── Navigation & state ────────────────────────────────────
 
 	navigate(
 		url: string,
-		taskId: string,
+		contextKey: string,
 		timeoutMs: number,
 		options?: PluginNavigateOptions,
 	): Promise<NavigateResult>;
 
-	snapshot(taskId: string): Promise<SnapshotResult>;
+	snapshot(contextKey: string): Promise<SnapshotResult>;
 
 	// ── Cookies & storage state ────────────────────────────────
 
-	getCookies(taskId: string, urls?: string[]): Promise<CookieResult>;
+	getCookies(contextKey: string, urls?: string[]): Promise<CookieResult>;
+
+	/**
+	 * Export the live context's raw storage state (`{ cookies, origins }`) for
+	 * the framework to persist. Returns `undefined` when the task has no live
+	 * context or live process; must not spawn a process or launch a browser.
+	 * Failures throw so the framework's save path can warn and continue.
+	 */
+	exportStorageState(
+		contextKey: string,
+	): Promise<PluginStorageState | undefined>;
 
 	/**
 	 * Add cookies to the browser context.
 	 * Playwright requires name, value, domain, and path at runtime.
 	 */
-	addCookies(taskId: string, cookies: Cookie[]): Promise<ResultBase>;
+	addCookies(contextKey: string, cookies: Cookie[]): Promise<ResultBase>;
 
 	/**
 	 * Clear cookies from the browser context.
 	 * With no options, ALL cookies are cleared (Playwright default).
 	 */
 	clearCookies(
-		taskId: string,
+		contextKey: string,
 		options?: ClearCookiesOptions,
 	): Promise<ResultBase>;
 
 	// ── Interaction ───────────────────────────────────────────
 
-	click(taskId: string, ref: string): Promise<InteractionResult>;
+	click(contextKey: string, ref: string): Promise<InteractionResult>;
 
-	type(taskId: string, ref: string, text: string): Promise<InteractionResult>;
+	type(
+		contextKey: string,
+		ref: string,
+		text: string,
+	): Promise<InteractionResult>;
 
-	scroll(taskId: string, direction: "up" | "down"): Promise<InteractionResult>;
+	scroll(
+		contextKey: string,
+		direction: "up" | "down",
+	): Promise<InteractionResult>;
 
-	goBack(taskId: string): Promise<InteractionResult>;
+	goBack(contextKey: string): Promise<InteractionResult>;
 
-	press(taskId: string, key: string): Promise<InteractionResult>;
+	press(contextKey: string, key: string): Promise<InteractionResult>;
 
 	// ── Media ─────────────────────────────────────────────────
 
 	screenshot(
-		taskId: string,
+		contextKey: string,
 		options?: { fullPage?: boolean },
 	): Promise<ScreenshotResult>;
 
 	// ── Console & eval ────────────────────────────────────────
 
-	getConsoleMessages(taskId: string): Promise<ConsoleMessagesResult>;
+	getConsoleMessages(contextKey: string): Promise<ConsoleMessagesResult>;
 
-	clearConsole(taskId: string): Promise<void>;
+	clearConsole(contextKey: string): Promise<void>;
 
 	evaluate(
-		taskId: string,
+		contextKey: string,
 		expression: string,
 		readOnly?: boolean,
 	): Promise<EvaluateResult>;
@@ -300,13 +354,13 @@ export interface BrowserPlugin {
 	// ── Element cache access ─────────────────────────────────
 
 	/**
-	 * Return the plugin's element cache for the given task.
-	 * Returns null if the session/task has no cache (navigate or snapshot
-	 * has not been called yet).
+	 * Return the plugin's element cache for the given context key.
+	 * Returns null if the context has no cache (navigate or snapshot has not
+	 * been called yet).
 	 */
-	getElementCache(taskId: string): Map<string, AriaCachedNode> | null;
+	getElementCache(contextKey: string): Map<string, AriaCachedNode> | null;
 
-	// ── Per-task cleanup ──────────────────────────────────────
+	// ── Per-context cleanup ───────────────────────────────────
 
-	cleanup(taskId: string): Promise<void>;
+	cleanup(contextKey: string): Promise<void>;
 }

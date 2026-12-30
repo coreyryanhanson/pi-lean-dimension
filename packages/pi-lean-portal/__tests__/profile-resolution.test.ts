@@ -106,16 +106,22 @@ describe("resolveNavigateProfile", () => {
 });
 
 describe("resolveProfileTarget", () => {
-	it("applies explicit > conversation default > settings default", () => {
+	it("applies explicit > conversation default > record baseline > settings default", () => {
 		const t = (tiers: ProfileTiers) =>
 			resolveProfileTarget(tiers, "fallback-none");
-		expect(t({ explicit: "a", conversationDefault: "c" })).toEqual({
+		expect(
+			t({ explicit: "a", conversationDefault: "c", recordBaseline: "b" }),
+		).toEqual({
 			kind: "named",
 			profileName: "a",
 		});
-		expect(t({ conversationDefault: "c" })).toEqual({
+		expect(t({ conversationDefault: "c", recordBaseline: "b" })).toEqual({
 			kind: "named",
 			profileName: "c",
+		});
+		expect(t({ recordBaseline: "b", settingsDefault: "session" })).toEqual({
+			kind: "named",
+			profileName: "b",
 		});
 		// the settings default rides in tiers; parseBrowserConfig defaults it
 		// to "session" — unresolvable without a session id, resolved with one.
@@ -126,6 +132,32 @@ describe("resolveProfileTarget", () => {
 		expect(t({ settingsDefault: "session", piSessionId: PI_SESSION })).toEqual({
 			kind: "session",
 			profileName: sessionProfileName(PI_SESSION),
+		});
+	});
+
+	it("treats a null record baseline as an explicit none and an undefined baseline as absent", () => {
+		const t = (tiers: ProfileTiers) =>
+			resolveProfileTarget(tiers, "fallback-none");
+		expect(
+			t({
+				recordBaseline: null,
+				settingsDefault: "session",
+				piSessionId: PI_SESSION,
+			}),
+		).toEqual({ kind: "none", degraded: false });
+		expect(
+			t({
+				recordBaseline: undefined,
+				settingsDefault: "session",
+				piSessionId: PI_SESSION,
+			}),
+		).toEqual({
+			kind: "session",
+			profileName: sessionProfileName(PI_SESSION),
+		});
+		expect(t({ conversationDefault: "none", recordBaseline: "b" })).toEqual({
+			kind: "none",
+			degraded: false,
 		});
 	});
 

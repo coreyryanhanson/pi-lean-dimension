@@ -10,8 +10,6 @@ import { INSTALL_HINT } from "../core/plugin-api.js";
 import { resolveApplicableGuides, formatGuideFooter } from "../core/guides.js";
 import type { ApplicableGuide } from "../core/guides.js";
 import { gatherProfileTiers } from "../core/profile-resolution.js";
-import { sessionManager } from "../core/shared/session-manager.js";
-import { removeSnapshotFiles } from "../core/shared/snapshot-cache.js";
 import { taskId } from "../core/shared/task-id.js";
 import { updateFooterStatus } from "../core/footer-status.js";
 import { profileLine, renderExpandedText, contentText } from "./utils.js";
@@ -32,8 +30,8 @@ export function strategyDescription(
 	const disabledClause =
 		disabled.length > 0 ? ` Disabled: ${disabled.join(", ")}.` : "";
 	return (
-		`Backend strategy: "auto" (default) uses the first available plugin; ` +
-		`specify a registered plugin name to use that backend. ` +
+		`Backend strategy: "auto" (default) keeps the conversation's active backend when enabled, ` +
+		`otherwise uses the first available plugin; specify a registered plugin name to switch. ` +
 		`Available: ${availList}.${disabledClause} ` +
 		`For stateless HTTP fetches, use web-fetch instead.`
 	);
@@ -44,19 +42,25 @@ export const browserNavigateTool = defineTool({
 	label: "Browse Web",
 	description:
 		"Navigate a browser to a URL and return the page as an accessibility tree with @e1, @e2 element references. " +
+		"Omit the URL to resume the conversation's active or parked backend page without navigating. " +
 		"Uses the configured browser plugin (default: Chromium). For stateless HTTP fetches without interactive elements, use web-fetch instead.",
 	promptSnippet: "Fetch and read web pages in text form",
 	promptGuidelines: [
 		"Use browser-navigate when you need to interact with a web page using @e1/@e2 element references (click, type, scroll, etc.).",
 		"If you just need the page content as Markdown without interactive elements, use web-fetch instead.",
 		"Use @e1, @e2 references from the accessibility tree with browser-click and browser-type to interact with page elements.",
-		"If snapshot or interaction returns 'No active session', the previous navigation was in a different context. Use browser-navigate first to establish a session.",
-		"After auto-launch, @e refs may have changed — a fresh accessibility tree is returned automatically. Use the new refs for interaction.",
+		"If snapshot or interaction returns 'No active session', navigate with a URL to establish a session.",
+		"Omit url to resume an existing page (active or parked backend) without reloading; provide a URL to navigate or reload.",
 		"If the snapshot is truncated, use browser-inspect role=... name=... to find specific elements, or read the cached snapshot file. Avoid browser-snapshot full=true unless you need the entire tree.",
 		"When a 📖 guide footer appears in a browser-navigate result, call web-guide for each listed guide before interacting with the page (once each per conversation — skip guides you've already reviewed).",
 	],
 	parameters: Type.Object({
-		url: Type.String({ description: "The URL to navigate to" }),
+		url: Type.Optional(
+			Type.String({
+				description:
+					"The URL to navigate to; omit to resume the existing page without navigating",
+			}),
+		),
 		strategy: Type.Optional(
 			Type.String({
 				// Placeholder — index.ts overwrites this with strategyDescription()
@@ -90,22 +94,12 @@ export const browserNavigateTool = defineTool({
 			timeout = 30,
 			profile,
 		} = params as {
-			url: string;
+			url?: string;
 			strategy?: string;
 			timeout?: number;
 			profile?: string;
 		};
 		const tid = taskId(ctx);
-
-		signal?.addEventListener(
-			"abort",
-			() => {
-				sessionManager.removeSession(tid);
-				removeSnapshotFiles(tid);
-				updateFooterStatus(ctx);
-			},
-			{ once: true },
-		);
 
 		const navOptions: router.NavigateOptions = {
 			strategy,
@@ -144,11 +138,34 @@ export const browserNavigateTool = defineTool({
 				ctx?.ui?.notify(INSTALL_HINT, "warning");
 			}
 
+			const remainingLine = result.remainingBackend
+				? `Active backend remains: ${result.remainingBackend}`
+				: "No active session remains.";
+			if (result.errorKind === "cancelled") {
+				const cancelledLines = [
+					result.error ?? "Navigation cancelled.",
+					remainingLine,
+				];
+				return {
+					content: [{ type: "text", text: cancelledLines.join("\n") }],
+					details: {
+						error: true,
+						errorKind: "cancelled",
+						backendUsed: result.backendUsed,
+						url: result.url,
+					},
+				};
+			}
+
+			const failureLines = [
+				`Failed to load page (${result.backendUsed}): ${result.error ?? "unknown error"}`,
+				remainingLine,
+			];
 			return {
 				content: [
 					{
 						type: "text",
-						text: `Failed to load page: ${result.error ?? "unknown error"}`,
+						text: failureLines.join("\n"),
 					},
 				],
 				details: {
@@ -173,6 +190,7 @@ export const browserNavigateTool = defineTool({
 		const lines: string[] = [];
 
 		lines.push(
+			result.resumed ? "Returned existing page without navigating." : "",
 			`Title: ${result.title || "(no title)"}`,
 			`URL: ${result.url}`,
 			`Backend: ${result.backendUsed}`,
@@ -214,7 +232,7 @@ export const browserNavigateTool = defineTool({
 		const parts: string[] = [
 			theme.fg("toolTitle", theme.bold("browser-navigate ")),
 		];
-		parts.push(theme.fg("accent", `"${args.url}"`));
+		parts.push(theme.fg("accent", args.url ? `"${args.url}"` : "(resume)"));
 		if (args.strategy && args.strategy !== "auto")
 			parts.push(theme.fg("dim", `via ${args.strategy}`));
 		return new Text(parts.join(" "), 0, 0);
@@ -224,7 +242,12 @@ export const browserNavigateTool = defineTool({
 		if (isPartial) return new Text(theme.fg("warning", "Navigating…"), 0, 0);
 		const d = result.details as Record<string, unknown> | undefined;
 		if (d?.error) {
-			const prefix = d.errorKind === "profile-refusal" ? "Refused" : "Failed";
+			const prefix =
+				d.errorKind === "profile-refusal"
+					? "Refused"
+					: d.errorKind === "cancelled"
+						? "Cancelled"
+						: "Failed";
 			return new Text(
 				theme.fg("error", `${prefix}: ${contentText(result, "?")}`),
 				0,

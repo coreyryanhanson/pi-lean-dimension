@@ -34,7 +34,7 @@ import { fileURLToPath } from "node:url";
 import { spawnSync } from "node:child_process";
 import { chromium } from "playwright";
 import { ChromiumPlugin } from "../../../packages/pi-lean-portal/backends/chromium/index.js";
-import { PythonPluginAdapter } from "../../../packages/pi-lean-portal/backends/python-adapter.js";
+import { PythonPluginAdapter } from "../../../packages/pi-lean-portal/backends/python-adapter/adapter.js";
 import type { BrowserPlugin } from "../../../packages/pi-lean-portal/core/plugin-api.js";
 import {
 	EXTRACTOR_SCRIPT,

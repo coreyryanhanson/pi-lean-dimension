@@ -1,42 +1,22 @@
 """
-PlaywrightBridge — Python browser automation bridge for Playwright-based backends.
+PlaywrightBridge — async Playwright browser automation bridge.
 
-Provides JSON-RPC command routing, session lifecycle, element caching,
-and a ``run()`` main loop.  ``PlaywrightBridge`` is a concrete base
-class that subclasses override with engine-specific settings:
+Subclasses set engine metadata (``_plugin_name``, ``_user_agent``,
+``_install_hint``), implement ``_launch_browser()``, and optionally set the
+quirks flags documented in ``contributed/README.md``.
 
-* ``_plugin_name`` — e.g. ``"chromium-py"``, ``"firefox-py"``
-* ``_user_agent`` — fallback UA string (when dynamic probe is disabled or fails)
-* ``_capture_user_agent`` — bool; if True the real UA is probed at lazy browser init
-* ``_install_hint`` — engine-specific install instruction
-* ``_launch_browser()`` — calls ``self._pw.chromium.launch()`` or ``self._pw.firefox.launch()``
-
-All navigation, interaction, console, cookie, and storage operations
-are shared across engines.
-
-Protocol
---------
-All communication is JSON-RPC 2.0 over stdin/stdout with newline-delimited
-framing.  See ``transport.py`` for details.
-
-Lifecycle
----------
-1. The TypeScript ``PythonPluginAdapter`` spawns the Python process.
-2. The bridge starts its ``run()`` loop, waiting for commands.
-3. First command is typically ``browser.navigate``, which calls
-   ``create_browser_session()`` (if no session exists yet for that taskId)
-   and then navigates.
-4. Subsequent commands use the existing session.
-5. ``browser.cleanup`` closes the session for a taskId.
-6. ``browser.shutdown`` (sent via cleanupAll) terminates the process.
-
-Named profiles are fully handled by the TypeScript side via
-``core/shared/storage-state.ts`` (disk persistence).  The Python
-bridge receives ``storageState`` in the navigate request and applies
-it when creating a new BrowserContext — it does NOT track shared
-contexts across tasks.
+Protocol: newline-delimited JSON-RPC 2.0 over stdin/stdout (see
+``transport.py``). Requires Python Playwright >= 1.64.1. The TypeScript
+adapter spawns the process, sends ``ping`` then ``browser.init`` with the
+protocol version and plugin config, and drives requests until ``shutdown``
+or EOF. Named profiles live on the TypeScript side; the bridge receives
+``storageState`` on navigate, reuses live contexts per task, and recreates a
+closed page inside a preserved context. Browser lifecycle state lives in
+``browser_lifecycle.py``; evaluation and CSP-safe read-only helpers live in
+``evaluate.py``.
 """
 
+import asyncio
 import base64
 import contextlib
 import json
@@ -44,70 +24,90 @@ import os
 import re
 import sys
 import time
-import traceback
+from collections.abc import Awaitable, Callable
 from typing import Any
-from urllib.parse import unquote as _urlunquote
 
 from .accessibility import AriaParseResult, build_locator_args, parse_snapshot
-from .bot_detection import check_bot_detection
-from .browser_data import NAV_SETTLE
-from .transport import (
-    INVALID_PARAMS,
-    METHOD_NOT_FOUND,
-    SESSION_ERROR,
-    InvalidRequestError,
-    make_application_error,
-    make_error_response,
-    make_invalid_request,
-    make_parse_error,
-    make_success_response,
-    read_request,
-    write_response,
+from .bot_detection import check_bot_detection, check_bot_error_message
+from .browser_data import NAV_SETTLE, QUIRKS
+from .browser_lifecycle import BrowserLifecycle
+from .evaluate import (
+    evaluate_page,
+    install_readonly_extractor,
+    read_only_extractor_script,
 )
+from .navigation_settle import (
+    goto_with_budget,
+    wait_for_navigation_settle,
+)
+from .page_session import setup_page_session
+from .transport import make_notification, make_success_response
+
+from .protocol_runtime import BridgeRuntime, SessionNotFoundError
 
 # ─── Playwright import (lazy, for better error messages) ──────────────
 
 try:
-    from playwright.sync_api import TimeoutError as PlaywrightTimeout
-    from playwright.sync_api import sync_playwright  # type: ignore[import-unresolved]
+    from playwright.async_api import TimeoutError as PlaywrightTimeout
+    from playwright.async_api import async_playwright  # type: ignore[import-unresolved]
 
     HAS_PLAYWRIGHT = True
 except ImportError:
     HAS_PLAYWRIGHT = False
-    sync_playwright = None  # type: ignore[assignment]
+    async_playwright = None  # type: ignore[assignment]
     PlaywrightTimeout = TimeoutError  # type: ignore[misc]
 
 
-# ─── Default timeout ──────────────────────────────────────────────────
+# ─── Playwright version floor ─────────────────────────────────────────
 
-DEFAULT_NAVIGATION_TIMEOUT_MS: int = 30_000
+MIN_PLAYWRIGHT_VERSION: tuple[int, ...] = (1, 64, 1)
+_MIN_PLAYWRIGHT_VERSION_STR = ".".join(str(part) for part in MIN_PLAYWRIGHT_VERSION)
+
+
+def _installed_playwright_version() -> tuple[int, ...] | None:
+    """Return the installed Playwright version tuple, or None when unknown."""
+    with contextlib.suppress(Exception):
+        from playwright import _repo_version  # type: ignore[import-unresolved]
+
+        raw_tuple = getattr(_repo_version, "version_tuple", None)
+        if raw_tuple:
+            parts = tuple(int(part) for part in raw_tuple)
+            if parts:
+                return parts
+
+    try:
+        from importlib.metadata import version as _dist_version
+
+        raw = _dist_version("playwright")
+    except Exception:
+        return None
+
+    numbers: list[int] = []
+    for part in raw.split("."):
+        match = re.match(r"(\d+)", part)
+        if match is None:
+            break
+        numbers.append(int(match.group(1)))
+    return tuple(numbers) if numbers else None
 
 
 # ─── Nav-settle constants (loaded from shared browser-data.json) ──────
 
 _DOM_STABILIZE_JS: str = NAV_SETTLE["domStabilizationJs"]
 
-
-# ─── Custom exceptions ────────────────────────────────────────────────
-
-
-class SessionNotFoundError(Exception):
-    """Raised when an operation requires a session but none exists."""
-
-
-class InvalidParamsError(Exception):
-    """Raised when a required parameter is missing or has the wrong type."""
+#: Bound for Playwright close/stop calls so a hung driver cannot wedge cleanup.
+_RESOURCE_CLOSE_TIMEOUT_S: float = 5.0
 
 
 # ─── Shared helper for bridge entry points ───────────────────────────
 
 
 def check_playwright_or_exit(browser: str) -> None:
-    """Check Playwright is installed; print JSON-RPC error and exit if not.
+    """Check Playwright is installed; write the install hint to stderr and exit.
 
-    Intended for use in bridge ``if __name__ == "__main__"`` blocks to give
-    the TypeScript ``PythonPluginAdapter`` an immediate, parseable error
-    before the bridge tries to start.
+    Intended for use in bridge ``if __name__ == "__main__"`` blocks: the
+    TypeScript ``PythonPluginAdapter`` surfaces stderr in its pre-handshake
+    failure message.
 
     Args:
         browser: The browser channel name (e.g. ``"chromium"``, ``"firefox"``).
@@ -116,44 +116,39 @@ def check_playwright_or_exit(browser: str) -> None:
         msg = (
             f"ERROR: Playwright {browser} is not installed.\n"
             "Run the following commands to install:\n"
-            "  pip install playwright\n"
+            f"  pip install -U 'playwright>={_MIN_PLAYWRIGHT_VERSION_STR}'\n"
             f"  playwright install {browser}\n"
         )
-        print(
-            json.dumps(
-                {
-                    "jsonrpc": "2.0",
-                    "id": None,
-                    "error": {"code": -32000, "message": msg.strip()},
-                }
-            )
-        )
-        sys.stdout.flush()
+        print(msg.strip(), file=sys.stderr, flush=True)
         sys.exit(1)
 
 
-class PlaywrightBridge:
+def _parse_snapshot_tree(
+    snap_text: str,
+) -> tuple[AriaParseResult, dict[str, dict[str, Any]]]:
+    """Parse an accessibility snapshot and build its element map off-loop."""
+    parsed = parse_snapshot(snap_text)
+    elements = {
+        ref: {
+            "role": node.role,
+            "name": node.name,
+            "props": list(node.props),
+            "depth": node.depth,
+            "raw": node.raw,
+            "occurrenceIndex": node.occurrence_index,
+            "parentRef": node.parent_ref,
+        }
+        for ref, node in parsed.elements.items()
+    }
+    return parsed, elements
+
+
+class PlaywrightBridge(BridgeRuntime):
     """Base class for Playwright-based browser bridges.
 
-    Subclasses must set these class/instance attributes:
-
-    * ``_plugin_name`` — log identifier (e.g. ``"chromium-py"``,
-      ``"firefox-py"``)
-    * ``_user_agent`` — fallback UA string (used when dynamic probe
-      is disabled or fails)
-    * ``_capture_user_agent`` — bool; when True the real UA is
-      dynamically probed from an about:blank page at lazy browser init
-    * ``_local_network_access`` — bool; Chromium-family bridges must set
-      True so pages can fetch localhost helper servers on Chrome 138+
-      (see the attribute docstring below)
-    * ``_install_hint`` — shown when the browser executable is missing
-    * ``_launch_browser()`` — factory for creating the Playwright
-      Browser; called from ``_ensure_playwright()`` with the
-      ``sync_playwright`` context already started (``self._pw`` is
-      available).
-
-    ``_plugin_name`` appears in ``_log()`` calls as ``plugin=self._plugin_name``
-    so the debug output identifies which plugin is logging.
+    Subclasses set engine-specific attributes and implement
+    ``_launch_browser()``; navigation, interaction, console, cookie, and
+    storage operations are shared.
     """
 
     # ── Subclass contract ─────────────────────────────────────────
@@ -179,161 +174,54 @@ class PlaywrightBridge:
 
     # ── Stealth quirks ───────────────────────────────────────────────
     #
-    # These opt-in flags let stealth subclasses (Camoufox and other stealth engines)
-    # disable the base's hard-coded Playwright defaults that would otherwise
-    # clobber a fingerprint-managed browser context.  All default to ``off``
-    # so the shipped ``chromium-py`` / ``firefox-py`` bridges are bit-identical.
+    # Opt-in flags for fingerprint-managed stealth engines; all default off.
+    # The authoritative flag table lives in ``contributed/README.md``.
     #
 
-    #: When True, ``create_browser_context()`` does NOT pass ``viewport`` or
-    #: ``user_agent`` to ``new_context`` — the fingerprint package (e.g.
-    #: Camoufox at browser launch via ``NewBrowser``) generates those from
-    #: the fingerprint, and the base's hard-coded
-    #: values would override them with a detectable mismatch.
-    _fingerprint_managed_context: bool = False
+    #: Omit viewport/user_agent from ``create_browser_context`` so the
+    #: fingerprint package can supply them.
+    _fingerprint_managed_context: bool = QUIRKS["fingerprint_managed_context"]
 
-    #: Prefix prepended to every ``page.evaluate`` expression in ``do_evaluate``.
-    #: Camoufox runs eval in an isolated world with read-only page access by
-    #: default; ``"mw:"`` routes the script to the main world where writes work.
-    #: Reads work with the prefix too, so it's safe to apply unconditionally.
-    #: Empty string = no prefix (the shipped bridges).
-    _eval_prefix: str = ""
+    #: Prefix prepended to ``page.evaluate`` expressions (e.g. ``"mw:"``).
+    _eval_prefix: str = QUIRKS["eval_prefix"]
 
-    #: When True, ``do_scroll`` uses ``page.mouse.wheel`` instead of
-    #: ``page.evaluate("window.scrollBy")``.  Binary-dependent: patched-Firefox
-    #: stealth binaries have shipped where only one of the two paths moves
-    #: the page, so a backend may need to flip this to find the working
-    #: path.  Default ``False`` (eval scroll).
-    _scroll_via_wheel: bool = False
+    #: Use ``page.mouse.wheel`` for scrolling instead of ``window.scrollBy``.
+    _scroll_via_wheel: bool = QUIRKS["scroll_via_wheel"]
 
-    #: When True, ``create_browser_context`` passes ``no_viewport=True`` to
-    #: ``browser.new_context()``, telling Playwright to skip the
-    #: ``Browser.setDefaultViewport`` CDP call.  Set this for stealth engines
-    #: whose binaries reject the ``isMobile`` property Playwright Firefox
-    #: includes in that call.  Default ``False`` so the shipped bridges
-    #: stay bit-identical.
-    _skip_default_viewport: bool = False
+    #: Pass ``no_viewport=True`` to ``new_context`` (skip setDefaultViewport).
+    _skip_default_viewport: bool = QUIRKS["skip_default_viewport"]
 
-    #: When True, navigation-settle waits skip the ``networkidle`` load state:
-    #: ``do_go_back`` uses ``wait_until="load"`` and ``_wait_for_page_ready``
-    #: skips its ``networkidle`` wait.  Set this for stealth engines whose
-    #: binaries don't fire ``networkidle`` reliably — waiting for it either
-    #: times out (``do_go_back``'s 30s default) or can deadlock the patched
-    #: driver.  Default ``False`` so the shipped chromium-py / firefox-py
-    #: bridges keep their networkidle settle behaviour bit-identical.
-    _skip_networkidle: bool = False
+    #: Skip ``networkidle`` waits in navigation settle and ``goBack``.
+    _skip_networkidle: bool = QUIRKS["skip_networkidle"]
 
-    #: When True, ``do_evaluate`` wraps the expression in ``eval(<json>)``
-    #: before prepending :attr:`_eval_prefix`.  Set this for stealth engines
-    #: whose main-world eval path wraps scripts in a single-expression
-    #: template (``let _s = (${script})``): any *statement* there is a
-    #: ``SyntaxError`` that Playwright surfaces as
-    #: ``"Execution context was destroyed, most likely because of a
-    #: navigation."`` — an uncatchable-looking error that is not a
-    #: navigation race.  ``eval(<JSON-string of script>)`` makes the script
-    #: a single expression while ``eval`` itself handles both expressions
-    #: and multi-statement scripts, returning the completion value of the
-    #: last statement; where the binary evaluates scripts verbatim the wrap
-    #: is a harmless no-op, so a backend can keep it set defensively.
-    #:
-    #: For the one-retry recovery on genuine ``Execution context was
-    #: destroyed`` errors see :attr:`_retry_context_destroyed`.
-    #: Default ``False`` so the shipped ``chromium-py`` / ``firefox-py``
-    #: bridges (which have ``_eval_prefix = ""``) stay bit-identical.
-    _wrap_mw_eval_in_eval: bool = False
+    #: Wrap ``do_evaluate`` scripts in ``eval(<json>)`` before prefixing.
+    _wrap_mw_eval_in_eval: bool = QUIRKS["wrap_mw_eval_in_eval"]
 
-    #: When True, ``do_evaluate`` recovers one genuine
-    #: ``Execution context was destroyed`` error with a single
-    #: ``wait_for_load_state("load")`` + a 100 ms settle beat + one
-    #: ``page.evaluate`` retry (the settle beat covers the window where
-    #: the new execution context isn't yet propagated on fast
-    #: navigations).
-    #:
-    #: On a bot-detection challenge page the page may settle-navigate
-    #: after ``browser.navigate`` returns, destroying the ``mw:`` eval
-    #: context between the snapshot and a subsequent ``browser.inspect``
-    #: or ``browser-console`` call.  This is a real transient navigation
-    #: race, distinct from the misreported-SyntaxError class that
-    #: :attr:`_wrap_mw_eval_in_eval` addresses (on some binaries both
-    #: surfaced as the same string through Playwright's callFunction error
-    #: rewrite).  The retry applies only to the transient class; any other
-    #: error is terminal.
-    #: Shipped bridges never hit the ``mw:`` path, so the default keeps
-    #: them bit-identical.  See ``do_evaluate`` for the implementation.
-    _retry_context_destroyed: bool = False
+    #: Retry ``do_evaluate`` once after a transient
+    #: ``Execution context was destroyed`` error.
+    _retry_context_destroyed: bool = QUIRKS["retry_context_destroyed"]
 
-    #: When True, read-only evals (``do_evaluate(read_only=True)``, used
-    #: only for the EXTRACTOR_SCRIPT) bypass ``page.evaluate`` entirely and
-    #: read a result that an ``add_init_script`` stashed in the DOM.
-    #:
-    #: **Why this exists.** Some patched-Firefox stealth binaries route
-    #: ``page.evaluate`` through ``eval()`` in the page's *main* world (a
-    #: stealth measure that kills Juggler's isolated-world debugger
-    #: signature).  The page's CSP then applies, so on CSP-strict sites
-    #: (e.g. Reddit, which forbids ``unsafe-eval``) every ``page.evaluate``
-    #: fails with ``"call to eval() blocked by CSP"``.  Camoufox is NOT
-    #: affected — its binary keeps Juggler's CSP-free isolated-world and
-    #: ``MainWorldContext.executeInGlobal`` paths; other patched-Firefox
-    #: stealth binaries are affected.
-    #:
-    #: **How it works.** ``create_browser_context`` calls
-    #: :meth:`_register_readonly_extractor_init_script`, which wraps the
-    #: EXTRACTOR_SCRIPT (plumbed from the TypeScript side via the
-    #: ``browser.init`` config key ``readOnlyExtractorScript``) in a
-    #: ``DOMContentLoaded``-deferred IIFE that writes its JSON result to
-    #: ``<meta id="__pi-extract" content="<urlencoded JSON>">``.  The init
-    #: script runs in the isolated world, which is CSP-free.
-    #: ``do_evaluate(read_only=True)`` then reads that meta via
-    #: ``page.query_selector`` + ``get_attribute`` — both native Juggler
-    #: element commands, also CSP-free — instead of calling
-    #: ``page.evaluate``.
-    #:
-    #: **Limitation.** The meta is repopulated only on a full document
-    #: load (``page.goto``); SPA-style in-page route changes do NOT re-run
-    #: the init script, so the stashed result goes stale until the next
-    #: ``browser-navigate``.  For the navigate→inspect agent flow this is
-    #: fine; document with a ``ponytail:`` note if you lift it.
-    #: Default ``False`` so shipped bridges stay bit-identical.
-    _csp_safe_readonly_via_init_script: bool = False
+    #: Serve read-only extractor evals from the ``<meta id="__pi-extract">``
+    #: tag written by an init script instead of calling ``page.evaluate``.
+    #: ponytail: stashed result is stale across SPA route changes until next
+    #: load; fine for navigate→inspect. Re-run on demand if SPA freshness matters.
+    _csp_safe_readonly_via_init_script: bool = QUIRKS[
+        "csp_safe_readonly_via_init_script"
+    ]
 
-    #: When non-zero, ``_wait_for_navigation_settle`` uses this as the
-    #: settle poll budget (ms) instead of the default.  Stealth backends
-    #: whose patched browser fires navigation events with higher latency
-    #: (e.g. Camoufox's Juggler) set a larger value to avoid settling before
-    #: the navigation commit is observable.  Default reads
-    #: ``navSettle.settleTimeoutMs`` from the shared TS↔Python parity JSON
-    #: (``browser-data.json``) so both runtimes stay in lockstep; shipped
-    #: chromium-py / firefox-py are unchanged.
+    #: Settle poll budget (ms) when no ``framenavigated`` event fires.
     _settle_budget_ms: int = NAV_SETTLE["settleTimeoutMs"]
 
-    #: When True, ``_wait_for_navigation_settle`` switches the no-nav
-    #: polling branch from a fixed budget to "URL stable for 150 ms **or**
-    #: budget exhausted".  Stealth backends whose patched Juggler fires
-    #: ``page.url`` updates with higher latency set this along with a wider
-    #: :attr:`_settle_budget_ms` so the settle waits for the URL to
-    #: stabilize at the target value before declaring no navigation
-    #: occurred.  Default ``False`` so shipped chromium-py / firefox-py keep
-    #: the current tight settle behaviour.
+    #: Wait for URL stability for 150 ms in the no-nav settle poll.
     _url_stability_settle: bool = False
 
     #: Quirk flags reported by ``browser.describeQuirks`` as
-    #: ``(class attribute, fallback default)`` pairs; the descriptor key is
-    #: the attribute name minus its leading underscore.  The fallbacks stay
-    #: on the ``getattr`` lookups so an older user-installed bridge template
-    #: subclassing a newer installed base still answers the RPC.  A new
-    #: descriptor-visible quirk is added here and to the TypeScript
-    #: ``QuirksDescriptor`` normalizer; internal tunables without a
-    #: behavioural test hook (``_settle_budget_ms``,
-    #: ``_url_stability_settle``) stay out of the descriptor.
-    _QUIRK_FLAGS: tuple[tuple[str, Any], ...] = (
-        ("_fingerprint_managed_context", False),
-        ("_eval_prefix", ""),
-        ("_scroll_via_wheel", False),
-        ("_skip_default_viewport", False),
-        ("_skip_networkidle", False),
-        ("_wrap_mw_eval_in_eval", False),
-        ("_retry_context_destroyed", False),
-        ("_csp_safe_readonly_via_init_script", False),
+    #: ``(class attribute, fallback default)`` pairs; descriptor keys drop the
+    #: leading underscore. Definitions live in shared ``browser-data.json``.
+    #: Internal tunables (``_settle_budget_ms``, ``_url_stability_settle``) stay
+    #: out of the descriptor.
+    _QUIRK_FLAGS: tuple[tuple[str, Any], ...] = tuple(
+        (f"_{name}", default) for name, default in QUIRKS.items()
     )
 
     # ── Session storage (persists across RPC calls) ─────────────
@@ -345,36 +233,54 @@ class PlaywrightBridge:
     #: Per-taskId element cache: {task_id: AriaParseResult}.
     element_caches: dict[str, AriaParseResult]
 
-    #: Whether the bridge is still running.
-    _running: bool
-
-    #: Plugin configuration dict forwarded from the TypeScript adapter via
-    #: the ``browser.init`` RPC.  Defaults to ``{}`` for bridges that never
-    #: receive an init call (e.g. older adapters, or the shipped
-    #: ``chromium-py``/``firefox-py`` when run standalone).  Subclasses read
-    #: engine-specific options from ``self.plugin_config.get("launch", {})``.
-    _plugin_config: dict[str, Any]
-
-    # ── Shared Playwright state ─────────────────────────────────
-
-    _pw: Any  # Playwright instance (lazy, shared)
-    _browser: Any  # Browser instance (lazy, shared)
+    # ── Shared Playwright lifecycle (owned by BrowserLifecycle) ──
 
     def __init__(self) -> None:
+        super().__init__()
         self.sessions = {}
         self.element_caches = {}
-        self._running = False
-        self._plugin_config = {}
-        self._pw = None
-        self._browser = None
-        self._cached_ua: str = ""
-        # The read-only extractor script plumbed from the TypeScript side
-        # via the ``browser.init`` config key ``readOnlyExtractorScript``.
-        # Populated lazily by _register_readonly_extractor_init_script;
-        # used by do_evaluate to gate the CSP-free meta handoff so a
-        # non-extractor read_only eval (none today) can't silently receive
-        # the extractor's stale result.
+        # Extractor script from browser.init; set by
+        # _register_readonly_extractor_init_script and gated in do_evaluate.
         self._readonly_extractor_script: str = ""
+        self._lifecycle = BrowserLifecycle(
+            launch_browser=lambda: self._launch_browser(),
+            should_capture_user_agent=lambda: bool(self._capture_user_agent),
+            install_hint=lambda: self._install_hint,
+            log=self._log,
+            has_playwright=lambda: HAS_PLAYWRIGHT,
+            min_playwright_version=lambda: _MIN_PLAYWRIGHT_VERSION_STR,
+            start_playwright=lambda: async_playwright().start(),  # type: ignore[union-attr]
+            is_shutting_down=lambda: self._shutting_down,
+            should_defer_teardown=lambda: bool(self.sessions or self._requests),
+            close_timeout=lambda: _RESOURCE_CLOSE_TIMEOUT_S,
+            clear_sessions=self._clear_browser_sessions,
+            notify_disconnected=self._write_disconnected_notification,
+        )
+
+    # Subclass contract: _launch_browser() reads self._pw after
+    # BrowserLifecycle starts Playwright; lifecycle state otherwise lives in
+    # self._lifecycle.
+    @property
+    def _pw(self) -> Any:
+        return self._lifecycle.pw
+
+    def _init_compatibility_error(self) -> str | None:
+        pw_version = _installed_playwright_version()
+        floor = _MIN_PLAYWRIGHT_VERSION_STR
+        if pw_version is None:
+            return (
+                "Could not determine the installed Python Playwright version; "
+                f"pi-lean-portal requires Playwright >= {floor}. Upgrade with: "
+                f"pip install -U 'playwright>={floor}'"
+            )
+        if pw_version < MIN_PLAYWRIGHT_VERSION:
+            version_str = ".".join(str(part) for part in pw_version)
+            return (
+                f"Python Playwright {version_str} is too old; pi-lean-portal "
+                f"requires Playwright >= {floor} for async cancellation. "
+                f"Upgrade with: pip install -U 'playwright>={floor}'"
+            )
+        return None
 
     # ── Plugin config (forwarded via browser.init) ───────────────
 
@@ -403,15 +309,100 @@ class PlaywrightBridge:
             )
         return session
 
-    def ensure_session(
+    def _session_live(self, task_id: str | None) -> bool:
+        if not isinstance(task_id, str):
+            return False
+        session = self.sessions.get(task_id)
+        return bool(session and session.get("context") is not None)
+
+    def _liveness_data(self, request: Any = None) -> dict[str, Any]:
+        task_id = request.task_id if request else None
+        data: dict[str, Any] = {
+            "sessionLive": self._session_live(task_id),
+        }
+        bid = request.browser_id if request is not None else None
+        if bid is None and isinstance(task_id, str):
+            session = self.sessions.get(task_id)
+            if session is not None:
+                bid = session.get("browserId")
+        if bid is not None:
+            data["browserId"] = bid
+        return data
+
+    def _browser_is_current(
+        self,
+        browser: Any = None,
+        browser_id: str | None = None,
+    ) -> bool:
+        """Whether the shared browser is running and matches any given identity."""
+        return self._lifecycle.is_current(browser=browser, browser_id=browser_id)
+
+    def _session_matches_current_browser(self, session: dict[str, Any]) -> bool:
+        return (
+            self._browser_is_current()
+            and session.get("browserId") == self._lifecycle.browser_id
+        )
+
+    def _cancelled_response(
+        self, request: Any, liveness: dict[str, Any]
+    ) -> dict[str, Any]:
+        if request.method != "browser.navigate":
+            return super()._cancelled_response(request, liveness)
+        url = request.params.get("url")
+        result = self._navigate_result(
+            url if isinstance(url, str) else "",
+            success=False,
+            error="Navigation cancelled.",
+            liveness=liveness,
+        )
+        result["errorKind"] = "cancelled"
+        return make_success_response(request.id, result)
+
+    async def _ensure_live_page(self, task_id: str, session: dict[str, Any]) -> bool:
+        """Ensure a reused session has an open page; replace a closed page in place."""
+        context = session.get("context")
+        if context is None:
+            return False
+        page = session.get("page")
+        if page is not None and not self._is_page_closed(page):
+            return True
+        try:
+            new_page = await context.new_page()
+        except Exception as exc:
+            self._log(
+                "navigation",
+                resource="pageRecreate",
+                success=False,
+                error=str(exc),
+            )
+            return False
+        session.update(self._setup_page_session(new_page))
+        self.element_caches.pop(task_id, None)
+        return True
+
+    async def ensure_session(
         self, task_id: str, config: dict[str, Any] | None = None
     ) -> dict[str, Any]:
         """Get or create a session for the given task."""
         session = self.get_session(task_id)
         if session is not None:
-            return session
-        new_session = self.create_browser_session(task_id, config or {})
+            if not self._session_matches_current_browser(session):
+                await self._close_detached_session(task_id, session)
+            elif await self._ensure_live_page(task_id, session):
+                return session
+            else:
+                await self._close_detached_session(task_id, session)
+        new_session = await self.create_browser_session(task_id, config or {})
+        if not self._session_matches_current_browser(new_session):
+            await self._close_detached_session(task_id, new_session)
+            raise RuntimeError("Browser disconnected during session creation")
         self.sessions[task_id] = new_session
+        self.register_request_cleanup(
+            lambda: self._close_detached_session(task_id, new_session)
+        )
+        self.set_request_browser_id(
+            new_session.get("browserId") or self._lifecycle.browser_id
+        )
         return new_session
 
     def get_element_cache(self, task_id: str) -> AriaParseResult | None:
@@ -424,11 +415,11 @@ class PlaywrightBridge:
 
     # ── Subclass extension point ───────────────────────────────
 
-    def _launch_browser(self) -> Any:
+    async def _launch_browser(self) -> Any:
         """Create and return a Playwright Browser.
 
         Called from ``_ensure_playwright()`` after ``self._pw`` has been
-        started.  Subclasses must call ``self._pw.chromium.launch(...)``
+        started.  Subclasses must await ``self._pw.chromium.launch(...)``
         or ``self._pw.firefox.launch(...)`` with engine-specific args.
 
         Raises:
@@ -448,27 +439,11 @@ class PlaywrightBridge:
         returns the UA captured from an about:blank page.  Otherwise
         falls back to ``_user_agent``.
         """
-        return self._cached_ua or self._user_agent
+        return self._lifecycle.cached_ua or self._user_agent
 
-    def _capture_ua(self) -> None:
-        """Dynamically probe the real user-agent from a throwaway about:blank page.
-
-        Called once at lazy browser init when ``_capture_user_agent`` is True.
-        Silently falls back to ``_user_agent`` on failure.
-        """
-        if self._cached_ua:
-            return
-        page = None
-        try:
-            page = self._browser.new_page()
-            self._cached_ua = page.evaluate("() => navigator.userAgent")
-            self._log("captureUA", success=True, ua=self._cached_ua)
-        except Exception:
-            self._log("captureUA", success=False, ua="(fallback)")
-        finally:
-            if page is not None:
-                with contextlib.suppress(Exception):
-                    page.close()
+    async def _capture_ua(self, browser: Any = None) -> None:
+        """Dynamically probe the real user-agent from a throwaway about:blank page."""
+        await self._lifecycle.capture_ua(browser)
 
     # ── Debug logging ───────────────────────────────────────────
 
@@ -487,7 +462,7 @@ class PlaywrightBridge:
             )
 
     def _log_op(self, event: str, ctx: dict, result: dict) -> dict:
-        """Log result and return it. Replaces success/failure _log pairs."""
+        """Log the operation result and return it."""
         if self._debug:
             log_data = dict(ctx)
             log_data["success"] = result.get("success", False)
@@ -496,56 +471,51 @@ class PlaywrightBridge:
             self._log(event, **log_data)
         return result
 
-    # ── Shared Playwright lifecycle ────────────────────────────
+    # ── Shared lifecycle delegation ────────────────────────────
 
-    def _ensure_playwright(self) -> tuple[Any, Any]:
-        """Return the shared ``(pw, browser)`` pair, starting if needed.
+    async def _close_bounded(
+        self, resource: Any, method: str, *, event: str, name: str
+    ) -> None:
+        await self._lifecycle.close_bounded(resource, method, event=event, name=name)
 
-        Wraps ``_launch_browser()`` with install-error detection: if the
-        executable is missing, re-raises with the engine-specific
-        ``_install_hint``.
-        """
-        if self._pw is None:
-            if not HAS_PLAYWRIGHT:
-                raise RuntimeError(
-                    "Playwright is not installed. "
-                    "Run: pip install playwright && "
-                    + (
-                        self._install_hint.lower()
-                        if self._install_hint
-                        else "playwright install <browser>"
-                    )
-                )
-            self._pw = sync_playwright().start()  # type: ignore[union-attr]
-            try:
-                self._browser = self._launch_browser()
-            except Exception as _exc:
-                if re.search(
-                    r"Executable doesn't exist|browserType\.launch",
-                    str(_exc),
-                    re.IGNORECASE,
-                ):
-                    raise RuntimeError(self._install_hint) from _exc
-                raise
-        # Probe UA at first launch (Firefox opt-in)
-        if self._capture_user_agent:
-            self._capture_ua()
-        return self._pw, self._browser
+    async def _rollback_startup(self, pw: Any, browser: Any) -> None:
+        await self._lifecycle.rollback_startup(pw, browser)
 
-    def _maybe_stop_playwright(self) -> None:
-        """Stop the shared Playwright if no sessions remain."""
-        if not self.sessions and self._pw is not None:
-            if self._browser:
-                with contextlib.suppress(Exception):
-                    self._browser.close()
-            with contextlib.suppress(Exception):
-                self._pw.stop()
-            self._pw = None
-            self._browser = None
+    def _maybe_schedule_teardown(self) -> None:
+        self._lifecycle.maybe_schedule_teardown()
+
+    def _clear_browser_sessions(self) -> None:
+        for task_id in list(self.sessions.keys()):
+            self.sessions.pop(task_id, None)
+            self.element_caches.pop(task_id, None)
+
+    def _write_disconnected_notification(self, browser_id: str) -> None:
+        self._write_response(
+            make_notification(
+                "browser.event",
+                {
+                    "event": "disconnected",
+                    "browserId": browser_id,
+                },
+            )
+        )
+
+    def _handle_browser_disconnected(self, browser: Any, browser_id: str) -> None:
+        self._lifecycle.handle_browser_disconnected(browser, browser_id)
+
+    async def _ensure_playwright(self) -> tuple[Any, Any]:
+        """Return the shared ``(pw, browser)`` pair, starting if needed."""
+        return await self._lifecycle.ensure_playwright()
+
+    async def _cancel_pending_startup(self) -> None:
+        await self._lifecycle.cancel_startup()
+
+    async def _await_teardown(self) -> None:
+        await self._lifecycle.await_teardown()
 
     # ── Session lifecycle ──────────────────────────────────────────
 
-    def create_browser_context(self, config: dict[str, Any]) -> Any:
+    async def create_browser_context(self, config: dict[str, Any]) -> Any:
         """Create a new isolated BrowserContext for a task session.
 
         Applies the default viewport, :attr:`effective_user_agent`, and
@@ -554,7 +524,7 @@ class PlaywrightBridge:
         and user_agent are omitted so the stealth fingerprint package can
         generate them from the fingerprint without being clobbered.
         (fingerprint packages inject at browser launch via
-        ``NewBrowser``; some stealth engines patch ``browser.new_context``.)
+        ``AsyncNewBrowser``; some stealth engines patch ``browser.new_context``.)
 
         Context creation always goes through ``browser.new_context(**kwargs)``.
         Stealth backends that need fingerprint injection at context creation
@@ -565,13 +535,15 @@ class PlaywrightBridge:
 
         Returns a Playwright ``BrowserContext`` (no Page yet).
         """
-        _pw, browser = self._ensure_playwright()
+        _pw, browser = await self._ensure_playwright()
 
         context_kwargs: dict[str, Any] = {}
         if not self._fingerprint_managed_context:
             # Shipped bridges: hard-coded defaults.
             context_kwargs["viewport"] = {"width": 1280, "height": 720}
-            context_kwargs["user_agent"] = self.effective_user_agent
+            user_agent = self.effective_user_agent
+            if user_agent:
+                context_kwargs["user_agent"] = user_agent
         elif self._skip_default_viewport:
             # The stealth binary rejects the ``isMobile`` property that
             # Playwright Firefox includes in ``Browser.setDefaultViewport``.
@@ -580,63 +552,54 @@ class PlaywrightBridge:
         # When fingerprint-managed, ONLY pass storage_state (and let the
         # fingerprint package set viewport/UA/screen/dpr).  proxy/geolocation
         # are forwarded by stealth subclasses at browser launch via their
-        # ``_launch_browser`` override (e.g. ``camoufox.NewBrowser``).
+        # ``_launch_browser`` override (e.g. ``camoufox.AsyncNewBrowser``).
         storage_state = config.get("storageState")
         if storage_state is not None:
             context_kwargs["storage_state"] = storage_state
 
-        context = browser.new_context(**context_kwargs)
+        context = await browser.new_context(**context_kwargs)
+        try:
+            if self._local_network_access:
+                try:
+                    await context.grant_permissions(["local-network-access"])
+                except Exception as e:  # pre-LNA Chromium: nothing to grant
+                    self._log("grantLocalNetworkAccess", success=False, error=str(e))
 
-        if self._local_network_access:
-            try:
-                context.grant_permissions(["local-network-access"])
-            except Exception as e:  # pre-LNA Chromium: nothing to grant
-                self._log("grantLocalNetworkAccess", success=False, error=str(e))
+            # Start Playwright trace capture if BROWSER_TRACE_DIR is set.
+            _trace_dir = os.environ.get("BROWSER_TRACE_DIR")
+            if _trace_dir:
+                with contextlib.suppress(Exception):
+                    await context.tracing.start(
+                        screenshots=True,
+                        snapshots=True,
+                        sources=True,
+                    )
+                    self._log(
+                        "tracing",
+                        taskId=config.get("_task_id", "shared"),
+                        action="start",
+                        dir=_trace_dir,
+                    )  # Best-effort
 
-        # Start Playwright trace capture if BROWSER_TRACE_DIR is set.
-        _trace_dir = os.environ.get("BROWSER_TRACE_DIR")
-        if _trace_dir:
+            # CSP-safe read-only eval path (see _register_readonly_extractor_init_script).
+            if self._csp_safe_readonly_via_init_script:
+                await self._register_readonly_extractor_init_script(context)
+            if not self._browser_is_current(browser=browser):
+                raise RuntimeError("Browser disconnected during context creation")
+        except (asyncio.CancelledError, Exception):
             with contextlib.suppress(Exception):
-                context.tracing.start(
-                    screenshots=True,
-                    snapshots=True,
-                    sources=True,
-                )
-                self._log(
-                    "tracing",
-                    taskId=config.get("_task_id", "shared"),
-                    action="start",
-                    dir=_trace_dir,
-                )  # Best-effort
-
-        # CSP-safe read-only eval path (see _csp_safe_readonly_via_init_script).
-        # Registers an init script that stashes the EXTRACTOR_SCRIPT result in
-        # the DOM so do_evaluate(read_only=True) can read it without
-        # page.evaluate (which is CSP-blocked on some patched binaries).
-        if self._csp_safe_readonly_via_init_script:
-            self._register_readonly_extractor_init_script(context)
+                await context.close()
+            raise
 
         return context
 
-    def _register_readonly_extractor_init_script(self, context: Any) -> None:
-        """Register a CSP-free init script that stashes the read-only
-        extractor's JSON result in the DOM.
+    async def _register_readonly_extractor_init_script(self, context: Any) -> None:
+        """Stash the read-only extractor result in ``<meta id="__pi-extract">``.
 
-        Reads the EXTRACTOR_SCRIPT from ``self.plugin_config[
-        "readOnlyExtractorScript"]`` (plumbed from the TypeScript adapter via
-        the ``browser.init`` RPC).  Wraps it in a ``DOMContentLoaded``-deferred
-        IIFE that runs in the isolated world (CSP-free) and writes its JSON
-        return value to ``<meta id="__pi-extract" content="<urlencoded JSON>">``
-        once the DOM is parsed.
-
-        No-op (with a debug log) when the script is absent — e.g. an older
-        adapter that doesn't forward ``readOnlyExtractorScript``.  In that
-        case ``do_evaluate(read_only=True)`` falls back to ``page.evaluate``,
-        which is the pre-fix behaviour (CSP-fails on strict sites, works on
-        lax sites).  Idempotent: re-registering on a fresh context is fine
-        (init scripts are per-context, not global).
+        No-op with a debug log when the script is absent; ``do_evaluate`` then
+        falls back to ``page.evaluate``.
         """
-        script = (self.plugin_config or {}).get("readOnlyExtractorScript")
+        script = read_only_extractor_script(self.plugin_config)
         if not script:
             self._log(
                 "registerReadonlyExtractor",
@@ -646,96 +609,13 @@ class PlaywrightBridge:
             )
             return
         self._readonly_extractor_script = script
-        # The EXTRACTOR_SCRIPT is a self-contained IIFE that returns a JSON
-        # string.  It ends with a trailing ``;``; strip it so the assignment
-        # ``__r = <script>`` is a single expression statement (wrapping it as
-        # ``__r = (<script>);`` would put the script's ``;`` *inside* parens
-        # → ``__r = (...})(););`` → SyntaxError, and the whole init script
-        # then silently no-ops at document-start).
-        script_body = script
-        while script_body.endswith(";"):
-            script_body = script_body[:-1]
-        # Run the extractor at ``DOMContentLoaded`` (NOT ``load``) and write
-        # its JSON result to a meta tag.  Two reasons specific to the
-        # affected patched-Firefox binaries force this shape:
-        #   1. ``document.head`` is null at document-start, so a synchronous
-        #      write at init time would throw — defer until DCL when the head
-        #      exists and the DOM is parsed.
-        #   2. A ``window.addEventListener('load', ...)`` listener registered
-        #      from the isolated world does NOT fire on this patched binary
-        #      (the isolated world's window doesn't receive the page's load
-        #      event), while ``document.addEventListener('DOMContentLoaded'
-        #      , ...)`` does fire.  DCL is also early enough that the
-        #      extractor's offsetParent / getClientRects / computed-visibility
-        #      checks are accurate for text elements (layout is done at DCL;
-        #      only images are still loading, and they don't affect text
-        #      element layout).
-        # The init script runs in the isolated world, so it is NOT subject to
-        # the page's CSP (the whole reason this path exists).
-        # encodeURIComponent keeps the JSON safe inside an HTML attribute.
-        wrapper = (
-            "(() => {\n"
-            "  const __piRun = () => {\n"
-            "    let __r;\n"
-            "    try { __r = " + script_body + "; }\n"
-            "    catch (e) { __r = JSON.stringify({ error: (e && e.message) || String(e) }); }\n"
-            "    let __m = document.getElementById('__pi-extract');\n"
-            "    if (!__m) { __m = document.createElement('meta'); __m.id = '__pi-extract'; document.head.appendChild(__m); }\n"
-            "    __m.setAttribute('content', encodeURIComponent(__r));\n"
-            "  };\n"
-            "  if (document.readyState !== 'loading') { __piRun(); }\n"
-            "  else { document.addEventListener('DOMContentLoaded', __piRun, { once: true }); }\n"
-            "})();"
-        )
-        try:
-            context.add_init_script(wrapper)
-        except Exception as exc:
-            self._log(
-                "registerReadonlyExtractor",
-                taskId="shared",
-                success=False,
-                error=str(exc),
-            )
+        await install_readonly_extractor(context, script, self._log)
 
     def _setup_page_session(self, page: Any) -> dict[str, Any]:
-        """Attach console capture and dialog handlers to a new page.
+        """Attach console capture and dialog handlers to a new page."""
+        return setup_page_session(page, self._log)
 
-        Returns a session dict with ``page``, ``console_messages``, and
-        ``dialog_log``.
-        """
-        # ── Console capture (ring buffer, capped at 500) ────────
-        console_messages: list[dict[str, str]] = []
-
-        def _capture_console(msg: Any) -> None:
-            console_messages.append({"type": msg.type, "text": msg.text})
-            if len(console_messages) > 500:
-                console_messages.pop(0)
-
-        page.on("console", _capture_console)
-
-        # ── Dialog auto-dismissal ───────────────────────────────
-        dialog_log: list[dict[str, str]] = []
-        page.on(
-            "dialog",
-            lambda dialog: (
-                dialog_log.append(
-                    {
-                        "type": dialog.type,
-                        "message": dialog.message[:200],
-                        "handledAs": "accepted",
-                    }
-                ),
-                dialog.accept(),
-            ),
-        )
-
-        return {
-            "page": page,
-            "console_messages": console_messages,
-            "dialog_log": dialog_log,
-        }
-
-    def create_browser_session(
+    async def create_browser_session(
         self, task_id: str, config: dict[str, Any]
     ) -> dict[str, Any]:
         """Create a new BrowserContext + Page for the given task.
@@ -748,56 +628,102 @@ class PlaywrightBridge:
         to :meth:`create_browser_context` to restore cookies and
         localStorage.
         """
-        context = self.create_browser_context(config)
-        page = context.new_page()
-        session = self._setup_page_session(page)
-        session["context"] = context
-        return session
+        context = await self.create_browser_context({**config, "_task_id": task_id})
+        page = None
+        try:
+            browser_id = self._lifecycle.browser_id
+            if not self._browser_is_current(browser_id=browser_id):
+                raise RuntimeError("Browser disconnected during session creation")
+            page = await context.new_page()
+            if not self._browser_is_current(browser_id=browser_id):
+                raise RuntimeError("Browser disconnected during session creation")
+            session = self._setup_page_session(page)
+            session["context"] = context
+            session["browserId"] = browser_id
+            return session
+        except (asyncio.CancelledError, Exception):
+            await self._close_bounded(page, "close", event="cleanup", name="page")
+            await self._close_bounded(context, "close", event="cleanup", name="context")
+            raise
 
-    def close_browser_session(self, task_id: str) -> None:
+    async def _close_session_resources(
+        self, task_id: str, session: dict[str, Any]
+    ) -> None:
+        """Close a session's page/context with individually guarded closes."""
+        context: Any = session.get("context")
+        page: Any = session.get("page")
+        if page:
+            for event, handler_key in (
+                ("console", "_console_handler"),
+                ("dialog", "_dialog_handler"),
+                ("crash", "_crash_handler"),
+            ):
+                handler = session.get(handler_key)
+                try:
+                    if handler is not None:
+                        page.remove_listener(event, handler)
+                except Exception as exc:
+                    self._log(
+                        "cleanup",
+                        resource=f"{event}Listener",
+                        error=str(exc),
+                    )
+            try:
+                dialog_tasks: set[asyncio.Task[Any]] = session.get(
+                    "_dialog_tasks", set()
+                )
+                for task in list(dialog_tasks):
+                    task.cancel()
+                if dialog_tasks:
+                    await asyncio.gather(*dialog_tasks, return_exceptions=True)
+            except Exception as exc:
+                self._log("cleanup", resource="dialogTasks", error=str(exc))
+            if not self._is_page_closed(page):
+                await self._close_bounded(page, "close", event="cleanup", name="page")
+
+        # Stop and save Playwright trace if BROWSER_TRACE_DIR is set.
+        _trace_dir = os.environ.get("BROWSER_TRACE_DIR")
+        if _trace_dir and context:
+            try:
+                os.makedirs(_trace_dir, exist_ok=True)
+                _trace_path = os.path.join(
+                    _trace_dir,
+                    f"trace-{task_id}-{int(time.time() * 1000)}.zip",
+                )
+                await context.tracing.stop(path=_trace_path)
+                self._log("tracing", taskId=task_id, action="stop", dir=_trace_dir)
+            except Exception as exc:
+                # Best-effort: a failed trace save must not fail cleanup.
+                self._log(
+                    "tracing", taskId=task_id, action="stop-failed", error=str(exc)
+                )
+
+        if context:
+            await self._close_bounded(context, "close", event="cleanup", name="context")
+
+    async def close_browser_session(self, task_id: str) -> None:
         """Close the BrowserContext (and Page) for the given task.
 
-        Each task gets its own isolated BrowserContext created by
-        :meth:`create_browser_session`, so this always closes the
-        context directly.  Named profiles are handled on the TypeScript
-        side via ``storage-state.ts`` (disk persistence).
+        Closes the session's context directly and removes its session state.
+        Named profiles and storage-state persistence are handled on the
+        TypeScript side via ``storage-state.ts``.
         """
         session = self.sessions.get(task_id)
         if session is not None:
-            context: Any = session.get("context")
-
-            page: Any = session.get("page")
-            if page and not page.is_closed():
-                with contextlib.suppress(Exception):
-                    page.close()
-
-            # Stop and save Playwright trace if BROWSER_TRACE_DIR is set.
-            _trace_dir = os.environ.get("BROWSER_TRACE_DIR")
-            if _trace_dir and context:
-                try:
-                    os.makedirs(_trace_dir, exist_ok=True)
-                    _trace_path = os.path.join(
-                        _trace_dir,
-                        f"trace-{task_id}-{int(time.time() * 1000)}.zip",
-                    )
-                    context.tracing.stop(path=_trace_path)
-                    self._log("tracing", taskId=task_id, action="stop", dir=_trace_dir)
-                except Exception as exc:
-                    # Best-effort: a failed trace save must not fail cleanup.
-                    self._log(
-                        "tracing", taskId=task_id, action="stop-failed", error=str(exc)
-                    )
-
-            if context:
-                with contextlib.suppress(Exception):
-                    context.close()
-
-        # Remove session + element cache
-        self.sessions.pop(task_id, None)
+            await self._close_detached_session(task_id, session)
+            return
         self.element_caches.pop(task_id, None)
+        self._maybe_schedule_teardown()
 
-        # Stop shared Playwright if no sessions remain
-        self._maybe_stop_playwright()
+    async def _close_detached_session(
+        self, task_id: str, session: dict[str, Any]
+    ) -> None:
+        """Close a session's resources and remove its state if still registered."""
+        await self._close_session_resources(task_id, session)
+        if self.sessions.get(task_id) is session:
+            self.sessions.pop(task_id, None)
+            self.element_caches.pop(task_id, None)
+        self._maybe_schedule_teardown()
 
     # ── Internal helpers ───────────────────────────────────────────
 
@@ -805,65 +731,45 @@ class PlaywrightBridge:
         session = self.require_session(task_id)
         return session["page"]
 
-    def _get_page_or_error(
-        self, task_id: str, op: str
-    ) -> tuple[Any, dict[str, Any] | None]:
-        """Resolve the page for a task, or return an error dict for the caller to emit."""
+    @staticmethod
+    def _is_page_closed(page: Any) -> bool:
         try:
-            return self._get_page(task_id), None
-        except SessionNotFoundError:
-            raise
-        except Exception as exc:
-            return None, {
-                "success": False,
-                "error": f"{op[0].upper()}{op[1:]} failed: {exc}",
-            }
+            return bool(page.is_closed())
+        except Exception:
+            return False
 
     def _get_dialog_events(self, task_id: str) -> list[dict[str, str]]:
         session = self.get_session(task_id)
         if not session:
             return []
         log: list[dict[str, str]] = session.get("dialog_log", [])
-        return [
-            {"type": e["type"], "message": e["message"], "handledAs": e["handledAs"]}
-            for e in log[-10:]
-        ]
+        events: list[dict[str, str]] = []
+        for e in log[-10:]:
+            event = {"type": e["type"], "message": e["message"]}
+            if "handledAs" in e:
+                event["handledAs"] = e["handledAs"]
+            events.append(event)
+        return events
 
-    def _take_snapshot_and_cache(
+    async def _take_snapshot_and_cache(
         self, task_id: str, page: Any
     ) -> tuple[str, int, dict[str, dict[str, Any]]]:
         try:
-            snap_text: str = page.aria_snapshot()
+            snap_text: str = await page.aria_snapshot()
         except Exception:
             return "(snapshot not available)", 0, {}
 
         if not snap_text:
             return "(no accessibility tree)", 0, {}
 
-        parsed = parse_snapshot(snap_text)
+        parsed, elements = await asyncio.to_thread(_parse_snapshot_tree, snap_text)
         self.set_element_cache(task_id, parsed)
+        return parsed.text, parsed.count, elements
 
-        return (
-            parsed.text,
-            parsed.count,
-            {
-                ref: {
-                    "role": node.role,
-                    "name": node.name,
-                    "props": list(node.props),
-                    "depth": node.depth,
-                    "raw": node.raw,
-                    "occurrenceIndex": node.occurrence_index,
-                    "parentRef": node.parent_ref,
-                }
-                for ref, node in parsed.elements.items()
-            },
-        )
-
-    def _build_interaction_result(
+    async def _build_interaction_result(
         self, task_id: str, page: Any, **extra: Any
     ) -> dict[str, Any]:
-        snap_text, element_count, elements = self._take_snapshot_and_cache(
+        snap_text, element_count, elements = await self._take_snapshot_and_cache(
             task_id, page
         )
         result: dict[str, Any] = {
@@ -923,132 +829,58 @@ class PlaywrightBridge:
 
     # ── Navigation settle helpers ───────────────────────────────
 
-    @staticmethod
-    def _wait_for_page_ready(
-        page: Any, timeout_ms: int, skip_networkidle: bool = False
-    ) -> None:
-        """Wait for page readiness after a navigation.
-
-        Mirrors the TypeScript ``waitForPageReady`` helper — each load
-        state check gets the full timeout budget, and timeouts are
-        silently swallowed so the caller always proceeds (matching TS
-        ``.catch(() => {{}})`` behavior).  Required to prevent long-polling
-        or streaming sites from failing the entire settle via networkidle.
-
-        Args:
-            page: Playwright Page.
-            timeout_ms: Timeout for each wait_for_load_state call.
-            skip_networkidle: When True, skip the ``networkidle`` wait —
-                stealth patched-Firefox binaries don't fire it reliably and
-                loitering for it can deadlock the Juggler driver.
-        """
-        with contextlib.suppress(Exception):
-            page.wait_for_load_state("load", timeout=timeout_ms)
-        if not skip_networkidle:
-            with contextlib.suppress(Exception):
-                page.wait_for_load_state("networkidle", timeout=timeout_ms)
-
-    def _wait_for_navigation_settle(
+    async def _wait_for_navigation_settle(
         self,
         page: Any,
         url_before: str,
-        nav_timeout_ms: int = 5000,
+        nav_timeout_ms: int = NAV_SETTLE["navTimeoutMs"],
         skip_networkidle: bool = False,
     ) -> tuple[bool, str]:
-        """Wait for navigation to settle after a user interaction.
-
-        Listens for the ``framenavigated`` event and waits for page
-        readiness only when a navigation has actually started.
-
-        Uses :attr:`_settle_budget_ms` and :attr:`_url_stability_settle`
-        to allow stealth backends with higher event latency (e.g.
-        Camoufox's Juggler) to widen the settle window.
-
-        Args:
-            page: Playwright Page.
-            url_before: The page URL before the interaction.
-            nav_timeout_ms: Max time (ms) to wait for each page readiness
-                            check (load and networkidle each get the full
-                            budget). Default: 5000.
-            skip_networkidle: When True, skip the ``networkidle`` wait.
-
-        Returns:
-            ``(navigated, url)`` — whether a main-frame navigation was
-            detected, and the page URL after settling.
-        """
-        navigated = False
-
-        def _on_nav(frame: Any) -> None:
-            nonlocal navigated
-            if frame == page.main_frame:
-                navigated = True
-
-        page.on("framenavigated", _on_nav)
-
-        try:
-            # Wait for a potential navigation to start (shared race window,
-            # ``navSettle.settleRaceMs`` in browser-data.json — same value
-            # the TS nav-settle races against ``framenavigated``).
-            page.wait_for_timeout(NAV_SETTLE["settleRaceMs"])
-
-            waited_for_load = False
-            if navigated:
-                self._wait_for_page_ready(page, nav_timeout_ms, skip_networkidle)
-                waited_for_load = True
-            elif page.url != url_before:
-                # URL changed without framenavigated event
-                self._wait_for_page_ready(page, nav_timeout_ms, skip_networkidle)
-                waited_for_load = True
-            else:
-                # No navigation yet — poll for a late-starting navigation
-                # (e.g. ``setTimeout``-delayed redirects).  A fixed blind
-                # ``wait_for_timeout`` races the ``framenavigated`` event under
-                # load; polling at 50 ms granularity catches the nav as soon
-                # as it fires within the settle budget.
-                # ponytail: 50 ms poll, budget = self._settle_budget_ms
-                # (default 400, Camoufox 2000).  Switch to
-                # ``page.wait_for_function`` if sub-50 ms latency matters.
-                settle_budget = self._settle_budget_ms
-                remaining = settle_budget
-
-                if self._url_stability_settle:
-                    # URL-stability mode: wait for the URL to stabilize at a
-                    # new value for 150 ms, or until the budget expires.
-                    # Stealth backends with high Juggler event latency (e.g.
-                    # Camoufox) benefit from confirming the URL has finished
-                    # changing before declaring no navigation occurred.
-                    url_stable_since: float | None = None
-                    while remaining > 0 and not navigated:
-                        page.wait_for_timeout(50)
-                        remaining -= 50
-                        if navigated:
-                            break
-                        if page.url != url_before:
-                            if url_stable_since is None:
-                                url_stable_since = time.monotonic()
-                            elif (time.monotonic() - url_stable_since) >= 0.150:
-                                break  # URL stable for 150 ms
-                        else:
-                            url_stable_since = None
-                else:
-                    # Original tight-poll mode: exit as soon as the URL
-                    # changes or the event fires.
-                    while remaining > 0 and not navigated and page.url == url_before:
-                        page.wait_for_timeout(50)
-                        remaining -= 50
-
-            # Late-arrival gate: catch navigations that started during settle
-            if not waited_for_load and (navigated or page.url != url_before):
-                self._wait_for_page_ready(page, nav_timeout_ms, skip_networkidle)
-
-        finally:
-            page.remove_listener("framenavigated", _on_nav)
-
-        return navigated, page.url
+        """Wait for navigation to settle after a user interaction."""
+        return await wait_for_navigation_settle(
+            page,
+            url_before,
+            nav_timeout_ms=nav_timeout_ms,
+            skip_networkidle=skip_networkidle,
+            settle_budget_ms=self._settle_budget_ms,
+            url_stability_settle=self._url_stability_settle,
+        )
 
     # ── Navigation & state ─────────────────────────────────────────
 
-    def do_navigate(
+    async def _goto_with_budget(
+        self, page: Any, url: str, timeout_ms: int
+    ) -> str | None:
+        """Navigate within one total deadline; retry transient network errors."""
+        return await goto_with_budget(
+            page, url, timeout_ms, timeout_error=PlaywrightTimeout
+        )
+
+    def _navigate_result(
+        self,
+        url: str,
+        *,
+        success: bool,
+        title: str = "",
+        snapshot: str = "",
+        element_count: int = 0,
+        error: str | None = None,
+        liveness: dict[str, Any] | None = None,
+    ) -> dict[str, Any]:
+        result: dict[str, Any] = {
+            "success": success,
+            "url": url,
+            "title": title,
+            "snapshot": snapshot,
+            "elementCount": element_count,
+        }
+        if error is not None:
+            result["error"] = error
+        if liveness:
+            result.update(liveness)
+        return result
+
+    async def do_navigate(
         self,
         task_id: str,
         url: str,
@@ -1060,82 +892,42 @@ class PlaywrightBridge:
         Includes retry on transient network errors, DOM stabilisation
         wait, bot detection, and accessibility snapshot.
 
-        Named profiles are handled by the TypeScript side
-        (``python-adapter.ts`` pre-loads ``storageState`` before
-        navigate), so the bridge always creates isolated sessions.
-
-        If ``storageState`` is provided, it is passed to the context
-        creation so saved cookies and localStorage are restored.
+        An existing live context is reused (its page is recreated if closed);
+        a fresh page/context receives ``storageState`` when provided. The
+        TypeScript adapter owns profile-change cleanup and storage-state saves.
         """
         _t_start = time.time()
         config: dict[str, Any] = {}
         if storageState is not None:
             config["storageState"] = storageState
 
-        session = self.ensure_session(task_id, config)
+        session = await self.ensure_session(task_id, config)
         page: Any = session["page"]
+        attempt_browser_id = session.get("browserId") or self._lifecycle.browser_id
+        self.set_request_browser_id(attempt_browser_id)
 
         # ── Navigate (with retry on transient errors) ───────────
-        last_error: str | None = None
-        for attempt in range(2):
-            try:
-                page.goto(url, wait_until="load", timeout=timeout_ms)
-                last_error = None
-                break
-            except PlaywrightTimeout as exc:
-                last_error = str(exc)
-                if attempt == 0:
-                    time.sleep(2)
-                else:
-                    break
-            except Exception as exc:
-                msg = str(exc)
-                is_transient = bool(
-                    re.search(
-                        r"net::ERR_|ECONNRESET|ECONNREFUSED|ETIMEDOUT|"
-                        r"timeout|Interrupted",
-                        msg,
-                        re.IGNORECASE,
-                    )
-                )
-                # Nested ifs (rather than `is_transient and attempt == 0`)
-                # keep the no-boolean-in-except lint calm; behavior is
-                # identical: retry once on a transient error, then give up.
-                if is_transient:
-                    if attempt == 0:
-                        time.sleep(2)
-                        last_error = msg
-                    else:
-                        last_error = msg
-                        break
-                else:
-                    last_error = msg
-                    break
+        last_error = await self._goto_with_budget(page, url, timeout_ms)
 
         # ── DOM stabilization wait ──────────────────────────────
         # Stabilization timeout is best-effort — proceed.
         with contextlib.suppress(Exception):
-            page.wait_for_function(
+            await page.wait_for_function(
                 _DOM_STABILIZE_JS,
                 timeout=NAV_SETTLE["navTimeoutMs"],
             )
 
         # ── Bot detection ───────────────────────────────────────
-        bot_detected = check_bot_detection(page)
+        bot_detected = await check_bot_detection(page)
 
         # If navigation failed, also check error message keywords —
         # catches challenge pages that failed to render any HTML body.
-        if last_error is not None:
-            err_lower = last_error.lower()
-            if any(
-                kw in err_lower
-                for kw in ("captcha", "cloudflare", "blocked", "challenge")
-            ):
-                bot_detected = True
+        if last_error is not None and check_bot_error_message(last_error):
+            bot_detected = True
 
         # ── Snapshot ────────────────────────────────────────────
         try:
-            snap_text, element_count, elements = self._take_snapshot_and_cache(
+            snap_text, element_count, elements = await self._take_snapshot_and_cache(
                 task_id, page
             )
         except Exception:
@@ -1144,72 +936,92 @@ class PlaywrightBridge:
             elements = {}
 
         try:
-            title: str = page.title()
+            title: str = await page.title()
         except Exception:
             title = ""
 
-        if last_error is None:
-            self._log(
-                "navigate",
-                url=url,
-                plugin=self._plugin_name,
-                success=True,
-                botDetected=bot_detected,
-                elementCount=element_count,
-                time=round((time.time() - _t_start) * 1000),
-            )
-            return {
-                "success": True,
-                "url": page.url,
-                "title": title,
-                "snapshot": snap_text,
-                "elementCount": element_count,
-                "elements": elements,
-                "botDetected": bot_detected,
-                "dialogEvents": self._get_dialog_events(task_id),
-            }
-        else:
-            self._log(
-                "navigate",
-                url=url,
-                plugin=self._plugin_name,
-                success=False,
-                botDetected=bot_detected,
-                elementCount=element_count,
-                error=last_error,
-                time=round((time.time() - _t_start) * 1000),
-            )
-            return {
-                "success": False,
-                "url": url,
-                "title": title,
-                "snapshot": snap_text,
-                "elementCount": element_count,
-                "elements": elements,
-                "botDetected": bot_detected,
-                "error": last_error,
-            }
+        liveness: dict[str, Any] = {
+            "sessionLive": self._session_live(task_id),
+        }
+        if attempt_browser_id is not None:
+            liveness["browserId"] = attempt_browser_id
 
-    def do_cleanup(self, task_id: str) -> dict[str, Any]:
-        self.close_browser_session(task_id)
+        result = self._navigate_result(
+            page.url if last_error is None else url,
+            success=last_error is None,
+            title=title,
+            snapshot=snap_text,
+            element_count=element_count,
+            error=last_error,
+            liveness=liveness,
+        )
+        result["elements"] = elements
+        result["botDetected"] = bot_detected
+        if last_error is None:
+            result["dialogEvents"] = self._get_dialog_events(task_id)
+        return self._log_op(
+            "navigate",
+            {
+                "url": url,
+                "plugin": self._plugin_name,
+                "botDetected": bot_detected,
+                "elementCount": element_count,
+                "time": round((time.time() - _t_start) * 1000),
+            },
+            result,
+        )
+
+    async def do_cleanup(self, task_id: str) -> dict[str, Any]:
+        await self.close_browser_session(task_id)
         return {"success": True}
 
-    def do_snapshot(self, task_id: str) -> dict[str, Any]:
-        page, err = self._get_page_or_error(task_id, "snapshot")
-        if err:
-            return {**err, "snapshot": "", "elementCount": 0}
+    async def do_snapshot(self, task_id: str) -> dict[str, Any]:
+        session = self.get_session(task_id)
+        if session is None or session.get("context") is None:
+            result = {
+                "success": False,
+                "snapshot": "",
+                "elementCount": 0,
+                "error": "No active session for task.",
+                "errorKind": "context-gone",
+            }
+            return self._log_op("snapshot", {"taskId": task_id}, result)
+
+        page = session.get("page")
+        if page is None or self._is_page_closed(page):
+            result = {
+                "success": False,
+                "snapshot": "",
+                "elementCount": 0,
+                "error": "Page is closed.",
+                "errorKind": "page-closed",
+            }
+            return self._log_op("snapshot", {"taskId": task_id}, result)
 
         try:
-            snap_text, element_count, elements = self._take_snapshot_and_cache(
+            url = page.url
+            title = await page.title()
+            snap_text, element_count, elements = await self._take_snapshot_and_cache(
                 task_id, page
             )
-            result = {
-                "success": True,
-                "snapshot": snap_text,
-                "elementCount": element_count,
-                "elements": elements,
-                "dialogEvents": self._get_dialog_events(task_id),
-            }
+            if self._is_page_closed(page):
+                result = {
+                    "success": False,
+                    "snapshot": "",
+                    "elementCount": 0,
+                    "error": "Page is closed.",
+                    "errorKind": "page-closed",
+                }
+            else:
+                result = {
+                    "success": True,
+                    "snapshot": snap_text,
+                    "elementCount": element_count,
+                    "elements": elements,
+                    "dialogEvents": self._get_dialog_events(task_id),
+                    "url": url,
+                    "title": title,
+                }
         except Exception as exc:
             result = {
                 "success": False,
@@ -1217,195 +1029,172 @@ class PlaywrightBridge:
                 "elementCount": 0,
                 "error": str(exc),
             }
+            if self._is_page_closed(page):
+                result["errorKind"] = "page-closed"
+            elif self.get_session(task_id) is None:
+                result["errorKind"] = "context-gone"
         return self._log_op("snapshot", {"taskId": task_id}, result)
 
     # ── Interaction ─────────────────────────────────────────────────
 
-    def do_click(self, task_id: str, ref: str) -> dict[str, Any]:
-        _role, _name = self._ref_debug_info(task_id, ref)
+    async def _run_interaction_op(
+        self,
+        event: str,
+        ctx: dict[str, Any],
+        action: Callable[[], Awaitable[dict[str, Any]]],
+        error_prefix: str,
+    ) -> dict[str, Any]:
+        try:
+            result = await action()
+        except SessionNotFoundError:
+            raise
+        except Exception as exc:
+            result = {
+                "success": False,
+                "error": f"{error_prefix}: {exc}",
+            }
+        return self._log_op(event, ctx, result)
 
-        page, err = self._get_page_or_error(task_id, "click")
-        if err:
-            return err
+    async def do_click(self, task_id: str, ref: str) -> dict[str, Any]:
+        _role, _name = self._ref_debug_info(task_id, ref)
+        page = self._get_page(task_id)
+        ctx = {"taskId": task_id, "ref": ref, "role": _role, "name": _name}
 
         try:
             locator = self._locate_element(page, task_id, ref)
         except RuntimeError as exc:
-            self._log(
-                "click", taskId=task_id, ref=ref, role=_role, name=_name, result="fail"
-            )
+            self._log("click", **ctx, result="fail")
             return {"success": False, "error": str(exc)}
 
-        try:
+        async def _click() -> dict[str, Any]:
             url_before = page.url
-            locator.click(timeout=5_000)
-
-            navigated, _ = self._wait_for_navigation_settle(
+            await locator.click(timeout=5_000)
+            await self._wait_for_navigation_settle(
                 page,
                 url_before,
                 skip_networkidle=self._skip_networkidle,
             )
-
             new_url = page.url
-            new_title = page.title()
-
-            result = self._build_interaction_result(
+            new_title = await page.title()
+            return await self._build_interaction_result(
                 task_id,
                 page,
                 newUrl=new_url,
                 newTitle=new_title,
             )
-        except Exception as exc:
-            result = {
-                "success": False,
-                "error": f"Click failed: {exc}",
-            }
-        return self._log_op(
-            "click",
-            {"taskId": task_id, "ref": ref, "role": _role, "name": _name},
-            result,
-        )
 
-    def do_type(self, task_id: str, ref: str, text: str) -> dict[str, Any]:
+        return await self._run_interaction_op("click", ctx, _click, "Click failed")
+
+    async def do_type(self, task_id: str, ref: str, text: str) -> dict[str, Any]:
         _role, _name = self._ref_debug_info(task_id, ref)
-
-        page, err = self._get_page_or_error(task_id, "type")
-        if err:
-            return err
+        page = self._get_page(task_id)
+        ctx = {"taskId": task_id, "ref": ref, "role": _role, "name": _name}
 
         try:
             locator = self._locate_element(page, task_id, ref)
         except RuntimeError as exc:
-            self._log(
-                "type", taskId=task_id, ref=ref, role=_role, name=_name, result="fail"
-            )
+            self._log("type", **ctx, result="fail")
             return {"success": False, "error": str(exc)}
 
-        try:
-            locator.click(timeout=5_000)  # Focus first
-            locator.fill(text, timeout=5_000)
+        async def _type() -> dict[str, Any]:
+            await locator.click(timeout=5_000)  # Focus first
+            await locator.fill(text, timeout=5_000)
+            return await self._build_interaction_result(task_id, page)
 
-            result = self._build_interaction_result(task_id, page)
-        except Exception as exc:
-            result = {
-                "success": False,
-                "error": f"Type failed: {exc}",
-            }
-        return self._log_op(
-            "type",
-            {"taskId": task_id, "ref": ref, "role": _role, "name": _name},
-            result,
-        )
+        return await self._run_interaction_op("type", ctx, _type, "Type failed")
 
-    def do_scroll(self, task_id: str, direction: str) -> dict[str, Any]:
-        page, err = self._get_page_or_error(task_id, "scroll")
-        if err:
-            return err
+    async def do_scroll(self, task_id: str, direction: str) -> dict[str, Any]:
+        page = self._get_page(task_id)
 
-        try:
+        async def _scroll() -> dict[str, Any]:
             delta = 800 if direction == "down" else -800
             if self._scroll_via_wheel:
                 # Stealth binaries may run page.evaluate in an isolated world
                 # where the eval-write window.scrollBy silently no-ops; drive
                 # the scroll via input events instead.
-                page.mouse.wheel(0, delta)
+                await page.mouse.wheel(0, delta)
             else:
-                page.evaluate(
+                await page.evaluate(
                     """(d) => window.scrollBy({ top: d, behavior: 'smooth' })""",
                     delta,
                 )
-            time.sleep(0.2)
+            await asyncio.sleep(0.2)
+            return await self._build_interaction_result(task_id, page)
 
-            result = self._build_interaction_result(task_id, page)
-        except Exception as exc:
-            result = {
-                "success": False,
-                "error": f"Scroll failed: {exc}",
-            }
-        return self._log_op(
-            "scroll", {"taskId": task_id, "direction": direction}, result
+        return await self._run_interaction_op(
+            "scroll",
+            {"taskId": task_id, "direction": direction},
+            _scroll,
+            "Scroll failed",
         )
 
-    def do_go_back(self, task_id: str) -> dict[str, Any]:
-        page, err = self._get_page_or_error(task_id, "goBack")
-        if err:
-            return err
+    async def do_go_back(self, task_id: str) -> dict[str, Any]:
+        page = self._get_page(task_id)
 
-        try:
+        async def _go_back() -> dict[str, Any]:
             if self._skip_networkidle:
                 # Stealth patched Firefox may not fire networkidle; waiting for
                 # it times out (30s default) and loitering in the event loop can
                 # deadlock the Juggler driver for subsequent contexts.  Match
                 # ``do_navigate``'s load-based settle instead.
-                page.go_back(wait_until="load", timeout=15_000)
+                await page.go_back(wait_until="load", timeout=15_000)
             else:
-                page.go_back(wait_until="networkidle")
-            time.sleep(0.3)
+                await page.go_back(wait_until="networkidle")
+            await asyncio.sleep(0.3)
 
             new_url: str | None = None
             new_title: str | None = None
             with contextlib.suppress(Exception):
                 new_url = page.url
-                new_title = page.title()
+                new_title = await page.title()
 
             extra: dict[str, Any] = {}
             if new_url is not None:
                 extra["newUrl"] = new_url
             if new_title is not None:
                 extra["newTitle"] = new_title
-            result = self._build_interaction_result(task_id, page, **extra)
-        except Exception as exc:
-            result = {
-                "success": False,
-                "error": f"GoBack failed: {exc}",
-            }
-        return self._log_op("goBack", {"taskId": task_id}, result)
+            return await self._build_interaction_result(task_id, page, **extra)
 
-    def do_press(self, task_id: str, key: str) -> dict[str, Any]:
-        page, err = self._get_page_or_error(task_id, "press")
-        if err:
-            return err
+        return await self._run_interaction_op(
+            "goBack", {"taskId": task_id}, _go_back, "GoBack failed"
+        )
 
-        try:
+    async def do_press(self, task_id: str, key: str) -> dict[str, Any]:
+        page = self._get_page(task_id)
+
+        async def _press() -> dict[str, Any]:
             url_before = page.url
-            page.keyboard.press(key)
-
-            navigated, _ = self._wait_for_navigation_settle(
+            await page.keyboard.press(key)
+            await self._wait_for_navigation_settle(
                 page,
                 url_before,
                 nav_timeout_ms=3000,
                 skip_networkidle=self._skip_networkidle,
             )
-
             new_url = page.url
-            new_title = page.title()
-
-            result = self._build_interaction_result(
+            new_title = await page.title()
+            return await self._build_interaction_result(
                 task_id,
                 page,
                 newUrl=new_url,
                 newTitle=new_title,
             )
-        except Exception as exc:
-            result = {
-                "success": False,
-                "error": f"Press failed: {exc}",
-            }
-        return self._log_op("press", {"taskId": task_id, "key": key}, result)
+
+        return await self._run_interaction_op(
+            "press", {"taskId": task_id, "key": key}, _press, "Press failed"
+        )
 
     # ── Media ───────────────────────────────────────────────────────
 
-    def do_screenshot(
+    async def do_screenshot(
         self,
         task_id: str,
         full_page: bool = False,
     ) -> dict[str, Any]:
-        page, err = self._get_page_or_error(task_id, "screenshot")
-        if err:
-            return {**err, "dataUri": ""}
+        page = self._get_page(task_id)
 
         try:
-            buffer: bytes = page.screenshot(
+            buffer: bytes = await page.screenshot(
                 type="jpeg",
                 quality=80,
                 full_page=full_page,
@@ -1427,177 +1216,59 @@ class PlaywrightBridge:
 
     # ── Console & eval ──────────────────────────────────────────────
 
-    def do_get_console_messages(self, task_id: str) -> dict[str, Any]:
-        try:
-            session = self.get_session(task_id)
-            if session is None:
-                return {
-                    "success": True,
-                    "messages": [],
-                }
-            messages: list[dict[str, str]] = session.get("console_messages", [])
+    async def do_get_console_messages(self, task_id: str) -> dict[str, Any]:
+        session = self.get_session(task_id)
+        if session is None:
             return {
                 "success": True,
-                "messages": messages,
-            }
-
-        except Exception as exc:
-            return {
-                "success": False,
                 "messages": [],
-                "error": str(exc),
             }
+        messages: list[dict[str, str]] = session.get("console_messages", [])
+        return {
+            "success": True,
+            "messages": messages,
+        }
 
-    def do_clear_console(self, task_id: str) -> dict[str, Any]:
-        try:
-            session = self.get_session(task_id)
-            if session is not None:
-                session["console_messages"] = []
-            return {"success": True}
+    async def do_clear_console(self, task_id: str) -> dict[str, Any]:
+        session = self.get_session(task_id)
+        if session is not None:
+            messages = session.get("console_messages")
+            if isinstance(messages, list):
+                messages.clear()
+        return {"success": True}
 
-        except Exception as exc:
-            return {
-                "success": False,
-                "error": str(exc),
-            }
-
-    def do_evaluate(
+    async def do_evaluate(
         self, task_id: str, expression: str, *, read_only: bool = False
     ) -> dict[str, Any]:
         """Evaluate JavaScript in the page context.
 
-        When :attr:`_eval_prefix` is non-empty (e.g. Camoufox's ``"mw:"``),
-        it is prepended to the expression so the script runs in the main
-        world where writes work.  Reads work with the prefix too, so it is
-        safe to apply unconditionally.
-
-        When :attr:`_wrap_mw_eval_in_eval` is True (Camoufox and other
-        stealth engines needing it), the expression is first wrapped as
-        ``eval(<JSON-string of expression>)`` so that multi-statement
-        scripts survive the legacy main-world wrapper (see the quirk's
-        docstring for the full rationale).
-
-        When :attr:`_retry_context_destroyed` is True (Camoufox and other
-        stealth engines needing it), one transient ``Execution context
-        was destroyed`` failure is recovered with
-        ``wait_for_load_state("load")`` + a single retry (see the
-        quirk's docstring).
-
-        When *read_only* is True (used for the EXTRACTOR_SCRIPT), the
-        ``_eval_prefix`` and ``_wrap_mw_eval_in_eval`` are both bypassed
-        — the expression targets the isolated-world context, which survives
-        in-page JS churn on Camoufox challenge pages.  Writes still need
-        the ``mw:`` prefix; pure DOM reads don't.
+        Applies ``_eval_prefix``, ``_wrap_mw_eval_in_eval``, and
+        ``_retry_context_destroyed``. ``read_only=True`` bypasses prefix/wrap
+        and may be served from the CSP-safe meta handoff.
         """
-        page, err = self._get_page_or_error(task_id, "evaluate")
-        if err:
-            return err
-
-        # CSP-safe read-only handoff (patched-Firefox stealth binaries).
-        # On binaries that route page.evaluate through eval() in the main
-        # world, the EXTRACTOR_SCRIPT is CSP-blocked on strict sites.  An init
-        # script stashed the result in <meta id="__pi-extract"> at load; read
-        # it via native query_selector + get_attribute (both CSP-free).  Only
-        # honored when the expression is exactly the registered extractor — a
-        # future non-extractor read_only eval falls through to page.evaluate.
-        # ponytail: result is stale across SPA route changes (no new load);
-        # fine for navigate→inspect. Re-run on demand if SPA freshness matters.
-        if (
-            read_only
-            and self._csp_safe_readonly_via_init_script
-            and self._readonly_extractor_script
-            and expression == self._readonly_extractor_script
-        ):
-            try:
-                meta = page.query_selector("meta#__pi-extract")
-                if meta is not None:
-                    raw = meta.get_attribute("content")
-                    if raw:
-                        return {"success": True, "result": _urlunquote(raw)}
-            except Exception as exc:
-                # Fall through to page.evaluate below — on CSP-strict pages
-                # that will also fail, but the error message is then the
-                # truthful CSP one rather than a meta-read exception.
-                self._log(
-                    "evaluate",
-                    taskId=task_id,
-                    success=False,
-                    via="csp_safe_meta",
-                    error=str(exc),
-                )
-            # Meta missing (page navigated before load fired, or init script
-            # not registered). Fall through to page.evaluate as best-effort.
-
-        # Build effective expression before the try block so the
-        # retry path can reference it regardless of where the exception
-        # came from.
-        #
-        # Read-only evals (EXTRACTOR_SCRIPT) skip the mw: prefix and the
-        # eval() wrap entirely — they run in the isolated-world context,
-        # which survives in-page JS churn on Camoufox challenge pages.
-        # Writes still need mw:; pure DOM reads don't.
-        if read_only:
-            effective_expression = expression
-        elif self._wrap_mw_eval_in_eval:
-            # ``eval(<json>)`` is a single expression (valid inside a
-            # main-world wrapper that requires one) that runs the script
-            # verbatim and returns its completion value.  ``json.dumps``
-            # safely escapes the script into a JS string literal.
-            inner = "eval(" + json.dumps(expression) + ")"
-            effective_expression = (
-                self._eval_prefix + inner if self._eval_prefix else inner
-            )
-        else:
-            effective_expression = (
-                self._eval_prefix + expression if self._eval_prefix else expression
-            )
-
-        try:
-            result: Any = page.evaluate(effective_expression)
-            return {
-                "success": True,
-                "result": result,
-            }
-
-        except Exception as exc:
-            err_msg = str(exc)
-            # Genuine context-destruction recovery (see
-            # _retry_context_destroyed): one wait + settle + retry for the
-            # transient navigation race; any other error is terminal.
-            # ponytail: single retry, no backoff — challenge pages settle in
-            # one load cycle; add exponential backoff if a real challenge
-            # needs >1 retry.
-            retry_destroyed = False
-            if self._retry_context_destroyed:
-                retry_destroyed = "Execution context was destroyed" in err_msg
-            if retry_destroyed:
-                # Best-effort: proceed to retry even if wait fails
-                with contextlib.suppress(Exception):
-                    page.wait_for_load_state("load")
-                # Settle beat: on zero-latency navigations the new execution
-                # context isn't propagated yet when the load-wait resolves
-                # instantly; retrying within ~10ms of the commit fails with
-                # the same context-destroyed error. 100ms covers the swap.
-                page.wait_for_timeout(100)
-                try:
-                    result = page.evaluate(effective_expression)
-                    return {"success": True, "result": result}
-                except Exception as retry_exc:
-                    return {"success": False, "error": str(retry_exc)}
-            return {
-                "success": False,
-                "error": err_msg,
-            }
+        page = self._get_page(task_id)
+        return await evaluate_page(
+            page,
+            expression,
+            task_id=task_id,
+            read_only=read_only,
+            csp_safe_readonly_via_init_script=self._csp_safe_readonly_via_init_script,
+            readonly_extractor_script=self._readonly_extractor_script,
+            wrap_mw_eval_in_eval=self._wrap_mw_eval_in_eval,
+            eval_prefix=self._eval_prefix,
+            retry_context_destroyed=self._retry_context_destroyed,
+            log=self._log,
+        )
 
     # ── Cookies & storage state ─────────────────────────────────
 
-    def do_get_cookies(
+    async def do_get_cookies(
         self, task_id: str, urls: list[str] | None = None
     ) -> dict[str, Any]:
         try:
             session = self.require_session(task_id)
             context: Any = session["context"]
-            raw = context.cookies(urls or [])
+            raw = await context.cookies(urls or [])
             # Normalise to our Cookie shape
             cookies = [
                 {
@@ -1618,20 +1289,20 @@ class PlaywrightBridge:
         except Exception as exc:
             return {"success": False, "cookies": [], "error": str(exc)}
 
-    def do_add_cookies(
+    async def do_add_cookies(
         self, task_id: str, cookies: list[dict[str, Any]]
     ) -> dict[str, Any]:
         try:
             session = self.require_session(task_id)
             context: Any = session["context"]
-            context.add_cookies(cookies)
+            await context.add_cookies(cookies)
             return {"success": True}
         except SessionNotFoundError:
             raise
         except Exception as exc:
             return {"success": False, "error": str(exc)}
 
-    def do_clear_cookies(
+    async def do_clear_cookies(
         self,
         task_id: str,
         name: str | None = None,
@@ -1649,18 +1320,18 @@ class PlaywrightBridge:
                 kwargs["domain"] = domain
             if path is not None:
                 kwargs["path"] = path
-            context.clear_cookies(**kwargs)
+            await context.clear_cookies(**kwargs)
             return {"success": True}
         except SessionNotFoundError:
             raise
         except Exception as exc:
             return {"success": False, "error": str(exc)}
 
-    def do_get_storage_state(self, task_id: str) -> dict[str, Any]:
+    async def do_get_storage_state(self, task_id: str) -> dict[str, Any]:
         try:
             session = self.require_session(task_id)
             context: Any = session["context"]
-            state: dict[str, Any] = context.storage_state()
+            state: dict[str, Any] = await context.storage_state()
             return {
                 "success": True,
                 "cookies": state.get("cookies", []),
@@ -1676,252 +1347,13 @@ class PlaywrightBridge:
                 "error": str(exc),
             }
 
-    # ── Command handlers ────────────────────────────────────────
-    #
-    # One ``_h_*`` method per JSON-RPC method.  Each extracts params and
-    # calls the matching ``do_*`` method.  ``_DISPATCH`` (class attribute,
-    # built at the bottom of the class body) maps method name → handler.
-
-    def _h_ping(self, params: dict[str, Any], cmd_id: Any) -> dict[str, Any]:
-        return make_success_response(cmd_id, "pong")
-
-    def _h_init(self, params: dict[str, Any], cmd_id: Any) -> dict[str, Any]:
-        # Forward plugin config from the TypeScript adapter.  Sent exactly
-        # once after the ping handshake, before any other RPC.
-        self._plugin_config = params.get("config") or {}
-        return make_success_response(cmd_id, {"ok": True})
-
-    def _h_shutdown(self, params: dict[str, Any], cmd_id: Any) -> dict[str, Any]:
-        self._running = False
-        return make_success_response(cmd_id, "shutting_down")
-
-    def _h_navigate(self, params: dict[str, Any], cmd_id: Any) -> dict[str, Any]:
-        url = self._require_param(params, "url", str)
-        task_id = self._require_param(params, "taskId", str)
-        timeout_ms = params.get("timeoutMs", DEFAULT_NAVIGATION_TIMEOUT_MS)
-        result = self.do_navigate(
-            task_id,
-            url,
-            timeout_ms,
-            storageState=params.get("storageState"),
-        )
-        return make_success_response(cmd_id, result)
-
-    def _h_snapshot(self, params: dict[str, Any], cmd_id: Any) -> dict[str, Any]:
-        task_id = self._require_param(params, "taskId", str)
-        return make_success_response(cmd_id, self.do_snapshot(task_id))
-
-    def _h_click(self, params: dict[str, Any], cmd_id: Any) -> dict[str, Any]:
-        task_id = self._require_param(params, "taskId", str)
-        ref = self._require_param(params, "ref", str)
-        return make_success_response(cmd_id, self.do_click(task_id, ref))
-
-    def _h_type(self, params: dict[str, Any], cmd_id: Any) -> dict[str, Any]:
-        task_id = self._require_param(params, "taskId", str)
-        ref = self._require_param(params, "ref", str)
-        text = self._require_param(params, "text", str)
-        return make_success_response(cmd_id, self.do_type(task_id, ref, text))
-
-    def _h_scroll(self, params: dict[str, Any], cmd_id: Any) -> dict[str, Any]:
-        task_id = self._require_param(params, "taskId", str)
-        direction = self._require_param(params, "direction", str)
-        if direction not in ("up", "down"):
-            return make_error_response(
-                cmd_id,
-                INVALID_PARAMS,
-                'direction must be "up" or "down"',
-            )
-        return make_success_response(cmd_id, self.do_scroll(task_id, direction))
-
-    def _h_go_back(self, params: dict[str, Any], cmd_id: Any) -> dict[str, Any]:
-        task_id = self._require_param(params, "taskId", str)
-        return make_success_response(cmd_id, self.do_go_back(task_id))
-
-    def _h_press(self, params: dict[str, Any], cmd_id: Any) -> dict[str, Any]:
-        task_id = self._require_param(params, "taskId", str)
-        key = self._require_param(params, "key", str)
-        return make_success_response(cmd_id, self.do_press(task_id, key))
-
-    def _h_screenshot(self, params: dict[str, Any], cmd_id: Any) -> dict[str, Any]:
-        task_id = self._require_param(params, "taskId", str)
-        full_page = params.get("fullPage", False)
-        return make_success_response(cmd_id, self.do_screenshot(task_id, full_page))
-
-    def _h_get_console_messages(
-        self, params: dict[str, Any], cmd_id: Any
-    ) -> dict[str, Any]:
-        task_id = self._require_param(params, "taskId", str)
-        return make_success_response(cmd_id, self.do_get_console_messages(task_id))
-
-    def _h_clear_console(self, params: dict[str, Any], cmd_id: Any) -> dict[str, Any]:
-        task_id = self._require_param(params, "taskId", str)
-        return make_success_response(cmd_id, self.do_clear_console(task_id))
-
-    def _h_evaluate(self, params: dict[str, Any], cmd_id: Any) -> dict[str, Any]:
-        task_id = self._require_param(params, "taskId", str)
-        expression = self._require_param(params, "expression", str)
-        read_only = bool(params.get("readOnly", False))
-        result = self.do_evaluate(task_id, expression, read_only=read_only)
-        return make_success_response(cmd_id, result)
-
-    def _h_get_cookies(self, params: dict[str, Any], cmd_id: Any) -> dict[str, Any]:
-        task_id = self._require_param(params, "taskId", str)
-        return make_success_response(
-            cmd_id, self.do_get_cookies(task_id, params.get("urls"))
-        )
-
-    def _h_add_cookies(self, params: dict[str, Any], cmd_id: Any) -> dict[str, Any]:
-        task_id = self._require_param(params, "taskId", str)
-        cookies = self._require_param(params, "cookies", list)
-        return make_success_response(cmd_id, self.do_add_cookies(task_id, cookies))
-
-    def _h_clear_cookies(self, params: dict[str, Any], cmd_id: Any) -> dict[str, Any]:
-        task_id = self._require_param(params, "taskId", str)
-        # No required params beyond taskId — empty call clears ALL cookies
-        result = self.do_clear_cookies(
-            task_id, params.get("name"), params.get("domain"), params.get("path")
-        )
-        return make_success_response(cmd_id, result)
-
-    def _h_get_storage_state(
-        self, params: dict[str, Any], cmd_id: Any
-    ) -> dict[str, Any]:
-        task_id = self._require_param(params, "taskId", str)
-        return make_success_response(cmd_id, self.do_get_storage_state(task_id))
-
-    def _h_cleanup(self, params: dict[str, Any], cmd_id: Any) -> dict[str, Any]:
-        task_id = self._require_param(params, "taskId", str)
-        return make_success_response(cmd_id, self.do_cleanup(task_id))
-
-    def _h_describe_quirks(self, params: dict[str, Any], cmd_id: Any) -> dict[str, Any]:
-        # Return the bridge's declared quirks flags (see ``_QUIRK_FLAGS``).
-        return make_success_response(
-            cmd_id,
-            {
-                name[1:]: getattr(self, name, default)
-                for name, default in self._QUIRK_FLAGS
-            },
-        )
-
-    #: JSON-RPC method name → handler.  Built after the handlers are
-    #: defined so the names are in scope.  ``handle_command`` looks up
-    #: here and calls ``handler(self, params, cmd_id)``.
-    _DISPATCH = {
-        "ping": _h_ping,
-        "browser.init": _h_init,
-        "shutdown": _h_shutdown,
-        "browser.navigate": _h_navigate,
-        "browser.snapshot": _h_snapshot,
-        "browser.click": _h_click,
-        "browser.type": _h_type,
-        "browser.scroll": _h_scroll,
-        "browser.goBack": _h_go_back,
-        "browser.press": _h_press,
-        "browser.screenshot": _h_screenshot,
-        "browser.getConsoleMessages": _h_get_console_messages,
-        "browser.clearConsole": _h_clear_console,
-        "browser.evaluate": _h_evaluate,
-        "browser.getCookies": _h_get_cookies,
-        "browser.addCookies": _h_add_cookies,
-        "browser.clearCookies": _h_clear_cookies,
-        "browser.getStorageState": _h_get_storage_state,
-        "browser.cleanup": _h_cleanup,
-        "browser.describeQuirks": _h_describe_quirks,
-    }
-
-    # ── Command routing ─────────────────────────────────────────
-
-    def handle_command(
-        self, method: str, params: dict[str, Any], cmd_id: Any
-    ) -> dict[str, Any]:
-        """Route a JSON-RPC method to the appropriate operation handler.
-
-        Returns a JSON-RPC response dict (either result or error).
-        """
-        try:
-            handler = self._DISPATCH.get(method)
-            if handler is None:
-                return make_error_response(
-                    cmd_id, METHOD_NOT_FOUND, f"Method not found: {method}"
-                )
-            return handler(self, params, cmd_id)
-
-        except SessionNotFoundError as exc:
-            return make_error_response(cmd_id, SESSION_ERROR, str(exc))
-        except NotImplementedError as exc:
-            return make_application_error(cmd_id, str(exc))
-        except Exception as exc:
-            tb = "".join(traceback.format_exception(type(exc), exc, exc.__traceback__))
-            return make_application_error(cmd_id, str(exc), traceback_str=tb)
-
-    # ── Main loop ─────────────────────────────────────────────
-
-    def run(self) -> None:
-        """Start the main JSON-RPC command loop.
-
-        Reads requests from stdin, dispatches them, and writes responses
-        to stdout.  Runs until EOF or a ``shutdown`` command.
-        """
-        self._running = True
-        while self._running:
-            try:
-                request = read_request()
-                if request is None:
-                    break  # EOF
-
-                cmd_id = request.get("id")
-                method = request.get("method", "")
-                params = request.get("params", {})
-
-                if not isinstance(params, dict):
-                    write_response(
-                        make_error_response(
-                            cmd_id,
-                            INVALID_PARAMS,
-                            '"params" must be a JSON object',
-                        )
-                    )
-                    continue
-
-                response = self.handle_command(method, params, cmd_id)
-                write_response(response)
-
-            except InvalidRequestError:
-                # Valid JSON but not a valid JSON-RPC Request object
-                write_response(make_invalid_request(None))
-            except ValueError:
-                # JSON parse error
-                write_response(make_parse_error(None))
-            except EOFError:
-                break
-            except KeyboardInterrupt:
-                break
-            except Exception as exc:
-                tb = "".join(
-                    traceback.format_exception(type(exc), exc, exc.__traceback__)
-                )
-                write_response(make_application_error(None, str(exc), traceback_str=tb))
-
-    # ── Internal helpers ──────────────────────────────────────
-
-    @staticmethod
-    def _require_param(
-        params: dict[str, Any],
-        key: str,
-        expected_type: type,
-    ) -> Any:
-        """Require a param to exist and be of the expected type.
-
-        Raises ``InvalidParamsError`` if the param is missing or has the
-        wrong type.  The caller's ``except Exception`` clause turns this
-        into a JSON-RPC application-error response.
-        """
-        if key not in params:
-            raise InvalidParamsError(f'Missing required parameter: "{key}"')
-        value = params[key]
-        if not isinstance(value, expected_type):
-            raise InvalidParamsError(
-                f'Parameter "{key}" must be of type {expected_type.__name__}, '
-                f"got {type(value).__name__}"
-            )
-        return value
+    async def _close_all_for_shutdown(self) -> None:
+        for task_id in list(self.sessions.keys()):
+            session = self.sessions.pop(task_id, None)
+            self.element_caches.pop(task_id, None)
+            if session is not None:
+                try:
+                    await self._close_session_resources(task_id, session)
+                except Exception as exc:
+                    self._log("shutdown", resource="session", error=str(exc))
+        await self._lifecycle.shutdown_browser()

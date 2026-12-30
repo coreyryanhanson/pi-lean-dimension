@@ -29,7 +29,7 @@ interface MockFetchOpts {
 	/** If set, delay responding by this many ms (for timeout tests). */
 	delayMs?: number;
 	/**
-	 * If true, never respond unless aborted (for pre-aborted signal test).
+	 * If true, never respond unless aborted (for mid-request abort tests).
 	 * Only meaningful when delayMs is not set.
 	 */
 	abortOnly?: boolean;
@@ -118,13 +118,6 @@ function mockFetch(opts: MockFetchOpts): void {
 					respond();
 				}
 			}),
-	);
-}
-
-/** Mock that rejects every fetch with AbortError (for pre-aborted signal path). */
-function mockFetchAlwaysAbort(): void {
-	vi.spyOn(global, "fetch").mockRejectedValue(
-		new DOMException("The operation was aborted", "AbortError"),
 	);
 }
 
@@ -344,10 +337,10 @@ describe("webFetch — content capping", () => {
 // ─── Abort Signal ────────────────────────────────────────────
 
 describe("webFetch — abort signal", () => {
-	it("returns timeout when fetch rejects with AbortError", async () => {
-		// Mock rejects every fetch with AbortError (simulates pre-aborted signal
-		// propagating through performFetch's internal controller).
-		mockFetchAlwaysAbort();
+	it("returns timeout when the caller signal is already aborted", async () => {
+		// The mock rejects only when the fetch signal is aborted, so this fails
+		// unless performFetch propagates the pre-aborted caller signal.
+		mockFetch({ body: "<p>should not load</p>" });
 
 		const controller = new AbortController();
 		controller.abort();

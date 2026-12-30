@@ -26,9 +26,11 @@ import { mkdirSync, writeFileSync, rmSync, existsSync } from "node:fs";
 import { join } from "node:path";
 import { pluginRegistry } from "../core/plugin-registry.js";
 import { sessionManager } from "../core/shared/session-manager.js";
+import { contextKeyFor } from "../core/shared/context-key.js";
 import {
 	saveStorageState,
 	deleteStorageState,
+	loadStorageState,
 	profileDir,
 	ensureProfileDir,
 } from "../core/shared/storage-state.js";
@@ -68,7 +70,10 @@ const TEST_PI_SESSION_ID = "test-session-001";
 // mocked settings default is never read.
 vi.mock("../core/plugin-config.js", () => ({
 	loadFullConfig: () => ({
-		browser: { defaultProfile: "none" },
+		browser: {
+			defaultProfile: "none",
+			maxStorageStateSize: 10 * 1024 * 1024,
+		},
 		plugins: { plugins: [], errors: [] },
 	}),
 }));
@@ -106,6 +111,29 @@ describe("Router session / profile dispatch", () => {
 
 	// ─── Backend errorKind passthrough ────────────────────────────
 
+	describe("normalizes plugin throws", () => {
+		it("disposes a fresh navigate record when plugin.navigate throws", async () => {
+			mock.shouldThrow.add("navigate");
+
+			const result = await router.navigate("https://example.com");
+
+			expect(result.success).toBe(false);
+			expect(result.error).toBe("navigate failed");
+			expect(sessionManager.getActiveSession("default")).toBeUndefined();
+			expect(mock.calls.get("cleanup")).toBeDefined();
+		});
+
+		it("returns navigation failure when resume snapshot throws", async () => {
+			await router.navigate("https://example.com");
+			mock.shouldThrow.add("snapshot");
+
+			const result = await router.navigate(undefined);
+
+			expect(result.success).toBe(false);
+			expect(result.error).toBe("snapshot failed");
+		});
+	});
+
 	describe("backend errorKind passthrough", () => {
 		it("forwards errorKind=not-installed from the plugin failure to the NavResult", async () => {
 			mock.navResult = {
@@ -140,7 +168,7 @@ describe("Router session / profile dispatch", () => {
 				expect(result.profileMode).toBe("none");
 				expect(result.profileName).toBeUndefined();
 
-				const session = sessionManager.getSession("default");
+				const session = sessionManager.getActiveSession("default");
 				expect(session).toBeDefined();
 				expect(session?.persistState).toBe(false);
 				expect(session?.profileName).toBeUndefined();
@@ -158,7 +186,9 @@ describe("Router session / profile dispatch", () => {
 						piSessionId: start === "session" ? TEST_PI_SESSION_ID : undefined,
 					},
 				});
-				expect(sessionManager.getSession("default")?.persistState).toBe(true);
+				expect(sessionManager.getActiveSession("default")?.persistState).toBe(
+					true,
+				);
 				mock.calls.delete("navigate");
 
 				const result = await router.navigate("https://example.com/other", {
@@ -173,7 +203,7 @@ describe("Router session / profile dispatch", () => {
 				// state save under the old profile) before the session is flipped.
 				expect(mock.calls.get("cleanup")?.length).toBe(1);
 
-				const session = sessionManager.getSession("default");
+				const session = sessionManager.getActiveSession("default");
 				expect(session?.persistState).toBe(false);
 				expect(session?.profileName).toBeUndefined();
 			},
@@ -193,20 +223,9 @@ describe("Router session / profile dispatch", () => {
 			expect(result.profileName).toContain(TEST_PI_SESSION_ID);
 			expect(result.profileMode).toBe("session");
 
-			const session = sessionManager.getSession("default");
+			const session = sessionManager.getActiveSession("default");
 			expect(session?.persistState).toBe(true);
 			expect(session?.profileName).toContain("_session-");
-		});
-
-		it("stores profileName in lastNav for auto-recovery", async () => {
-			await router.navigate("https://example.com", {
-				tiers: { explicit: "session", piSessionId: TEST_PI_SESSION_ID },
-			});
-
-			// Remove session to simulate crash
-			const nav = sessionManager.getLastNav("default");
-			expect(nav).toBeDefined();
-			expect(nav?.profileName).toContain("_session-");
 		});
 
 		it('without piSessionId, profile="session" falls back to "none"', async () => {
@@ -222,7 +241,7 @@ describe("Router session / profile dispatch", () => {
 				expect(result.profileName).toBeUndefined();
 				expect(warnSpy).toHaveBeenCalled();
 
-				const session = sessionManager.getSession("default");
+				const session = sessionManager.getActiveSession("default");
 				expect(session?.persistState).toBe(false);
 			} finally {
 				warnSpy.mockRestore();
@@ -241,18 +260,9 @@ describe("Router session / profile dispatch", () => {
 			expect(result.success).toBe(true);
 			expect(result.profileName).toBe("work");
 
-			const session = sessionManager.getSession("default");
+			const session = sessionManager.getActiveSession("default");
 			expect(session?.persistState).toBe(true);
 			expect(session?.profileName).toBe("work");
-		});
-
-		it("stores profileName in lastNav", async () => {
-			await router.navigate("https://example.com", {
-				tiers: { explicit: "shopping" },
-			});
-
-			const nav = sessionManager.getLastNav("default");
-			expect(nav?.profileName).toBe("shopping");
 		});
 
 		it("triggers cleanup if switching from a different profile", async () => {
@@ -267,7 +277,8 @@ describe("Router session / profile dispatch", () => {
 			let sawProfileAtCleanup: string | null | undefined;
 			const realCleanup = mock.cleanup.bind(mock);
 			vi.spyOn(mock, "cleanup").mockImplementation(async (tid) => {
-				sawProfileAtCleanup = sessionManager.getSession(tid)?.profileName;
+				sawProfileAtCleanup =
+					sessionManager.getSessionByContextKey(tid)?.profileName;
 				return realCleanup(tid);
 			});
 
@@ -281,44 +292,62 @@ describe("Router session / profile dispatch", () => {
 			expect(mock.calls.get("cleanup")?.length).toBe(1);
 			expect(sawProfileAtCleanup).toBe("work");
 
-			// Navigate was called again (new context), tagged with the new profile
+			// Navigate was called again for a fresh context; profile ownership
+			// lives on the session record, not in plugin options.
 			const navArgs = mock.calls.get("navigate")?.[0] as unknown[];
-			expect(navArgs[3]).toMatchObject({ profile: "shopping" });
-			const session = sessionManager.getSession("default");
+			expect(navArgs[3]).not.toHaveProperty("profile");
+			const session = sessionManager.getActiveSession("default");
 			expect(session?.profileName).toBe("shopping");
 		});
 
-		// The old backend owns the context, so cleanup — and its state save —
-		// must go to the old plugin, not the newly resolved one. With the
-		// profile unchanged, only the pluginName check triggers retirement.
-		it.each([
-			{ label: "a profile switch", nextProfile: "shopping" },
-			{ label: "the SAME profile", nextProfile: "work" },
-		])(
-			"triggers cleanup on the PRIOR plugin when switching backends with $label",
-			async ({ nextProfile }) => {
-				const other = new MockPlugin("other");
-				pluginRegistry.register(other, makeConfig({ name: "other" }));
+		it("closes the prior backend on a profile switch", async () => {
+			const other = new MockPlugin("other");
+			pluginRegistry.register(other, makeConfig({ name: "other" }));
 
-				await router.navigate("https://example.com", {
-					strategy: "mock",
-					tiers: { explicit: "work" },
-				});
-				mock.calls.delete("cleanup");
-				other.calls.delete("cleanup");
+			await router.navigate("https://example.com", {
+				strategy: "mock",
+				tiers: { explicit: "work" },
+			});
+			mock.calls.delete("cleanup");
+			other.calls.delete("cleanup");
 
-				await router.navigate("https://example.com", {
-					strategy: "other",
-					tiers: { explicit: nextProfile },
-				});
+			await router.navigate("https://example.com", {
+				strategy: "other",
+				tiers: { explicit: "shopping" },
+			});
 
-				expect(mock.calls.get("cleanup")?.length).toBe(1);
-				expect(other.calls.get("cleanup")).toBeUndefined();
-				const session = sessionManager.getSession("default");
-				expect(session?.pluginName).toBe("other");
-				expect(session?.profileName).toBe(nextProfile);
-			},
-		);
+			expect(mock.calls.get("cleanup")?.length).toBe(1);
+			expect(other.calls.get("cleanup")).toBeUndefined();
+			const session = sessionManager.getActiveSession("default");
+			expect(session?.pluginName).toBe("other");
+			expect(session?.profileName).toBe("shopping");
+		});
+
+		it("parks the prior backend when switching backends on the same profile", async () => {
+			const other = new MockPlugin("other");
+			pluginRegistry.register(other, makeConfig({ name: "other" }));
+
+			await router.navigate("https://example.com", {
+				strategy: "mock",
+				tiers: { explicit: "work" },
+			});
+			mock.calls.delete("cleanup");
+
+			await router.navigate("https://example.com", {
+				strategy: "other",
+				tiers: { explicit: "work" },
+			});
+
+			expect(mock.calls.get("cleanup")).toBeUndefined();
+			expect(
+				sessionManager
+					.getSessionsForConversation("default")
+					.filter((s) => !s.crashed),
+			).toHaveLength(2);
+			const session = sessionManager.getActiveSession("default");
+			expect(session?.pluginName).toBe("other");
+			expect(session?.profileName).toBe("work");
+		});
 	});
 
 	// ─── Invalid profile names ──────────────────────────────────
@@ -492,7 +521,7 @@ describe("Router profile-tier routing", () => {
 		expect(result.profileName).toContain("_session-");
 		expect(result.profileMode).toBe("session");
 
-		const session = sessionManager.getSession("default");
+		const session = sessionManager.getActiveSession("default");
 		expect(session?.profileName).toContain("_session-");
 		expect(session?.persistState).toBe(true);
 	});
@@ -507,7 +536,7 @@ describe("Router profile-tier routing", () => {
 		expect(result.profileMode).toBe("none");
 		expect(result.profileName).toBeUndefined();
 
-		const session = sessionManager.getSession("custom-task");
+		const session = sessionManager.getActiveSession("custom-task");
 		expect(session?.persistState).toBe(false);
 	});
 
@@ -520,7 +549,7 @@ describe("Router profile-tier routing", () => {
 		expect(result.profileName).toBe("shopping");
 		expect(result.profileMode).toBe("named");
 
-		const session = sessionManager.getSession("default");
+		const session = sessionManager.getActiveSession("default");
 		expect(session?.profileName).toBe("shopping");
 		expect(session?.persistState).toBe(true);
 	});
@@ -552,7 +581,6 @@ describe("profile storage state load from disk", () => {
 	const SAVED_PROFILE = uniqueName("test-persistence-saved");
 	const FRESH_PROFILE = uniqueName("test-persistence-fresh");
 	const CORRUPT_PROFILE = uniqueName("test-persistence-corrupt");
-	const LASTNAV_PROFILE = uniqueName("test-persistence-lastnav");
 
 	const TEST_STATE = {
 		cookies: [
@@ -577,8 +605,6 @@ describe("profile storage state load from disk", () => {
 		mkdirSync(profileDir(FRESH_PROFILE), { recursive: true });
 		// Write known state for SAVED_PROFILE
 		saveStorageState(SAVED_PROFILE, TEST_STATE);
-		// Write known state for LASTNAV_PROFILE
-		saveStorageState(LASTNAV_PROFILE, TEST_STATE);
 		// Write corrupt JSON for CORRUPT_PROFILE
 		try {
 			const dir = profileDir(CORRUPT_PROFILE);
@@ -593,7 +619,6 @@ describe("profile storage state load from disk", () => {
 		deleteStorageState(SAVED_PROFILE);
 		deleteStorageState(FRESH_PROFILE);
 		deleteStorageState(CORRUPT_PROFILE);
-		deleteStorageState(LASTNAV_PROFILE);
 	});
 
 	let mock: MockPlugin;
@@ -638,62 +663,97 @@ describe("profile storage state load from disk", () => {
 		expect(options.storageState).toBeUndefined();
 	});
 
-	it("passes storageState when restoring from lastNav with profileName", async () => {
-		// Set up lastNav with a named profile (simulating a prior navigation)
-		sessionManager.setLastNav(
-			"default",
-			"https://example.com",
-			"Mock",
-			"mock",
-			LASTNAV_PROFILE,
-		);
-
-		// Call snapshot → requireInteractiveSession should auto-create from lastNav
-		const result = await router.snapshot("default");
-		expect(result.success).toBe(true);
-
-		// Should have navigated with storageState from LASTNAV_PROFILE
-		const options = navOptions(mock);
-		expect(options.storageState).toBeDefined();
-		const state = options.storageState as { cookies: Array<{ name: string }> };
-		expect(state.cookies).toHaveLength(1);
-		expect(state.cookies[0]!.name).toBe("consent");
-	});
-
-	it("does not pass storageState when lastNav has no profileName", async () => {
-		sessionManager.setLastNav("default", "https://example.com", "Mock", "mock");
-
-		const result = await router.snapshot("default");
-		expect(result.success).toBe(true);
-
-		const options = navOptions(mock);
-		expect(options.storageState).toBeUndefined();
-	});
-
-	it("failed auto-recovery suppresses the auto-save", async () => {
-		sessionManager.setLastNav(
-			"default",
-			"https://example.com",
-			"Mock",
-			"mock",
-			LASTNAV_PROFILE,
-		);
+	it("failed navigate suppresses the auto-save", async () => {
 		mock.navResult = { success: false, error: "boom" };
+		const exportSpy = vi.spyOn(mock, "exportStorageState");
 
-		// A failed recovery nav never validated, so cleanup must run with the
-		// auto-save already suppressed — same policy as the fresh-navigate
-		// failure paths.
-		let persistAtCleanup: boolean | undefined;
-		const realCleanup = mock.cleanup.bind(mock);
-		vi.spyOn(mock, "cleanup").mockImplementation(async (tid) => {
-			persistAtCleanup = sessionManager.getSession(tid)?.persistState;
-			return realCleanup(tid);
+		const result = await router.navigate("https://example.com", {
+			tiers: { explicit: SAVED_PROFILE },
 		});
-
-		const result = await router.snapshot("default");
 		expect(result.success).toBe(false);
 		expect(mock.calls.get("cleanup")).toHaveLength(1);
-		expect(persistAtCleanup).toBe(false);
-		expect(sessionManager.getSession("default")).toBeUndefined();
+		expect(exportSpy).not.toHaveBeenCalled();
+		expect(sessionManager.getActiveSession("default")).toBeUndefined();
+	});
+});
+
+// ─── Same-context checkpoint ───────────────────────────────────
+
+describe("same-profile navigation checkpoint", () => {
+	let mock: MockPlugin;
+	let profile: string;
+
+	beforeEach(() => {
+		pluginRegistry.clear();
+		sessionManager.removeAll();
+		mock = new MockPlugin("mock");
+		pluginRegistry.register(mock, makeConfig({ name: "mock" }));
+		profile = uniqueName("checkpoint");
+		mkdirSync(profileDir(profile), { recursive: true });
+	});
+
+	afterEach(async () => {
+		await sessionManager.removeAll();
+		pluginRegistry.clear();
+		deleteStorageState(profile);
+		rmSync(profileDir(profile), { recursive: true, force: true });
+	});
+
+	it("exports live state before navigating the same profile", async () => {
+		await router.navigate("https://example.com", {
+			tiers: { explicit: profile },
+		});
+		mock.storageStateResult = {
+			cookies: [
+				{
+					name: "session",
+					value: "live",
+					domain: ".example.com",
+					path: "/",
+					expires: Date.now() / 1000 + 3600,
+					httpOnly: false,
+					secure: false,
+					sameSite: "Lax",
+				},
+			],
+			origins: [],
+		};
+
+		const events: string[] = [];
+		const realExport = mock.exportStorageState.bind(mock);
+		vi.spyOn(mock, "exportStorageState").mockImplementation(async (id) => {
+			events.push("export");
+			return realExport(id);
+		});
+		const realNavigate = mock.navigate.bind(mock);
+		vi.spyOn(mock, "navigate").mockImplementation(async (...args) => {
+			events.push("navigate");
+			return realNavigate(...args);
+		});
+
+		const result = await router.navigate("https://example.com/second", {
+			tiers: { explicit: profile },
+		});
+
+		expect(result.success).toBe(true);
+		expect(events).toEqual(["export", "navigate"]);
+		const saved = loadStorageState(profile);
+		expect(saved?.cookies[0]?.name).toBe("session");
+	});
+
+	it("does not checkpoint when the target context is not live", async () => {
+		const contextKey = contextKeyFor("default", "mock");
+		await router.navigate("https://example.com", {
+			tiers: { explicit: profile },
+		});
+		mock.liveTaskIds.delete(contextKey);
+		mock.calls.delete("exportStorageState");
+
+		const result = await router.navigate("https://example.com/second", {
+			tiers: { explicit: profile },
+		});
+
+		expect(result.success).toBe(true);
+		expect(mock.calls.get("exportStorageState")).toBeUndefined();
 	});
 });

@@ -88,6 +88,7 @@ import { cookieKey } from "../core/shared/cookie.js";
 import { pluginRegistry } from "../core/plugin-registry.js";
 import { sessionManager } from "../core/shared/session-manager.js";
 import { MockPlugin, makeConfig } from "./helpers/mock-plugin.js";
+import { seedSession } from "./helpers/session-fixtures.js";
 import type { ResultBase } from "../core/plugin-api.js";
 import {
 	addLiveSession,
@@ -96,6 +97,7 @@ import {
 	jarCookie,
 	lastNotify,
 	ownTid,
+	ownContextKey,
 	readState,
 	savedCookie,
 	saveCookie,
@@ -203,28 +205,19 @@ function describeTargetPolicy(
 		}
 	});
 
-	it("default configuration with a live session the agent opened on a named profile: the session target takes the disk path under the 📋 session label", async () => {
-		// Settings default "session" → target _session-test-session-id; the
-		// agent's explicit-profile session never overrides it.
-		const live = addLiveSession(uniqueName("shopping"));
-		const sessionProfile = "_session-test-session-id";
-		saveCookie(sessionProfile, "session-sid");
+	it("default configuration with a live session opened on a named profile: the record baseline beats the settings default", async () => {
+		const profile = uniqueName("shopping");
+		const live = addLiveSession(profile);
 		const ctx = mockCtx();
 		await runCookiesSubcommand(kw, ctx, undefined);
-		expect(live.calls.get(untouched)).toBeUndefined();
+		expect(live.calls.get(untouched)).toHaveLength(1);
 		const msg = lastNotify(ctx);
-		expect(msg).toContain("cookies for profile '📋 session'");
-		if (sub === "list") {
-			expect(msg).toContain("session-sid");
-		} else {
-			expect(msg).toContain("1 saved cookie(s) removed from disk");
-			expect(readState(sessionProfile).cookies).toHaveLength(0);
-		}
+		expect(msg).toContain(profile);
 	});
 
 	it("a none target with no live session refuses, naming none and the remedy", async () => {
 		addLiveSession(undefined); // none-mode record, but crashed → not live
-		sessionManager.getSession("browser-1")!.crashed = true;
+		sessionManager.getActiveSession("browser-1")!.crashed = true;
 		const ctx = mockCtx();
 		await runCookiesSubcommand(kw, ctx, "none");
 		const msg = lastNotify(ctx);
@@ -386,11 +379,11 @@ describe("/web cookies import", () => {
 		expect(lastNotify(ctx)).toContain("'none' (no persistence)");
 	});
 
-	it("a live session's profile never overrides the target — import persists to the conversation default and leaves the mismatched session untouched", async () => {
+	it("conversation default overrides a mismatched live session's profile — import persists to the selected target and leaves the session untouched", async () => {
 		const p = writeFixture(`${nsLine("example.com", "sid", "v1")}\n`);
 		const shopping = uniqueName("shopping");
-		// browser-1 = taskId(ctx) for "test-session-id"; no piSessionId recorded
-		// (lastNav-restored sessions are created without one) but profileName set.
+		// browser-1 = taskId(ctx) for "test-session-id"; profileName is set on
+		// the live fixture record.
 		const live = addLiveSession(shopping);
 		const target = uniqueName("work");
 		const ctx = mockCtx();
@@ -1021,7 +1014,7 @@ describe("/web cookies list", () => {
 		const profile = uniqueName("work");
 		saveCookie(profile);
 		addLiveSession(profile);
-		sessionManager.getSession("browser-1")!.crashed = true;
+		sessionManager.getActiveSession("browser-1")!.crashed = true;
 		const ctx = mockCtx();
 		await runCookiesSubcommand("list", ctx, profile);
 		const msg = lastNotify(ctx);
@@ -1088,7 +1081,7 @@ describe("/web cookies list", () => {
 		const liveFalse = new MockPlugin("mock-false");
 		pluginRegistry.register(liveFalse, makeConfig({ name: "mock-false" }));
 		withProbe(liveFalse, false);
-		const dead = sessionManager.createSession("browser-1", "mock-false");
+		const dead = seedSession("browser-1", "mock-false");
 		dead.currentUrl = "https://example.com/";
 		dead.profileName = profile;
 		const ctx2 = mockCtx();
@@ -1471,7 +1464,9 @@ describe("/web cookies clear", () => {
 		const ctx = mockCtx();
 		await runCookiesSubcommand("clear --confirm", ctx, profile);
 		const msg = lastNotify(ctx);
-		expect(live.calls.get("clearCookies")).toEqual([[ownTid(), undefined]]);
+		expect(live.calls.get("clearCookies")).toEqual([
+			[ownContextKey(), undefined],
+		]);
 		expect(msg).toContain(`Cleared cookies for profile '${profile}'`);
 		expect(msg).toContain("Live jar cleared.");
 		// The replacement write emptied the saved cookie set...
@@ -1587,7 +1582,7 @@ describe("/web cookies clear", () => {
 		addLiveSession(profile); // own session, live path
 		// A record whose plugin name resolves to nothing — the gate's
 		// `unreachable` outcome.
-		const ghost = sessionManager.createSession("browser-ghost", "ghost-plugin");
+		const ghost = seedSession("browser-ghost", "ghost-plugin");
 		ghost.currentUrl = "https://example.com/";
 		ghost.profileName = profile;
 		saveCookie(profile, "disk-sid");
@@ -1842,7 +1837,7 @@ describe("/web cookies remove", () => {
 		const ctx = mockCtx();
 		await runCookiesSubcommand("remove mock --confirm", ctx, "none");
 		expect(live.calls.get("clearCookies")).toEqual([
-			[ownTid(), { name: "mock", domain: ".example.com", path: "/" }],
+			[ownContextKey(), { name: "mock", domain: ".example.com", path: "/" }],
 		]);
 		const msg = lastNotify(ctx);
 		expect(msg).toContain("Removed 1 cookie(s) from the live session's jar");
@@ -1858,9 +1853,9 @@ describe("/web cookies remove", () => {
 		]);
 		await pending;
 		expect(live.calls.get("clearCookies")).toEqual([
-			[ownTid(), { name: "mock", domain: ".example.com", path: "/" }],
+			[ownContextKey(), { name: "mock", domain: ".example.com", path: "/" }],
 			// The picker form fans out over the same exact triple.
-			[ownTid(), { name: "mock", domain: ".example.com", path: "/" }],
+			[ownContextKey(), { name: "mock", domain: ".example.com", path: "/" }],
 		]);
 		const pickMsg = lastNotify(pickCtx);
 		expect(pickMsg).toContain(
@@ -1914,7 +1909,7 @@ describe("/web cookies remove", () => {
 		// The fan-out call is the exact triple, never a whole-jar or
 		// name-only clear.
 		expect(live.calls.get("clearCookies")).toEqual([
-			[ownTid(), { name: "sid", domain: ".example.com", path: "/" }],
+			[ownContextKey(), { name: "sid", domain: ".example.com", path: "/" }],
 		]);
 		const msg = lastNotify(ctx);
 		expect(msg).toContain(
@@ -1948,7 +1943,10 @@ describe("/web cookies remove", () => {
 			"Session browser-foreign: removed 1 matched cookie(s).",
 		);
 		expect(foreign.calls.get("clearCookies")).toEqual([
-			["browser-foreign", { name: "sid", domain: "example.com", path: "/" }],
+			[
+				sessionManager.getActiveSession("browser-foreign")!.contextKey,
+				{ name: "sid", domain: "example.com", path: "/" },
+			],
 		]);
 		expect(readState(profile).cookies.map((c) => c.name)).toEqual(["y"]);
 	});
@@ -1964,7 +1962,7 @@ describe("/web cookies remove", () => {
 			// Flip away at the fan-out's enumeration (the second read) —
 			// before any removal call, so the fan-out yields no outcome.
 			if (++getCookiesCalls === 2) {
-				sessionManager.getSession(ownTid())!.profileName =
+				sessionManager.getActiveSession(ownTid())!.profileName =
 					uniqueName("elsewhere");
 			}
 			return result;
@@ -2024,7 +2022,7 @@ describe("/web cookies remove", () => {
 	it("a sweep member whose plugin is unregistered gets the neutral unreachable notice, not a stale-jar warning", async () => {
 		const profile = uniqueName("work");
 		addLiveSession(profile); // own session, live path
-		const ghost = sessionManager.createSession("browser-ghost", "ghost-plugin");
+		const ghost = seedSession("browser-ghost", "ghost-plugin");
 		ghost.currentUrl = "https://example.com/";
 		ghost.profileName = profile;
 		saveCookies(profile, [savedCookie("sid")]);
@@ -2174,11 +2172,14 @@ describe("/web cookies forget", () => {
 		// Own jar: the two dot-variant matches, each with its own domain
 		// string; the subdomain cookie is never touched.
 		expect(live.calls.get("clearCookies")).toEqual([
-			[ownTid(), { name: "a", domain: "example.com", path: "/" }],
-			[ownTid(), { name: "b", domain: ".example.com", path: "/" }],
+			[ownContextKey(), { name: "a", domain: "example.com", path: "/" }],
+			[ownContextKey(), { name: "b", domain: ".example.com", path: "/" }],
 		]);
 		expect(foreign.calls.get("clearCookies")).toEqual([
-			["browser-foreign", { name: "f", domain: ".example.com", path: "/" }],
+			[
+				sessionManager.getActiveSession("browser-foreign")!.contextKey,
+				{ name: "f", domain: ".example.com", path: "/" },
+			],
 		]);
 		const msg = lastNotify(ctx);
 		// Headline = own view (2 jar) + other sessions (1 swept).

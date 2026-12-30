@@ -5,25 +5,27 @@ Tests use ``io.StringIO`` to mock stdin/stdout for the I/O functions,
 while the response builder functions are pure and tested directly.
 """
 
+import asyncio
 import io
 import json
+import sys
 
 import pytest
 
+import pi_browser_bridge.transport as transport_mod
 from pi_browser_bridge.transport import (
     APPLICATION_ERROR,
-    INVALID_PARAMS,
     INVALID_REQUEST,
-    METHOD_NOT_FOUND,
     PARSE_ERROR,
-    SESSION_ERROR,
-    TIMEOUT_ERROR,
     make_application_error,
     make_error_response,
     make_invalid_request,
+    make_notification,
     make_parse_error,
     make_success_response,
-    read_request,
+    parse_request_line,
+    redirect_stdout_to_stderr,
+    start_stdin_reader,
     write_response,
 )
 
@@ -84,6 +86,20 @@ class TestMakeInvalidRequest:
         assert "Invalid Request" in resp["error"]["message"]
 
 
+class TestMakeNotification:
+    def test_has_method_and_params_without_id(self) -> None:
+        note = make_notification(
+            "browser.event",
+            {"event": "disconnected", "browserId": "b1"},
+        )
+        assert note == {
+            "jsonrpc": "2.0",
+            "method": "browser.event",
+            "params": {"event": "disconnected", "browserId": "b1"},
+        }
+        assert "id" not in note
+
+
 class TestMakeApplicationError:
     def test_basic(self) -> None:
         resp = make_application_error(1, "app error")
@@ -102,100 +118,38 @@ class TestMakeApplicationError:
 
 
 # ═════════════════════════════════════════════════════════════════════
-#  Error code constants
+#  parse_request_line — structural validation
 # ═════════════════════════════════════════════════════════════════════
 
 
-class TestErrorCodes:
-    def test_standard_codes(self) -> None:
-        assert PARSE_ERROR == -32700
-        assert INVALID_REQUEST == -32600
-        assert METHOD_NOT_FOUND == -32601
-        assert INVALID_PARAMS == -32602
-
-    def test_custom_codes(self) -> None:
-        assert APPLICATION_ERROR == -32000
-        assert TIMEOUT_ERROR == -32001
-        assert SESSION_ERROR == -32002
-
-    def test_no_overlap(self) -> None:
-        standard = {PARSE_ERROR, INVALID_REQUEST, METHOD_NOT_FOUND, INVALID_PARAMS}
-        custom = {APPLICATION_ERROR, TIMEOUT_ERROR, SESSION_ERROR}
-        assert standard.isdisjoint(custom)
-
-
-# ═════════════════════════════════════════════════════════════════════
-#  read_request — I/O via monkeypatched sys.stdin
-# ═════════════════════════════════════════════════════════════════════
-
-
-class TestReadRequest:
-    def test_valid_request(self, monkeypatch: pytest.MonkeyPatch) -> None:
+class TestParseRequestLine:
+    def test_valid_request(self) -> None:
         request = {"jsonrpc": "2.0", "method": "ping", "id": 1}
-        monkeypatch.setattr("sys.stdin", io.StringIO(json.dumps(request) + "\n"))
-        result = read_request()
-        assert result == request
+        assert parse_request_line(json.dumps(request)) == request
 
-    def test_eof_returns_none(self, monkeypatch: pytest.MonkeyPatch) -> None:
-        monkeypatch.setattr("sys.stdin", io.StringIO(""))
-        assert read_request() is None
-
-    def test_empty_line_returns_none(self, monkeypatch: pytest.MonkeyPatch) -> None:
-        monkeypatch.setattr("sys.stdin", io.StringIO("\n"))
-        assert read_request() is None
-
-    def test_multiple_whitespace_lines_skipped(
-        self, monkeypatch: pytest.MonkeyPatch
-    ) -> None:
-        monkeypatch.setattr("sys.stdin", io.StringIO("  \n\n    \n"))
-        # All whitespace lines should return None (treated as heartbeat)
-        assert read_request() is None
-
-    def test_invalid_json_raises_value_error(
-        self, monkeypatch: pytest.MonkeyPatch
-    ) -> None:
-        monkeypatch.setattr("sys.stdin", io.StringIO("not json\n"))
+    def test_invalid_json_raises_value_error(self) -> None:
         with pytest.raises(ValueError, match="Failed to parse"):
-            read_request()
+            parse_request_line("not json")
 
-    def test_missing_jsonrpc_field(self, monkeypatch: pytest.MonkeyPatch) -> None:
-        request = {"method": "ping", "id": 1}
-        monkeypatch.setattr("sys.stdin", io.StringIO(json.dumps(request) + "\n"))
-        with pytest.raises(ValueError, match='jsonrpc.*"2.0"'):
-            read_request()
-
-    def test_wrong_jsonrpc_version(self, monkeypatch: pytest.MonkeyPatch) -> None:
-        request = {"jsonrpc": "1.0", "method": "ping", "id": 1}
-        monkeypatch.setattr("sys.stdin", io.StringIO(json.dumps(request) + "\n"))
-        with pytest.raises(ValueError, match='jsonrpc.*"2.0"'):
-            read_request()
-
-    def test_missing_method(self, monkeypatch: pytest.MonkeyPatch) -> None:
-        request = {"jsonrpc": "2.0", "id": 1}
-        monkeypatch.setattr("sys.stdin", io.StringIO(json.dumps(request) + "\n"))
-        with pytest.raises(ValueError, match="method"):
-            read_request()
-
-    def test_non_string_method(self, monkeypatch: pytest.MonkeyPatch) -> None:
-        request = {"jsonrpc": "2.0", "method": 42, "id": 1}
-        monkeypatch.setattr("sys.stdin", io.StringIO(json.dumps(request) + "\n"))
-        with pytest.raises(ValueError, match="method"):
-            read_request()
-
-    def test_non_dict_json(self, monkeypatch: pytest.MonkeyPatch) -> None:
-        monkeypatch.setattr("sys.stdin", io.StringIO('"just a string"\n'))
-        with pytest.raises(ValueError, match="JSON object"):
-            read_request()
-
-    def test_works_after_whitespace_line(self, monkeypatch: pytest.MonkeyPatch) -> None:
-        request = {"jsonrpc": "2.0", "method": "browser.navigate", "id": 2}
-        monkeypatch.setattr(
-            "sys.stdin",
-            io.StringIO("\n\n" + json.dumps(request) + "\n"),
-        )
-        result = read_request()
-        assert result is not None
-        assert result["method"] == "browser.navigate"
+    @pytest.mark.parametrize(
+        "payload, match",
+        [
+            ({"method": "ping", "id": 1}, 'jsonrpc.*"2.0"'),
+            ({"jsonrpc": "1.0", "method": "ping", "id": 1}, 'jsonrpc.*"2.0"'),
+            ({"jsonrpc": "2.0", "id": 1}, "method"),
+            ({"jsonrpc": "2.0", "method": 42, "id": 1}, "method"),
+            ({"jsonrpc": "2.0", "method": "ping"}, "id"),
+            ({"jsonrpc": "2.0", "method": "ping", "id": None}, "id"),
+            ({"jsonrpc": "2.0", "method": "ping", "id": [1]}, "id"),
+            ({"jsonrpc": "2.0", "method": "ping", "id": {"a": 1}}, "id"),
+            ({"jsonrpc": "2.0", "method": "ping", "id": True}, "id"),
+            ('"just a string"', "JSON object"),
+        ],
+    )
+    def test_structural_validation_failure(self, payload, match) -> None:
+        line = payload if isinstance(payload, str) else json.dumps(payload)
+        with pytest.raises(ValueError, match=match):
+            parse_request_line(line)
 
 
 # ═════════════════════════════════════════════════════════════════════
@@ -204,11 +158,9 @@ class TestReadRequest:
 
 
 class TestWriteResponse:
-    def test_writes_json_line_and_flushes(
-        self, monkeypatch: pytest.MonkeyPatch
-    ) -> None:
+    def test_writes_json_line(self, monkeypatch: pytest.MonkeyPatch) -> None:
         output = io.StringIO()
-        monkeypatch.setattr("sys.stdout", output)
+        monkeypatch.setattr(transport_mod, "_real_stdout", output)
 
         response = {"jsonrpc": "2.0", "result": "pong", "id": 1}
         write_response(response)
@@ -218,7 +170,7 @@ class TestWriteResponse:
 
     def test_error_response(self, monkeypatch: pytest.MonkeyPatch) -> None:
         output = io.StringIO()
-        monkeypatch.setattr("sys.stdout", output)
+        monkeypatch.setattr(transport_mod, "_real_stdout", output)
 
         response = make_error_response(1, -32000, "fail")
         write_response(response)
@@ -227,41 +179,57 @@ class TestWriteResponse:
         assert written["error"]["code"] == -32000
         assert written["error"]["message"] == "fail"
 
+    def test_ignores_sys_stdout_redirect(self, monkeypatch: pytest.MonkeyPatch) -> None:
+        real_out = io.StringIO()
+        redirected = io.StringIO()
+        monkeypatch.setattr(transport_mod, "_real_stdout", real_out)
+        monkeypatch.setattr("sys.stdout", redirected)
 
-# ═════════════════════════════════════════════════════════════════════
-#  Integration: roundtrip
-# ═════════════════════════════════════════════════════════════════════
+        write_response({"jsonrpc": "2.0", "result": "ok", "id": 1})
+
+        assert redirected.getvalue() == ""
+        assert json.loads(real_out.getvalue())["result"] == "ok"
+
+    def test_redirect_stdout_to_stderr(self, monkeypatch: pytest.MonkeyPatch) -> None:
+        stdout = io.StringIO()
+        stderr = io.StringIO()
+        monkeypatch.setattr("sys.stdout", stdout)
+        monkeypatch.setattr("sys.stderr", stderr)
+
+        redirect_stdout_to_stderr()
+
+        assert sys.stdout is stderr
 
 
-class TestRoundtrip:
-    def test_success_roundtrip(self, monkeypatch: pytest.MonkeyPatch) -> None:
-        """Write a request, read it back, validate roundtrip."""
-        request = {"jsonrpc": "2.0", "method": "ping", "params": {}, "id": 1}
-        monkeypatch.setattr(
-            "sys.stdin",
-            io.StringIO(json.dumps(request) + "\n"),
+class TestStdinReader:
+    def test_posts_requests_framing_errors_and_eof(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        lines = (
+            '{"jsonrpc": "2.0", "method": "ping", "id": 1}\n'
+            "\n"
+            "not json\n"
+            '{"method": "ping", "id": 2}\n'
+            '{"jsonrpc": "2.0", "method": "ping", "id": [3]}\n'
         )
+        monkeypatch.setattr("sys.stdin", io.StringIO(lines))
 
-        read = read_request()
-        assert read == request
+        async def consume():
+            queue: asyncio.Queue = asyncio.Queue()
+            loop = asyncio.get_running_loop()
+            thread = start_stdin_reader(loop, queue)
+            items = [await queue.get() for _ in range(5)]
+            thread.join(timeout=1)
+            return items, thread
 
-    def test_response_roundtrip(self, monkeypatch: pytest.MonkeyPatch) -> None:
-        """Read a request, build a response, write it."""
-        request = {"jsonrpc": "2.0", "method": "ping", "id": 5}
-        monkeypatch.setattr(
-            "sys.stdin",
-            io.StringIO(json.dumps(request) + "\n"),
-        )
-
-        read = read_request()
-        assert read is not None
-
-        response = make_success_response(read["id"], "pong")
-
-        output = io.StringIO()
-        monkeypatch.setattr("sys.stdout", output)
-        write_response(response)
-
-        parsed = json.loads(output.getvalue())
-        assert parsed["result"] == "pong"
-        assert parsed["id"] == 5
+        items, thread = asyncio.run(consume())
+        assert [kind for kind, _ in items] == [
+            "request",
+            "parse_error",
+            "invalid_request",
+            "invalid_request",
+            "eof",
+        ]
+        assert items[0][1]["method"] == "ping"
+        assert thread.daemon is True
+        assert not thread.is_alive()

@@ -54,6 +54,8 @@ describe("clearProfileState with a filter", () => {
 		});
 		const foreign = addLiveSession(profile, "browser-foreign");
 		foreign.cookieResult.cookies = [jarCookie("sid"), jarCookie("other")];
+		const foreignKey =
+			sessionManager.getActiveSession("browser-foreign")!.contextKey;
 
 		const { sweep, write } = await clearProfileState(profile, {
 			mode: "cookies",
@@ -71,7 +73,7 @@ describe("clearProfileState with a filter", () => {
 		// The sweep's clearCookies call is the exact triple, not a whole-jar
 		// clear and not a name-only one.
 		expect(foreign.calls.get("clearCookies")).toEqual([
-			["browser-foreign", { name: "sid", domain: "example.com", path: "/" }],
+			[foreignKey, { name: "sid", domain: "example.com", path: "/" }],
 		]);
 		expect(readState(profile).cookies.map((c) => c.name)).toEqual(["other"]);
 		// Origins (localStorage) pass through untouched — owned by
@@ -81,6 +83,8 @@ describe("clearProfileState with a filter", () => {
 	it("a jar cookie without domain or path is skipped — never a name-only clear", async () => {
 		const profile = uniqueName("work");
 		const foreign = addLiveSession(profile, "browser-foreign");
+		const foreignKey =
+			sessionManager.getActiveSession("browser-foreign")!.contextKey;
 		foreign.cookieResult.cookies = [
 			{ name: "sid", value: "v" },
 			jarCookie("sid"),
@@ -92,7 +96,7 @@ describe("clearProfileState with a filter", () => {
 		});
 
 		expect(foreign.calls.get("clearCookies")).toEqual([
-			["browser-foreign", { name: "sid", domain: "example.com", path: "/" }],
+			[foreignKey, { name: "sid", domain: "example.com", path: "/" }],
 		]);
 		expect(sweep.sessions).toEqual([
 			{ taskId: "browser-foreign", status: "removed", total: 1, removed: 1 },
@@ -201,14 +205,15 @@ describe("clearProfileState with a filter", () => {
 		expect(readFileSync(profileFilePath(profile), "utf-8")).toBe("{not json");
 	});
 
-	it("excludeTaskId keeps excluding the caller's own jar on the unfiltered clear path", async () => {
+	it("excludeContextKey keeps excluding the caller's own jar on the unfiltered clear path", async () => {
 		const profile = uniqueName("work");
 		const own = addLiveSession(profile, "browser-1");
 		const foreign = addLiveSession(profile, "browser-foreign");
+		const ownKey = sessionManager.getActiveSession("browser-1")!.contextKey;
 
 		const { sweep } = await clearProfileState(profile, {
 			mode: "cookies",
-			excludeTaskId: "browser-1",
+			excludeContextKey: ownKey,
 		});
 
 		expect(own.calls.get("clearCookies")).toBeUndefined();
@@ -226,7 +231,7 @@ describe("clearProfileState with a filter", () => {
 			// Flip away between the triples — the between-calls re-check must
 			// notice before the second clearCookies call.
 			if (++clearCalls === 1) {
-				sessionManager.getSession("browser-foreign")!.profileName =
+				sessionManager.getActiveSession("browser-foreign")!.profileName =
 					uniqueName("elsewhere");
 			}
 			return { success: true };
@@ -251,7 +256,7 @@ describe("clearProfileState with a filter", () => {
 		foreign.getCookies = vi.fn(async (tid: string, urls?: string[]) => {
 			const result = await realGetCookies(tid, urls);
 			// Flip away after enumeration, before the first removal call.
-			sessionManager.getSession("browser-foreign")!.profileName =
+			sessionManager.getActiveSession("browser-foreign")!.profileName =
 				uniqueName("elsewhere");
 			return result;
 		});

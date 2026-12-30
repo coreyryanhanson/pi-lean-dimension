@@ -19,6 +19,7 @@ import {
 	readProfileState,
 } from "./core/shared/storage-state.js";
 import { taskId } from "./core/shared/task-id.js";
+import { sessionManager } from "./core/shared/session-manager.js";
 import {
 	cappedList,
 	curateGate,
@@ -146,7 +147,7 @@ async function curateNone(
 	}
 	// None mode has no disk target to fall back to — a verified-dead read
 	// failure falls to the refusal; a verified-alive one reports it.
-	const read = await readLiveJar(dispatch.plugin, tid);
+	const read = await readLiveJar(dispatch.plugin, dispatch.contextKey);
 	if (!read.ok) {
 		if (read.outcome === "verified-alive") {
 			// The degrade prefix every other none-mode message carries.
@@ -173,10 +174,11 @@ async function curateNone(
 	const subject = choice.subject;
 	const pickerDomains = choice.domains;
 	const outcome = await sweepFilteredJar(
-		tid,
+		dispatch.contextKey,
 		dispatch.plugin,
 		undefined,
 		removal,
+		tid,
 	);
 	if (outcome && outcome.status !== "removed") {
 		ctx.ui.notify(
@@ -262,6 +264,7 @@ export async function curateCookies(
 	let ownRemoved = 0;
 	let ownDeadPartial = false;
 	let ownPlugin: BrowserPlugin | null = null;
+	let ownContextKey: string | null = null;
 
 	// The target view — the live jar when this conversation's session runs
 	// on the target, else the saved store. Both the gate and the picker's
@@ -272,10 +275,11 @@ export async function curateCookies(
 	// with the saved store's view.
 	let view: Cookie[] = [];
 	if (dispatch.live) {
-		const read = await readLiveJar(dispatch.plugin, tid);
+		const read = await readLiveJar(dispatch.plugin, dispatch.contextKey);
 		if (read.ok) {
 			liveOwn = true;
 			ownPlugin = dispatch.plugin;
+			ownContextKey = dispatch.contextKey;
 			view = read.cookies;
 		} else if (read.outcome === "verified-alive") {
 			// An unreadable jar's matches must not be treated as absent —
@@ -303,12 +307,13 @@ export async function curateCookies(
 	const pickerDomains = choice.domains;
 	const viewNames = [...new Set(view.filter(predicate).map((c) => c.name))];
 
-	if (ownPlugin) {
+	if (ownPlugin && ownContextKey) {
 		const outcome = await sweepFilteredJar(
-			tid,
+			ownContextKey,
 			ownPlugin,
 			profileName,
 			predicate,
+			tid,
 		);
 		// `outcome === null` = the session flipped away before anything was
 		// removed — the saved-store removal below still applies to the
@@ -318,7 +323,7 @@ export async function curateCookies(
 			ownRemoved = outcome.removed;
 		} else if (
 			outcome &&
-			classifyLiveFailure(ownPlugin, tid) === "verified-dead"
+			classifyLiveFailure(ownPlugin, ownContextKey) === "verified-dead"
 		) {
 			// Verified-dead mid-batch failure: the dead context saves
 			// nothing, so its partial jar cannot revive — the disk path
@@ -349,9 +354,10 @@ export async function curateCookies(
 		}
 	}
 
+	const excludeContextKey = sessionManager.getActiveSession(tid)?.contextKey;
 	const { sweep, write } = await clearProfileState(profileName, {
 		mode: "cookies",
-		excludeTaskId: tid,
+		...(excludeContextKey === undefined ? {} : { excludeContextKey }),
 		maxSizeBytes,
 		filter: predicate,
 		onCorrupt: "refuse",

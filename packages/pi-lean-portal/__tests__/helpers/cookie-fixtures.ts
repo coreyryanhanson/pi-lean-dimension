@@ -15,6 +15,7 @@ import {
 } from "../../core/shared/storage-state.js";
 import { taskId } from "../../core/shared/task-id.js";
 import { MockPlugin, makeConfig } from "./mock-plugin.js";
+import { seedSession } from "./session-fixtures.js";
 import { mockCtx } from "./mock-pi.js";
 
 type Ctx = ReturnType<typeof mockCtx>;
@@ -31,12 +32,12 @@ export function addLiveSession(
 ): MockPlugin {
 	const plugin = new MockPlugin(`mock-${++pluginCounter}`);
 	pluginRegistry.register(plugin, makeConfig({ name: plugin.name }));
-	const s = sessionManager.createSession(taskKey, plugin.name);
+	const s = seedSession(taskKey, plugin.name);
 	if (!opts.preNav) s.currentUrl = "https://example.com/";
 	if (profileName !== undefined) s.profileName = profileName;
 	// A live session record corresponds to a context entry on the plugin —
 	// what hasLiveContext probes.
-	plugin.liveTaskIds.add(taskKey);
+	plugin.liveTaskIds.add(s.contextKey);
 	return plugin;
 }
 
@@ -124,4 +125,11 @@ export function allNotifies(ctx: Ctx): string {
 /** The own session's taskId for the default mock pi session id. */
 export function ownTid(): string {
 	return taskId({ sessionManager: { getSessionId: () => "test-session-id" } });
+}
+
+/** The own session's plugin-facing context key for the default mock session. */
+export function ownContextKey(): string {
+	const record = sessionManager.getActiveSession(ownTid());
+	if (!record) throw new Error("own session not created");
+	return record.contextKey;
 }

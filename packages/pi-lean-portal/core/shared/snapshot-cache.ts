@@ -28,7 +28,7 @@ import {
 /**
  * Snapshot truncation threshold.
  * Snapshots shorter than this are returned as-is (no truncation).
- * Shared with router.ts — both must agree on the cut-off.
+ * Shared with snapshot-output.ts — both must agree on the cut-off.
  */
 export const SNAPSHOT_TRUNCATE_THRESHOLD = 2800;
 
@@ -63,11 +63,11 @@ let _snapshotIndexCounter = 0;
  * Build a snapshot cache file path.
  */
 function buildCacheFilePath(
-	taskId: string,
+	contextKey: string,
 	digest: string,
 	index: number,
 ): string {
-	const tid = safeTaskId(taskId);
+	const tid = safeTaskId(contextKey);
 	return `${BROWSER_TEMP_DIR}/snapshot-${tid}-${digest}-${index}.txt`;
 }
 
@@ -78,16 +78,16 @@ function buildCacheFilePath(
  *
  * Only caches when the snapshot is longer than CACHE_TRUNCATE_THRESHOLD
  * (truncation occurred). Gracefully degrades to a no-op on any
- * filesystem error. Evicts the oldest file per task when the count
+ * filesystem error. Evicts the oldest file per context key when the count
  * exceeds MAX_FILES_PER_TASK.
  *
- * @param taskId - The task ID (used for file naming and tracking)
+ * @param contextKey - The context key (used for file naming and tracking)
  * @param snapshot - The full snapshot text to cache
  * @param fingerprint - A stable hash/fingerprint for the snapshot
  * @returns A CacheResult with path and fingerprint, or null if not cached
  */
 export function cacheSnapshot(
-	taskId: string,
+	contextKey: string,
 	snapshot: string,
 	fingerprint: string,
 ): CacheResult | null {
@@ -106,13 +106,13 @@ export function cacheSnapshot(
 		// after eviction; Date.now() can collide within the same ms).
 		const nextIndex = _snapshotIndexCounter++;
 
-		const filePath = buildCacheFilePath(taskId, digest, nextIndex);
+		const filePath = buildCacheFilePath(contextKey, digest, nextIndex);
 		writeFileSync(filePath, snapshot, "utf-8");
 
-		trackTempFile(activeSnapshotFiles, taskId, filePath);
+		trackTempFile(activeSnapshotFiles, contextKey, filePath);
 
 		// Evict oldest if over limit (insertion order = age order)
-		const entries = activeSnapshotFiles.get(taskId);
+		const entries = activeSnapshotFiles.get(contextKey);
 		if (entries && entries.length > MAX_FILES_PER_TASK) {
 			const toRemove = entries.splice(0, entries.length - MAX_FILES_PER_TASK);
 			for (const path of toRemove) {
@@ -132,12 +132,12 @@ export function cacheSnapshot(
 }
 
 /**
- * Remove all cached snapshot files for a specific task.
+ * Remove all cached snapshot files for a specific context key.
  *
- * @param taskId - The task ID whose cached files should be removed.
+ * @param contextKey - The context key whose cached files should be removed.
  */
-export function removeSnapshotFiles(taskId: string): void {
-	cleanupTrackedTempFiles(activeSnapshotFiles, taskId);
+export function removeSnapshotFiles(contextKey: string): void {
+	cleanupTrackedTempFiles(activeSnapshotFiles, contextKey);
 }
 
 /**
@@ -146,10 +146,9 @@ export function removeSnapshotFiles(taskId: string): void {
  */
 export function removeAllSnapshotFiles(): void {
 	cleanupTrackedTempFiles(activeSnapshotFiles);
-	// ponytail: no orphan sweep — stale files live until /tmp cleanup;
+	// shortcut: no orphan sweep — stale files live until /tmp cleanup;
 	// BROWSER_TEMP_DIR is shared with fetch spill files and screenshots, so
-	// a dir-wide rm here deleted other sessions' files. Add an owned-prefix
-	// mtime sweep if /tmp leaks ever matter.
+	// only an owned-prefix mtime sweep can reclaim them safely.
 }
 
 /**
@@ -182,7 +181,6 @@ export function formatCacheNotice(
 			return `\n📄 Full snapshot cached at ${cacheResult.path}\n${guidance}`;
 		}
 		// Truncated but not cached — fallback hint
-		// (replaces old "(use full=true for complete tree)" that was embedded in compactSnapshot())
 		return `\n(use browser-inspect role=... name=... to find specific elements, or use browser-snapshot full=true for the complete tree)`;
 	}
 	return "";

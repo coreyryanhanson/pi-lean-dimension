@@ -12,7 +12,8 @@ import { describe } from "vitest";
 
 /** Optional engine-binary check for Python backends. */
 export interface PyBackendHarnessOptions {
-	/** When "firefox", also probes that the Firefox browser binary exists. */
+	/** Engine whose installed browser executable is probed; inferred from
+	 *  `bridgeName` when omitted (e.g. `chromium-py` -> `chromium`). */
 	engine?: "chromium" | "firefox";
 }
 
@@ -42,6 +43,7 @@ export interface PyBackendTestHarnessResult {
  *
  * Paths resolve relative to `__tests__/helpers/` using the conventional
  * monorepo layout: `backends/<name>/bridge.py`, repo-root `.venv/bin/python3`.
+ * Override the interpreter with `PI_PY_BACKEND_PYTHON`.
  *
  * @param bridgeName  Backend directory name (e.g. `"chromium-py"`, `"firefox-py"`).
  * @param options     Optional engine check.
@@ -54,7 +56,9 @@ export function createPyBackendTestHarness(
 		__dirname,
 		`../../backends/${bridgeName}/bridge.py`,
 	);
-	const pythonPath = resolve(__dirname, "../../../../.venv/bin/python3");
+	const pythonPath =
+		process.env.PI_PY_BACKEND_PYTHON?.trim() ||
+		resolve(__dirname, "../../../../.venv/bin/python3");
 
 	const pythonAvailable = (() => {
 		if (!existsSync(pythonPath)) return false;
@@ -67,8 +71,16 @@ export function createPyBackendTestHarness(
 
 	const bridgeExists = existsSync(bridgeScript);
 
+	const engine =
+		options?.engine ??
+		(bridgeName.startsWith("firefox")
+			? "firefox"
+			: bridgeName.startsWith("chromium")
+				? "chromium"
+				: undefined);
+
 	let browserAvailable = true;
-	if (options?.engine === "firefox" && pythonAvailable) {
+	if (engine !== undefined && pythonAvailable) {
 		browserAvailable = (() => {
 			try {
 				const result = spawnSync(
@@ -77,7 +89,7 @@ export function createPyBackendTestHarness(
 						"-c",
 						"from playwright.sync_api import sync_playwright; " +
 							"p = sync_playwright().start(); " +
-							"import os; print(os.path.exists(p.firefox.executable_path)); " +
+							`import os; print(os.path.exists(p.${engine}.executable_path)); ` +
 							"p.stop()",
 					],
 					{ stdio: "pipe", timeout: 10_000 },

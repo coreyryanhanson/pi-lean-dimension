@@ -34,12 +34,13 @@ import {
 	DEFAULT_CAPABILITIES,
 	type PluginCapabilities,
 } from "../core/plugin-api.js";
-import {
-	PythonPluginAdapter,
-	type QuirksDescriptor,
-} from "../backends/python-adapter.js";
+import { PythonPluginAdapter } from "../backends/python-adapter/adapter.js";
 import { loadPluginConfigFromFile } from "./helpers/load-plugin-config-from-file.js";
 import type { PluginConfigLoadResult } from "../core/plugin-config.js";
+import {
+	describeQuirksOf,
+	type QuirksDescriptor,
+} from "./helpers/python-adapter-fixtures.js";
 import { runContractTests } from "./helpers/plugin-contract.js";
 import { runPersistenceSuite } from "./helpers/persistence-suite.js";
 import {
@@ -75,8 +76,7 @@ const SETTINGS_PATH =
  * User entries in the test-local settings file may omit fields;
  * PluginCapabilities is non-optional. This helper fills in the gaps.
  * When the override is absent or malformed (not a plain object), returns
- * the full synthetic set — the same fallback as the pre-enhancement
- * runner.
+ * the full synthetic set.
  */
 function mergeCapabilities(override: unknown): PluginCapabilities {
 	if (!override || typeof override !== "object" || Array.isArray(override)) {
@@ -102,7 +102,7 @@ if (CONTRIB_RUN) {
 		//
 		// Load the settings file once (index by name for lookup inside the
 		// per-backend loop). When absent, all discovered backends get the
-		// synthetic fallback (pre-enhancement behaviour).
+		// synthetic fallback.
 		let pluginCfg: PluginConfigLoadResult | null = null;
 		if (existsSync(SETTINGS_PATH)) {
 			pluginCfg = loadPluginConfigFromFile(SETTINGS_PATH);
@@ -270,7 +270,8 @@ ${Array.from({ length: 80 }, (_, i) => `<p>Paragraph ${i + 1}: content to make t
 				// 4. Quirks introspection suite — reads the bridge's declared quirks
 				//    flags via the browser.describeQuirks RPC and runs behavioural
 				//    integration tests for quirks that affect the bridge's runtime
-				//    behaviour (eval_prefix, scroll_via_wheel).  Flag-only assertions
+				//    behaviour (eval_prefix, scroll_via_wheel,
+				//    retry_context_destroyed).  Flag-only assertions
 				//    (fingerprint_managed_context, skip_default_viewport, etc.) are
 				//    owned by the Python bridge unit tests
 				//    (test_playwright_base_quirks.py).  The beforeAll here proves the
@@ -281,7 +282,7 @@ ${Array.from({ length: 80 }, (_, i) => `<p>Paragraph ${i + 1}: content to make t
 					beforeAll(async () => {
 						const p = buildAdapter("quirks");
 						await p.init(cfg);
-						quirks_ = await p.describeQuirks();
+						quirks_ = await describeQuirksOf(p);
 						await p.cleanupAll().catch(() => {});
 					});
 

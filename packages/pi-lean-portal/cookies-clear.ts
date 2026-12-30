@@ -8,6 +8,7 @@ import { clearProfileState } from "./core/live-jars.js";
 import { loadFullConfig } from "./core/plugin-config.js";
 import { getProfileLabel } from "./core/shared/storage-state.js";
 import { taskId } from "./core/shared/task-id.js";
+import { sessionManager } from "./core/shared/session-manager.js";
 import { liveFailureNotice } from "./cookie-curate.js";
 import {
 	CLEAR_REVIVAL_HAZARD,
@@ -86,7 +87,7 @@ async function clearSavedCookies(
 		const prefix = degradePrefix(target.degraded);
 		const dispatch = liveDispatch(tid, undefined);
 		if (dispatch.live) {
-			const cleared = await clearLiveJar(dispatch.plugin, tid);
+			const cleared = await clearLiveJar(dispatch.plugin, dispatch.contextKey);
 			if (cleared.ok) {
 				ctx.ui.notify(
 					prefix +
@@ -120,7 +121,7 @@ async function clearSavedCookies(
 
 	const dispatch = liveDispatch(tid, profileName);
 	if (dispatch.live) {
-		const cleared = await clearLiveJar(dispatch.plugin, tid);
+		const cleared = await clearLiveJar(dispatch.plugin, dispatch.contextKey);
 		if (cleared.ok) {
 			detail.push("   Live jar cleared.");
 		} else if (cleared.outcome === "verified-alive") {
@@ -139,9 +140,10 @@ async function clearSavedCookies(
 	}
 
 	const maxSizeBytes = loadFullConfig().browser.maxStorageStateSize;
+	const excludeContextKey = sessionManager.getActiveSession(tid)?.contextKey;
 	const { sweep, write } = await clearProfileState(profileName, {
 		mode: "cookies",
-		excludeTaskId: tid,
+		...(excludeContextKey === undefined ? {} : { excludeContextKey }),
 		maxSizeBytes,
 	});
 	if (sweep.cleared > 0) {

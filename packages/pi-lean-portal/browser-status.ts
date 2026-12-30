@@ -87,6 +87,19 @@ export function handleStatusSubcommand(
 		}
 	}
 
+	const parked = sessionManager
+		.getRunningSessions()
+		.filter((s) => !sessionManager.isActiveContextKey(s.contextKey));
+	if (parked.length > 0) {
+		msg += `\nParked: ${parked.length}`;
+		for (const s of parked) {
+			const sym = sessionManager.pluginSymbol(s.pluginName);
+			msg += `\n  ${sym} [${s.pluginName}] ${s.currentUrl || "(pending)"}`;
+			if (s.currentTitle) msg += ` — ${s.currentTitle}`;
+			if (s.profileName)
+				msg += ` [profile: ${isSessionProfile(s.profileName) ? "session" : s.profileName}]`;
+		}
+	}
 	// Profiles section
 	// Session profiles (auto-generated `_session-*`) are ephemeral and
 	// not user-named — they clutter the dashboard, so they are collapsed

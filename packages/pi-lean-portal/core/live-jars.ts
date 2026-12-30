@@ -8,9 +8,9 @@
  * reach every live session's jar on that profile first — other
  * conversations' included — so no later save can revive what was cleared.
  *
- * Calls go straight to the owning plugin — never through the router, whose
- * session resolution would auto-create and navigate — so a traversal cannot
- * launch a browser by construction.
+ * Calls go straight to the owning plugin — never through the router's
+ * navigation lifecycle — so a traversal cannot launch a browser by
+ * construction.
  */
 
 import type { BrowserPlugin } from "./plugin-api.js";
@@ -51,7 +51,10 @@ export interface SweepResult {
 
 /** A running session resolved to hold a jar on the traversed profile. */
 export interface LiveJarTarget {
+	/** Conversation base task id (reporting/outcome identity). */
 	taskId: string;
+	/** Plugin-facing context key (live jar calls). */
+	contextKey: string;
 	plugin: BrowserPlugin;
 }
 
@@ -67,10 +70,13 @@ export interface TraversalSkips {
  * owner's context would touch the wrong profile's jar.
  */
 export function stillOnProfile(
-	taskId: string,
+	contextKey: string,
 	profileName: string | undefined,
 ): boolean {
-	return sessionManager.getSession(taskId)?.profileName === profileName;
+	return (
+		sessionManager.getSessionByContextKey(contextKey)?.profileName ===
+		profileName
+	);
 }
 
 /** Why the gate denied live-jar access. `crashed` is unreachable inside
@@ -111,7 +117,7 @@ export function resolveLiveJar(
 	// called. The probe is a plain field read in both real families —
 	// false here is verified-dead before any live call is attempted.
 	if (!plugin) return { skip: "unreachable" };
-	if (!plugin.hasLiveContext(record.taskId)) return { skip: "dead" };
+	if (!plugin.hasLiveContext(record.contextKey)) return { skip: "dead" };
 	return { plugin };
 }
 
@@ -133,25 +139,31 @@ export function classifyLiveFailure(
 
 /**
  * Visit every running session holding a jar on `profileName` — other
- * conversations' included, this conversation's own excluded when its taskId
- * is passed as `excludeTaskId`. Traverses running sessions rather than the
- * status-bar display filter, so a record whose first navigation has not
- * resolved yet is still reached. Skips silently: a probe-dead bridge holds
+ * conversations' included, this conversation's own excluded when its context
+ * key is passed as `excludeContextKey`. Traverses running sessions rather
+ * than the status-bar display filter, so a record whose first navigation has
+ * not resolved yet is still reached. Skips silently: a probe-dead bridge holds
  * no jar (calling through it would respawn the bridge only to fail). `fn`
  * owns its own per-visit error handling; the returned counts cover only
  * the gates the traversal applies itself.
  */
 export async function forEachLiveSession(
 	profileName: string,
-	excludeTaskId: string | undefined,
+	excludeContextKey: string | undefined,
 	fn: (target: LiveJarTarget) => Promise<void>,
 ): Promise<TraversalSkips> {
 	const skips: TraversalSkips = { unreachable: 0 };
 	for (const s of sessionManager.getRunningSessions()) {
-		if (s.taskId === excludeTaskId) continue;
+		if (excludeContextKey !== undefined && s.contextKey === excludeContextKey) {
+			continue;
+		}
 		const gate = resolveLiveJar(s, profileName);
 		if ("plugin" in gate) {
-			await fn({ taskId: s.taskId, plugin: gate.plugin });
+			await fn({
+				taskId: s.taskId,
+				contextKey: s.contextKey,
+				plugin: gate.plugin,
+			});
 		} else if ("skip" in gate) {
 			// `crashed` cannot occur here — getRunningSessions() filters
 			// crashed records. `dead` and off-profile skip silently: a
@@ -165,11 +177,11 @@ export async function forEachLiveSession(
 
 /**
  * Clear every running session's cookie jar on `profileName` — other
- * conversations' included, and this conversation's own unless its taskId is
- * passed as `excludeTaskId` (the cookies handler clears its own jar through
- * the live-dispatch path instead). Best-effort: failures are counted, not
- * thrown. Writes nothing to disk — the caller owns the destructive write
- * and must order it after this sweep.
+ * conversations' included, and this conversation's own unless its context
+ * key is passed as `excludeContextKey` (the cookies handler clears its own
+ * jar through the live-dispatch path instead). Best-effort: failures are
+ * counted, not thrown. Writes nothing to disk — the caller owns the
+ * destructive write and must order it after this sweep.
  *
  * With a `filter`, the sweep is curated: each visited jar is enumerated via
  * `getCookies` and the matched cookies are removed with one exact-triple
@@ -182,7 +194,7 @@ export async function forEachLiveSession(
  */
 export async function sweepLiveJarsOnProfile(
 	profileName: string,
-	excludeTaskId?: string,
+	excludeContextKey?: string,
 	filter?: CookieFilter,
 ): Promise<SweepResult> {
 	let cleared = 0;
@@ -190,11 +202,11 @@ export async function sweepLiveJarsOnProfile(
 	const sessions: SweepSessionOutcome[] = [];
 	const { unreachable } = await forEachLiveSession(
 		profileName,
-		excludeTaskId,
-		async ({ taskId, plugin }) => {
+		excludeContextKey,
+		async ({ taskId, contextKey, plugin }) => {
 			if (!filter) {
 				try {
-					const result = await plugin.clearCookies(taskId);
+					const result = await plugin.clearCookies(contextKey);
 					if (result.success) cleared++;
 					else failed++;
 				} catch {
@@ -203,10 +215,11 @@ export async function sweepLiveJarsOnProfile(
 				return;
 			}
 			const outcome = await sweepFilteredJar(
-				taskId,
+				contextKey,
 				plugin,
 				profileName,
 				filter,
+				taskId,
 			);
 			// A session that flipped before any removal is not a subject.
 			if (!outcome) return;
@@ -227,14 +240,16 @@ export async function sweepLiveJarsOnProfile(
  * null when the session flipped to another profile before anything was
  * removed (it left the target — the unfiltered sweep's silent skip). */
 export async function sweepFilteredJar(
-	taskId: string,
+	contextKey: string,
 	plugin: BrowserPlugin,
 	profileName: string | undefined,
 	filter: CookieFilter,
+	outcomeTaskId: string = contextKey,
 ): Promise<SweepSessionOutcome | null> {
+	const taskId = outcomeTaskId;
 	let triples: Array<{ name: string; domain: string; path: string }>;
 	try {
-		const jar = await plugin.getCookies(taskId);
+		const jar = await plugin.getCookies(contextKey);
 		if (!jar.success) {
 			// A failed read reports success:false instead of throwing —
 			// treat it exactly like the thrown enumeration failure below.
@@ -265,13 +280,13 @@ export async function sweepFilteredJar(
 		// Re-check between calls: a concurrent navigate can flip the
 		// session's profile while a call is suspended — never touch the
 		// new owner's jar.
-		if (!stillOnProfile(taskId, profileName)) {
+		if (!stillOnProfile(contextKey, profileName)) {
 			return removed > 0
 				? { taskId, status: "partial", total: triples.length, removed }
 				: null;
 		}
 		try {
-			const result = await plugin.clearCookies(taskId, triple);
+			const result = await plugin.clearCookies(contextKey, triple);
 			failed = !result.success;
 		} catch {
 			failed = true;
@@ -317,7 +332,7 @@ export interface RepairedClearProfileStateResult {
 
 export interface ClearProfileStateOpts {
 	mode: "cookies" | "all";
-	excludeTaskId?: string;
+	excludeContextKey?: string;
 	maxSizeBytes?: number;
 	/** Remove only the cookies the predicate matches (curated removal);
 	 * absent = remove the whole set (the `clear` path). */
@@ -332,7 +347,7 @@ export interface ClearProfileStateResult {
 /**
  * The one destructive-write lifecycle shared by `/web cookies clear
  * --confirm` and `/web profile clear`/`clear-all`: sweep the profile's
- * live-session jars (every session on the profile, minus `excludeTaskId`
+ * live-session jars (every session on the profile, minus `excludeContextKey`
  * when the caller clears its own jar through live dispatch), then write
  * the saved state on disk. The sweep is ordered before the write here so
  * the callers cannot diverge on the ordering that keeps a stale jar's
@@ -382,7 +397,7 @@ export async function clearProfileState(
 	const filter = opts.mode === "cookies" ? opts.filter : undefined;
 	const sweep = await sweepLiveJarsOnProfile(
 		profileName,
-		opts.excludeTaskId,
+		opts.excludeContextKey,
 		filter,
 	);
 	if (opts.mode === "all") {

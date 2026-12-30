@@ -85,7 +85,7 @@ after a reboot that cleared `/tmp`). If the gate fires, run
 ### Prerequisites
 
 - Node.js ≥ 22
-- Python 3.10+ with the `playwright` package installed (for Python bridge
+- Python 3.12+ with the `playwright` package installed (for Python bridge
   backends)
 - Playwright browsers installed (`npx playwright install chromium firefox`)
 - MiniWoB++ content (`npm run setup:miniwob`)

@@ -2,6 +2,61 @@
 
 ## [Unreleased]
 
+### New Features
+
+- **Simultaneous sessions across backends** — keep a live browser session on one
+  backend while you navigate on another in the same chat. With the profile
+  unchanged, the previous session is parked rather than closed, and an aborted
+  navigation leaves existing sessions intact. Changing profile still retires the
+  conversation's sessions to load the new profile's storage state.
+
+### Breaking Changes
+
+- **Python bridge protocol v2** — Python `-py` backends now require a versioned
+  `browser.init` handshake and Python Playwright `>=1.64.1`. Older synchronous
+  bridges and user-copied stealth bridges that do not speak protocol v2 are
+  rejected with a compatibility error; update copied bridges to subclass the
+  current `PlaywrightBridge`.
+- **Cancellation wire contract** — `browser.cancel` returns `{cancelled: bool}`
+  immediately; the cancelled request's own response carries the outcome and
+  liveness (a failed navigation result with `errorKind: "cancelled"`).
+  User-copied bridges implementing the old cancel result payload must be
+  updated.
+- **Python 3.12 minimum** — the Python bridge and stealth backends now require
+  Python `>=3.12`; keep any user-managed stealth backend venv on 3.12 or newer.
+- **Plugin storage-state export contract** — `BrowserPlugin` adds
+  `exportStorageState(contextKey)`; the framework now owns persistence policy,
+  navigation checkpoints, and disposal saves. Custom Node plugins must implement
+  it.
+- **Crash auto-recovery removed** — non-navigate tools no longer re-navigate
+  from the last URL after a session crash or restart; call `browser-navigate`
+  with a URL to establish a fresh session.
+
+### Added
+
+- **Async Python bridge** — Python parity and stealth backends run Playwright on
+  one `asyncio` event loop, with concurrent per-task requests and
+  browser-disconnect notifications.
+- **Navigation cancellation** — `browser-navigate` can cancel an in-flight
+  navigation through `AbortSignal` on all shipped backends; backend-level
+  cancellation preserves a pre-existing page/context and closes contexts created
+  by the cancelled request.
+- **Sticky `auto` backend selection** — `strategy="auto"` keeps the
+  conversation's active backend while it is enabled instead of always selecting
+  the first configured plugin.
+- **Parked backend resume** — switching backends parks the previous same-profile
+  session; omitting the URL on `browser-navigate` resumes the active or parked
+  page without reloading.
+
+### Changed
+
+- **Session record profiles take precedence over the settings default** —
+  profile resolution now follows explicit `profile` > conversation default >
+  active/parked record baseline > `browser.defaultProfile`; a record with no
+  profile resolves to `none`.
+- **Temp file names use context keys** — screenshot and cached snapshot files
+  are named with `<contextKey>` instead of `<taskId>`.
+
 ## [0.9.0] - 2026-12-24
 
 ### New Features

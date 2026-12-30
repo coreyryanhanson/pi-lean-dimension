@@ -18,12 +18,22 @@ communicates via stdin/stdout.
 
 Requires
 --------
-* Python >= 3.10
-* ``playwright`` >= 1.50  (``pip install playwright``)
+* Python >= 3.12
+* ``playwright`` >= 1.64.1  (``pip install 'playwright>=1.64.1'``)
 * Playwright Chromium browsers installed (``playwright install chromium``)
 """
 
-from pi_browser_bridge.playwright_base import PlaywrightBridge, check_playwright_or_exit
+import asyncio
+
+if __name__ == "__main__":
+    from pi_browser_bridge.transport import redirect_stdout_to_stderr
+
+    redirect_stdout_to_stderr()
+
+from pi_browser_bridge.playwright_base import (  # noqa: E402
+    PlaywrightBridge,
+    check_playwright_or_exit,
+)
 
 
 class ChromiumPyBridge(PlaywrightBridge):
@@ -47,9 +57,9 @@ class ChromiumPyBridge(PlaywrightBridge):
         "this backend)"
     )
 
-    def _launch_browser(self):
+    async def _launch_browser(self):
         """Launch a Chromium browser instance."""
-        return self._pw.chromium.launch(
+        return await self._pw.chromium.launch(
             headless=True,
             args=[
                 "--no-sandbox",
@@ -67,4 +77,4 @@ class ChromiumPyBridge(PlaywrightBridge):
 if __name__ == "__main__":
     check_playwright_or_exit("chromium")
     bridge = ChromiumPyBridge()
-    bridge.run()
+    asyncio.run(bridge.run())

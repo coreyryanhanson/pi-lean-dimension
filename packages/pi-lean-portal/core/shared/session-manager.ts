@@ -1,18 +1,28 @@
+import { contextKeyFor } from "./context-key.js";
 import { getProfileLabel } from "./storage-state.js";
 
 /**
- * Session manager — tracks browser session lifecycle per task_id.
+ * Session manager — tracks browser session records per context key.
  *
- * Design: sessions track metadata; browsers and contexts are managed
- * entirely by the plugin. The session manager is Playwright-agnostic.
+ * A record's `taskId` is the conversation's base id (tool/command-facing);
+ * its `contextKey` is the plugin-facing id for one live context on one
+ * backend (`taskId + "-" + hex(backendName)`). Records are stored by
+ * context key; an active pointer per conversation names the record that
+ * non-navigate operations target, while other records remain parked. Framework
+ * modules are the sole writers; plugins receive context keys and never read
+ * session records.
  */
 
 /** Runtime state of a single browsing session */
 export interface BrowserSession {
+	/** Conversation base task id (tool/command-facing) */
 	taskId: string;
-	/** Name of the plugin this session is bound to (overwritten when the
-	 *  router resolves a different backend for the task on a later navigate) */
+	/** Plugin-facing context key identifying this live context */
+	contextKey: string;
+	/** Name of the plugin this session is bound to */
 	pluginName: string;
+	/** Live-instance token matching the disconnect sink's `origin` */
+	origin?: string;
 	/** The URL currently loaded in this session */
 	currentUrl?: string;
 	/** Page title if available */
@@ -33,91 +43,121 @@ export interface BrowserSession {
 	piSessionId?: string;
 }
 
-/** Stored last navigation for a task (used to auto-recover sessions) */
-interface LastNavEntry {
-	url: string;
-	title: string;
-	/** Plugin name that was used for the original navigation */
-	pluginName: string;
-	/** Profile name active during this navigation (for restoring state on recovery) */
-	profileName?: string;
-}
+type SessionUpdates = Omit<
+	Partial<BrowserSession>,
+	"taskId" | "contextKey" | "profileName" | "origin"
+> & {
+	/** `null` clears the field instead of setting it */
+	profileName?: string | null;
+	origin?: string | null;
+};
 
 class SessionManager {
+	/** Records keyed by contextKey. */
 	#sessions = new Map<string, BrowserSession>();
-	/** Last navigation URL per task (survives session removal, cleared explicitly) */
-	#lastNav = new Map<string, LastNavEntry>();
+	/** Active contextKey per conversation base task id. */
+	#active = new Map<string, string>();
 
-	createSession(taskId: string, pluginName: string): BrowserSession {
-		const existing = this.#sessions.get(taskId);
+	private _activeRecord(taskId: string): BrowserSession | undefined {
+		const contextKey = this.#active.get(taskId);
+		return contextKey === undefined
+			? undefined
+			: this.#sessions.get(contextKey);
+	}
+
+	/**
+	 * Upsert a record without changing the conversation's active pointer.
+	 * Navigation creates/updates its target record first and activates it only
+	 * after the navigation validates.
+	 */
+	ensureSessionRecord(
+		taskId: string,
+		pluginName: string,
+		contextKey: string = contextKeyFor(taskId, pluginName),
+	): BrowserSession {
+		const existing = this.#sessions.get(contextKey);
 		if (existing) {
 			existing.pluginName = pluginName;
-			delete existing.currentUrl;
-			delete existing.currentTitle;
-			existing.crashed = false;
 			return existing;
 		}
 		const session: BrowserSession = {
 			taskId,
+			contextKey,
 			pluginName,
 			crashed: false,
 		};
-		this.#sessions.set(taskId, session);
+		this.#sessions.set(contextKey, session);
 		return session;
 	}
 
-	getSession(taskId: string): BrowserSession | undefined {
-		return this.#sessions.get(taskId);
+	/** The conversation's active record (by base task id). */
+	getActiveSession(taskId: string): BrowserSession | undefined {
+		return this._activeRecord(taskId);
 	}
 
-	updateSession(
-		taskId: string,
-		updates: Omit<Partial<BrowserSession>, "taskId" | "profileName"> & {
-			/** `null` clears the field instead of setting it */
-			profileName?: string | null;
-		},
-	): void {
-		const session = this.#sessions.get(taskId);
+	/** A record by its plugin-facing context key. */
+	getSessionByContextKey(contextKey: string): BrowserSession | undefined {
+		return this.#sessions.get(contextKey);
+	}
+
+	/** Whether `contextKey` is the active record of its conversation. */
+	isActiveContextKey(contextKey: string): boolean {
+		const record = this.#sessions.get(contextKey);
+		return (
+			record !== undefined && this.#active.get(record.taskId) === contextKey
+		);
+	}
+
+	setActiveSession(taskId: string, contextKey: string): void {
+		const record = this.#sessions.get(contextKey);
+		if (!record || record.taskId !== taskId) return;
+		this.#active.set(taskId, contextKey);
+	}
+
+	/**
+	 * Update a session record by its plugin-facing context key.
+	 * This is framework-owned; plugins never call it.
+	 */
+	updateSessionByContextKey(contextKey: string, updates: SessionUpdates): void {
+		const session = this.#sessions.get(contextKey);
 		if (!session) return;
-		// shortcut: the `as any` is bounded by the updates type — only declared
-		// session fields can land here; upgrade to a typed patch record if a
-		// second caller needs richer update semantics.
-		for (const [k, v] of Object.entries(updates)) {
-			if (v === null) delete (session as any)[k];
-			else if (v !== undefined) (session as any)[k] = v;
-		}
-	}
-
-	// ─── Last navigation storage (for session auto-recovery) ───
-
-	setLastNav(
-		taskId: string,
-		url: string,
-		title: string,
-		pluginName: string,
-		profileName?: string,
-	): void {
-		const entry: LastNavEntry = { url, title, pluginName };
-		if (profileName !== undefined) {
-			entry.profileName = profileName;
-		}
-		this.#lastNav.set(taskId, entry);
-	}
-
-	getLastNav(taskId: string): LastNavEntry | undefined {
-		return this.#lastNav.get(taskId);
+		if (updates.profileName === null) delete session.profileName;
+		else if (updates.profileName !== undefined)
+			session.profileName = updates.profileName;
+		if (updates.origin === null) delete session.origin;
+		else if (updates.origin !== undefined) session.origin = updates.origin;
+		if (updates.pluginName !== undefined)
+			session.pluginName = updates.pluginName;
+		if (updates.currentUrl !== undefined)
+			session.currentUrl = updates.currentUrl;
+		if (updates.currentTitle !== undefined)
+			session.currentTitle = updates.currentTitle;
+		if (updates.currentSnapshotFingerprint !== undefined)
+			session.currentSnapshotFingerprint = updates.currentSnapshotFingerprint;
+		if (updates.cachePopulatedAt !== undefined)
+			session.cachePopulatedAt = updates.cachePopulatedAt;
+		if (updates.lastInteractionAt !== undefined)
+			session.lastInteractionAt = updates.lastInteractionAt;
+		if (updates.crashed !== undefined) session.crashed = updates.crashed;
+		if (updates.persistState !== undefined)
+			session.persistState = updates.persistState;
+		if (updates.piSessionId !== undefined)
+			session.piSessionId = updates.piSessionId;
 	}
 
 	// ─── Session lifecycle ────────────────────────────────────────────
 
-	removeSession(taskId: string): void {
-		this.#sessions.delete(taskId);
-		this.#lastNav.delete(taskId);
+	removeSessionByContextKey(contextKey: string): void {
+		const record = this.#sessions.get(contextKey);
+		if (!record) return;
+		const wasActive = this.#active.get(record.taskId) === contextKey;
+		this.#sessions.delete(contextKey);
+		if (wasActive) this.#active.delete(record.taskId);
 	}
 
 	removeAll(): void {
 		this.#sessions.clear();
-		this.#lastNav.clear();
+		this.#active.clear();
 	}
 
 	/**
@@ -194,39 +234,69 @@ class SessionManager {
 		);
 	}
 
+	/** Active records only (one per conversation), excluding crashed/unstarted. */
 	getActiveSessions(): BrowserSession[] {
-		return Array.from(this.#sessions.values()).filter(
-			(s) => s.currentUrl && !s.crashed,
-		);
+		const seen = new Set<string>();
+		const result: BrowserSession[] = [];
+		for (const contextKey of this.#active.values()) {
+			if (seen.has(contextKey)) continue;
+			seen.add(contextKey);
+			const record = this.#sessions.get(contextKey);
+			if (record && record.currentUrl && !record.crashed) {
+				result.push(record);
+			}
+		}
+		return result;
 	}
 
 	/**
 	 * Sessions with a running, non-crashed context — including records whose
-	 * first navigation has not resolved yet. This is the liveness predicate
-	 * for jar sweeps and import syncs; see getActiveSessions for the display
-	 * view of the same records.
+	 * first navigation has not resolved yet and parked contexts. This is the
+	 * liveness predicate for jar sweeps and import syncs; see getActiveSessions
+	 * for the display view of the same records.
 	 */
 	getRunningSessions(): BrowserSession[] {
 		return Array.from(this.#sessions.values()).filter((s) => !s.crashed);
 	}
 
+	/** All records (active and parked, crashed included). */
+	getAllSessions(): BrowserSession[] {
+		return Array.from(this.#sessions.values());
+	}
+
+	/** All records belonging to one conversation, crashed included. */
+	getSessionsForConversation(taskId: string): BrowserSession[] {
+		return Array.from(this.#sessions.values()).filter(
+			(s) => s.taskId === taskId,
+		);
+	}
+
 	/**
-	 * Find the taskId for a given pi session ID (used by index.ts's
-	 * session-shutdown cleanup to locate the conversation's fetch temp files).
+	 * Profile baseline for a conversation: the active record's profile when one
+	 * exists, otherwise any remaining record's profile. `undefined` means the
+	 * conversation has no records; `null` means a record exists with no profile.
 	 */
-	getTaskIdForPiSessionId(piSessionId: string): string | undefined {
-		for (const [taskId, session] of this.#sessions.entries()) {
-			if (session.piSessionId === piSessionId) return taskId;
+	getProfileBaseline(taskId: string): string | null | undefined {
+		const active = this._activeRecord(taskId);
+		if (active) return active.profileName ?? null;
+		for (const record of this.#sessions.values()) {
+			if (record.taskId === taskId) return record.profileName ?? null;
 		}
 		return undefined;
+	}
+
+	/** All records (active and parked) belonging to a pi session id. */
+	getSessionsByPiSessionId(piSessionId: string): BrowserSession[] {
+		return Array.from(this.#sessions.values()).filter(
+			(s) => s.piSessionId === piSessionId,
+		);
 	}
 }
 
 /**
  * Short display name for a profile in the TUI status bar.
- * Session-scoped profiles render as a "📋 session" badge;
- * named profiles show their name;
- * "ephemeral" (no profile) label shows as-is.
+ * Session-scoped profiles render as a "📋 session" badge; named profiles show
+ * their name; "ephemeral" (no profile) label shows as-is.
  */
 function profileDisplayName(name: string): string {
 	if (name === "ephemeral") return "ephemeral";

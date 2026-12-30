@@ -13,17 +13,10 @@ import json
 import os
 
 import pytest
-from pi_browser_bridge.bot_detection import (
-    _BLOCK_SIGNALS,
-    _BODY_ONLY_SIGNALS,
-    _BODY_ONLY_PATTERNS,
-    _HTML_SIGNALS,
-)
-from pi_browser_bridge.accessibility import (
-    INTERACTIVE_ROLES,
-    INFORMATIONAL_ROLES,
-    _role_icon,
-)
+from pi_browser_bridge import transport as transport_mod
+from pi_browser_bridge.browser_data import QUIRKS
+from pi_browser_bridge.bot_detection import _BODY_ONLY_PATTERNS
+from pi_browser_bridge.accessibility import _role_icon
 
 # Path to the shared JSON file (relative to this test file)
 # tests/ -> python-base/ -> backends/ -> pi-lean-portal/ -> core/shared/browser-data.json
@@ -64,7 +57,9 @@ class TestSharedJsonValidity:
         assert shared_data["version"] == 1
 
     def test_has_expected_top_level_keys(self, shared_data: dict) -> None:
-        """All three top-level sections are present."""
+        """All top-level sections are present."""
+        assert "protocol" in shared_data
+        assert "quirks" in shared_data
         assert "botSignals" in shared_data
         assert "accessibility" in shared_data
         assert "navSettle" in shared_data
@@ -95,25 +90,38 @@ class TestSharedJsonValidity:
 # ═════════════════════════════════════════════════════════════════════
 
 
+class TestProtocolLoader:
+    """Verify transport constants match the shared JSON."""
+
+    def test_transport_constants_match_json(self, shared_data: dict) -> None:
+        protocol = shared_data["protocol"]
+        codes = protocol["errorCodes"]
+        assert transport_mod.PROTOCOL_VERSION == protocol["version"]
+        assert transport_mod.PARSE_ERROR == codes["parseError"]
+        assert transport_mod.INVALID_REQUEST == codes["invalidRequest"]
+        assert transport_mod.METHOD_NOT_FOUND == codes["methodNotFound"]
+        assert transport_mod.INVALID_PARAMS == codes["invalidParams"]
+        assert transport_mod.APPLICATION_ERROR == codes["applicationError"]
+        assert transport_mod.TIMEOUT_ERROR == codes["timeoutError"]
+        assert transport_mod.SESSION_ERROR == codes["sessionError"]
+        assert transport_mod.CANCELLED_ERROR == codes["cancelledError"]
+        assert transport_mod.PROTOCOL_ERROR == codes["protocolError"]
+
+
+class TestQuirksLoader:
+    """Verify PlaywrightBridge loaded quirks from the shared JSON."""
+
+    def test_bridge_defaults_and_registry_match_quirks(self) -> None:
+        from pi_browser_bridge.playwright_base import PlaywrightBridge
+
+        registry = dict(PlaywrightBridge._QUIRK_FLAGS)
+        for key, expected in QUIRKS.items():
+            assert getattr(PlaywrightBridge, f"_{key}") == expected
+            assert registry[f"_{key}"] == expected
+
+
 class TestBotDetectionLoader:
-    """Verify bot_detection.py loaded its signals from the shared JSON."""
-
-    def test_block_signals_match_json(self, shared_data: dict) -> None:
-        expected = tuple(shared_data["botSignals"]["blockSignals"])
-        assert _BLOCK_SIGNALS == expected
-
-    def test_body_only_signals_match_json(self, shared_data: dict) -> None:
-        expected = tuple(shared_data["botSignals"]["bodyOnlySignals"])
-        assert _BODY_ONLY_SIGNALS == expected
-
-    def test_html_signals_match_json(self, shared_data: dict) -> None:
-        expected = tuple(shared_data["botSignals"]["htmlSignals"])
-        assert _HTML_SIGNALS == expected
-
-    def test_body_only_patterns_count(self, shared_data: dict) -> None:
-        """The number of compiled patterns matches the source strings."""
-        expected_count = len(shared_data["botSignals"]["bodyOnlyPatterns"])
-        assert len(_BODY_ONLY_PATTERNS) == expected_count
+    """Verify bot_detection.py compiles patterns from the shared JSON."""
 
     def test_reference_code_pattern_matches(self) -> None:
         """The compiled reference# pattern matches expected input."""
@@ -125,20 +133,7 @@ class TestBotDetectionLoader:
 
 
 class TestAccessibilityLoader:
-    """Verify accessibility.py loaded its data from the shared JSON."""
-
-    def test_interactive_roles_match_json(self, shared_data: dict) -> None:
-        expected = set(shared_data["accessibility"]["interactiveRoles"])
-        assert INTERACTIVE_ROLES == expected
-
-    def test_informational_roles_match_json(self, shared_data: dict) -> None:
-        expected = set(shared_data["accessibility"]["informationalRoles"])
-        assert INFORMATIONAL_ROLES == expected
-
-    def test_role_icons_match_json(self, shared_data: dict) -> None:
-        icons = shared_data["accessibility"]["roleIcons"]
-        for role, expected_icon in icons.items():
-            assert _role_icon(role) == expected_icon, f"Icon mismatch for role '{role}'"
+    """Verify accessibility.py role helpers read the shared JSON."""
 
     def test_role_icon_unknown_returns_empty(self) -> None:
         assert _role_icon("nonexistent_role") == ""

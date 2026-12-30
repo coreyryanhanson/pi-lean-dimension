@@ -55,7 +55,7 @@
 
 import { existsSync } from "node:fs";
 
-import { PythonPluginAdapter } from "../../../packages/pi-lean-portal/backends/python-adapter.js";
+import { PythonPluginAdapter } from "../../../packages/pi-lean-portal/backends/python-adapter/adapter.js";
 import type { BrowserPlugin } from "../../../packages/pi-lean-portal/core/plugin-api.js";
 
 import {

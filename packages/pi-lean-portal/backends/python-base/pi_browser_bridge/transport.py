@@ -21,19 +21,41 @@ Error response::
 
 import json
 import sys
+import threading
 from typing import Any
 
-# ─── Standard JSON-RPC error codes ────────────────────────────────────
+from .browser_data import PROTOCOL
 
-PARSE_ERROR = -32700
-INVALID_REQUEST = -32600
-METHOD_NOT_FOUND = -32601
-INVALID_PARAMS = -32602
+# Capture the real stdout at import time. Bridge entry points redirect
+# ``sys.stdout`` to stderr before importing engine modules so third-party
+# prints cannot pollute the wire; this captured stream is the only writer to
+# real stdout.
+_real_stdout: Any = sys.stdout
+
+
+def redirect_stdout_to_stderr() -> None:
+    """Redirect Python-level stdout to stderr without touching the wire writer."""
+    sys.stdout = sys.stderr
+
+
+# ─── Protocol version and error codes (shared browser-data.json) ────
+
+_ERROR_CODES = PROTOCOL["errorCodes"]
+
+PARSE_ERROR = _ERROR_CODES["parseError"]
+INVALID_REQUEST = _ERROR_CODES["invalidRequest"]
+METHOD_NOT_FOUND = _ERROR_CODES["methodNotFound"]
+INVALID_PARAMS = _ERROR_CODES["invalidParams"]
 
 # Custom error codes (application-level)
-APPLICATION_ERROR = -32000
-TIMEOUT_ERROR = -32001
-SESSION_ERROR = -32002
+APPLICATION_ERROR = _ERROR_CODES["applicationError"]
+TIMEOUT_ERROR = _ERROR_CODES["timeoutError"]
+SESSION_ERROR = _ERROR_CODES["sessionError"]
+CANCELLED_ERROR = _ERROR_CODES["cancelledError"]
+PROTOCOL_ERROR = _ERROR_CODES["protocolError"]
+
+#: Version of the bridge wire protocol (handshake + cancellation + events).
+PROTOCOL_VERSION = PROTOCOL["version"]
 
 
 # ─── Custom exceptions ────────────────────────────────────────────────
@@ -48,22 +70,19 @@ class InvalidRequestError(ValueError):
 # ─── Reading requests ─────────────────────────────────────────────────
 
 
-def read_request() -> dict[str, Any] | None:
-    """Read one JSON-RPC request from stdin (line-delimited).
+def is_valid_request_id(value: Any) -> bool:
+    """Return whether a value is a valid JSON-RPC request id."""
+    return isinstance(value, str) or (
+        isinstance(value, (int, float)) and not isinstance(value, bool)
+    )
 
-    Returns the parsed request dict, or None on EOF.
+
+def parse_request_line(line: str) -> dict[str, Any]:
+    """Parse one non-empty JSON-RPC request line.
+
     Raises ValueError on JSON parse failure.
     Raises InvalidRequestError on structural validation failure.
     """
-    # Skip empty lines (heartbeats), stop at EOF
-    while True:
-        line = sys.stdin.readline()
-        if not line:
-            return None  # EOF
-        line = line.strip()
-        if line:
-            break  # non-empty line found
-
     try:
         request: dict[str, Any] = json.loads(line)
     except json.JSONDecodeError as exc:
@@ -79,21 +98,76 @@ def read_request() -> dict[str, Any] | None:
     if "method" not in request or not isinstance(request.get("method"), str):
         raise InvalidRequestError('Missing or invalid "method" field')
 
+    if "id" not in request or request["id"] is None:
+        raise InvalidRequestError('Missing or invalid "id" field')
+    if not is_valid_request_id(request["id"]):
+        raise InvalidRequestError('Invalid "id" field')
+
     return request
+
+
+def start_stdin_reader(loop: Any, queue: Any) -> threading.Thread:
+    """Start the daemon thread that feeds stdin lines onto the event loop.
+
+    Each item posted to ``queue`` is a ``(kind, payload)`` tuple where kind is
+    ``"request"``, ``"parse_error"``, ``"invalid_request"``, or ``"eof"``.
+    The thread never touches bridge state, Playwright, or stdout, and drops
+    items silently once the loop is closed.
+    """
+
+    def _post(item: tuple[str, Any]) -> None:
+        try:
+            loop.call_soon_threadsafe(queue.put_nowait, item)
+        except RuntimeError:
+            pass  # loop closed during shutdown
+
+    def _reader() -> None:
+        while True:
+            try:
+                line = sys.stdin.readline()
+            except Exception:
+                _post(("eof", None))
+                return
+            if not line:
+                _post(("eof", None))
+                return
+            stripped = line.strip()
+            if not stripped:
+                continue
+            try:
+                request = parse_request_line(stripped)
+            except InvalidRequestError:
+                _post(("invalid_request", None))
+                continue
+            except ValueError:
+                _post(("parse_error", None))
+                continue
+            _post(("request", request))
+
+    thread = threading.Thread(
+        target=_reader, name="pi-bridge-stdin-reader", daemon=True
+    )
+    thread.start()
+    return thread
 
 
 # ─── Writing responses ────────────────────────────────────────────────
 
 
 def write_response(response: dict[str, Any]) -> None:
-    """Write a JSON-RPC response to stdout as a single JSON line, then flush.
-
-    The response should already be a complete JSON-RPC response dict
-    (with ``jsonrpc``, ``id``, and either ``result`` or ``error``).
-    """
+    """Write a JSON-RPC response or notification line to the captured stdout."""
     line = json.dumps(response, ensure_ascii=False, default=str)
-    sys.stdout.write(line + "\n")
-    sys.stdout.flush()
+    _real_stdout.write(line + "\n")
+    _real_stdout.flush()
+
+
+def make_notification(method: str, params: Any) -> dict[str, Any]:
+    """Build an id-less JSON-RPC notification."""
+    return {
+        "jsonrpc": "2.0",
+        "method": method,
+        "params": params,
+    }
 
 
 def make_success_response(request_id: Any, result: Any) -> dict[str, Any]:

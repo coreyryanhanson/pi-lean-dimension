@@ -7,7 +7,7 @@
  * - runExtractor() — calls the script and validates the result
  * - correlateElements() — matches extracted content against the element cache
  * - queryElementCache() — synchronous cache filtering
- * - correlateElements(), formatElementList(), formatRoleCountSummary()
+ * - formatElementList(), formatRoleCountSummary() — output formatters
  * - Boilerplate filtering constants
  */
 
@@ -209,11 +209,15 @@ export const EXTRACTOR_SCRIPT = `(() => {
  * error string on failure.
  */
 export async function runExtractor(
-	taskId: string,
+	contextKey: string,
 	plugin: BrowserPlugin,
 ): Promise<ExtractorOutcome> {
 	try {
-		const evalResult = await plugin.evaluate(taskId, EXTRACTOR_SCRIPT, true);
+		const evalResult = await plugin.evaluate(
+			contextKey,
+			EXTRACTOR_SCRIPT,
+			true,
+		);
 
 		if (!evalResult.success) {
 			return {

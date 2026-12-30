@@ -1,6 +1,6 @@
 /**
  * MiniWoB++ episode-lifecycle JS — runs via `plugin.evaluate()` on the
- * plugin's own page. Replaces the former `miniwob-driver.py` subprocess.
+ * plugin's own page.
  *
  * Attribution:
  *   MiniWoB++ (c) Farama-Foundation (Apache-2.0).

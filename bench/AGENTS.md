@@ -32,7 +32,7 @@ exits green (e.g. after `/tmp` is cleared by a reboot). If the gate fires, run
 
 - Node ≥ 22
 - Playwright browsers: `npx playwright install chromium firefox`
-- Python 3.10+ with `playwright` (for the `*-py` bridge backends)
+- Python 3.12+ with `playwright` (for the `*-py` bridge backends)
 - MiniWoB++ content via `npm run setup:miniwob` (or `MINIWOB_URL`)
 - User-managed stealth backends (Camoufox etc.) live under
   `~/.pi/agent/pi-lean-portal/user-backends/<name>-py/` (or

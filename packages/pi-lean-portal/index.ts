@@ -8,11 +8,15 @@ import {
 	type ResolvedPluginConfig,
 } from "./core/plugin-config.js";
 import { ChromiumPlugin } from "./backends/chromium/index.js";
-import { PythonPluginAdapter } from "./backends/python-adapter.js";
-import type { PythonBridgeConfig } from "./backends/python-adapter.js";
+import { PythonPluginAdapter } from "./backends/python-adapter/adapter.js";
+import type { PythonBridgeConfig } from "./backends/python-adapter/adapter.js";
 
 import { sessionManager } from "./core/shared/session-manager.js";
 import { removeAllSnapshotFiles } from "./core/shared/snapshot-cache.js";
+import {
+	disposeContext,
+	waitForAllPendingDisposals,
+} from "./core/context-disposal.js";
 import initBrowserToggle from "./browser-toggle.js";
 import { updateFooterStatus } from "./core/footer-status.js";
 import { setLastCtx } from "./core/shared/portal-state.js";
@@ -272,17 +276,26 @@ export default function (pi: ExtensionAPI) {
 		if (piSessionId) {
 			deleteSessionKey(piSessionId);
 			// Per-conversation fetch cleanup — prevents cross-conversation eviction
-			const tid = sessionManager.getTaskIdForPiSessionId(piSessionId);
-			if (tid) cleanupFetchTempFiles(tid);
+			const tids = new Set(
+				sessionManager
+					.getSessionsByPiSessionId(piSessionId)
+					.map((record) => record.taskId),
+			);
+			for (const tid of tids) cleanupFetchTempFiles(tid);
 		}
 
-		// Clean up all registered plugins
+		// Dispose every live context through the framework path, then close
+		// shared plugin resources (browser/bridge processes).
+		for (const record of sessionManager.getAllSessions()) {
+			await disposeContext(record.contextKey);
+		}
+		await waitForAllPendingDisposals();
 		const ordered = pluginRegistry.getOrdered();
 		for (const plugin of ordered) {
 			await plugin.cleanupAll().catch(() => {});
 		}
 
-		await sessionManager.removeAll();
+		sessionManager.removeAll();
 		removeAllSnapshotFiles();
 		try {
 			ctx?.ui?.setStatus?.("browser", "");

@@ -26,6 +26,7 @@ import {
 	profileFilePath,
 	loadStorageState,
 	saveStorageState,
+	persistSessionState,
 	deleteStorageState,
 	removeSavedCookies,
 	probeStorageState,
@@ -708,6 +709,112 @@ describe("pruneStaleSessionProfiles()", () => {
 		expect(existsSync(profileFilePath(namedProfile))).toBe(true);
 
 		fullyRemoveProfile(namedProfile);
+	});
+});
+
+// ═══════════════════════════════════════════════════
+// persistSessionState()
+// ═══════════════════════════════════════════════════
+
+describe("persistSessionState()", () => {
+	const testProfile = uniqueName("_test_persist_session");
+
+	afterEach(() => {
+		vi.restoreAllMocks();
+		fullyRemoveProfile(testProfile);
+	});
+
+	it("resolves the threshold lazily and saves the state", async () => {
+		const state = await persistSessionState(
+			{ persistState: true },
+			async () => TEST_STATE,
+			{
+				profileName: testProfile,
+				resolveMaxSizeBytes: () => 100 * 1024 * 1024,
+			},
+		);
+
+		expect(state).toEqual(TEST_STATE);
+		expect(loadStorageState(testProfile)?.cookies).toHaveLength(1);
+	});
+
+	it("falls back to the default threshold when the resolver throws", async () => {
+		const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+
+		const state = await persistSessionState(
+			{ persistState: true },
+			async () => TEST_STATE,
+			{
+				profileName: testProfile,
+				resolveMaxSizeBytes: () => {
+					throw new Error("corrupt trust.json");
+				},
+			},
+		);
+
+		expect(state).toEqual(TEST_STATE);
+		expect(loadStorageState(testProfile)?.cookies).toHaveLength(1);
+		expect(warn).toHaveBeenCalledTimes(1);
+		expect(warn.mock.calls[0]?.[0]).toContain(
+			"Could not read browser.maxStorageStateSize",
+		);
+	});
+
+	it("skips threshold resolution for non-persistent sessions", async () => {
+		let resolved = 0;
+		const state = await persistSessionState(
+			{ persistState: false },
+			async () => TEST_STATE,
+			{
+				profileName: testProfile,
+				resolveMaxSizeBytes: () => {
+					resolved++;
+					return 1;
+				},
+			},
+		);
+
+		expect(state).toBeUndefined();
+		expect(resolved).toBe(0);
+	});
+
+	it("skips silently when the exporter returns undefined", async () => {
+		let resolved = 0;
+		const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+		const state = await persistSessionState(
+			{ persistState: true },
+			async () => undefined,
+			{
+				profileName: testProfile,
+				resolveMaxSizeBytes: () => {
+					resolved++;
+					return 1;
+				},
+			},
+		);
+
+		expect(state).toBeUndefined();
+		expect(resolved).toBe(0);
+		expect(warn).not.toHaveBeenCalled();
+		expect(loadStorageState(testProfile)).toBeNull();
+	});
+
+	it("swallows state-read failures and returns undefined", async () => {
+		const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+
+		const state = await persistSessionState(
+			{ persistState: true },
+			async () => {
+				throw new Error("RPC failed");
+			},
+			{ profileName: testProfile },
+		);
+
+		expect(state).toBeUndefined();
+		expect(warn).toHaveBeenCalledTimes(1);
+		expect(warn.mock.calls[0]?.[0]).toContain(
+			"Failed to auto-save storage state",
+		);
 	});
 });
 

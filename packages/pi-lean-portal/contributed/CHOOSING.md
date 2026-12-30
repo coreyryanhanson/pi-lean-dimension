@@ -36,17 +36,16 @@ introspection suites against it. Properties:
 - **Firefox-based** — a patched Firefox binary, so it shares Firefox's ARIA-tree
   shape with the shipped `firefox` / `firefox-py` backends.
 - **Fingerprint injected at browser launch** — via
-  `camoufox.NewBrowser(playwright, ...)`, not at context creation. This is why
-  Camoufox sets `_fingerprint_managed_context = True` and uses standard
+  `camoufox.AsyncNewBrowser(playwright, ...)`, not at context creation. This is
+  why Camoufox sets `_fingerprint_managed_context = True` and uses standard
   `browser.new_context()` rather than a custom context factory.
 - **`mw:`-prefix main-world eval** — `_eval_prefix = "mw:"` routes
   `page.evaluate` writes to the main world (Camoufox's isolated-world stealth
   otherwise blocks them). The bridge also sets `main_world_eval=True` in the
-  `NewBrowser` kwargs.
+  `AsyncNewBrowser` kwargs.
 - **Eval-based scroll** — leaves the base default (`_scroll_via_wheel = False`):
-  scroll goes through a `window.scrollBy` eval. (On the current `159.0-beta.43`
-  binary both the wheel path and the eval path scroll; older binaries forced one
-  or the other.)
+  scroll goes through a `window.scrollBy` eval. If another binary moves the page
+  on only one path, set the flag accordingly.
 
 If you want a stealth backend and you do not have a strong reason to pick
 something else, use Camoufox via the template in
@@ -59,32 +58,24 @@ The contract is the **quirks schema** — the set of class attributes on
 `PlaywrightBridge` documented in
 `backends/python-base/pi_browser_bridge/playwright_base.py` (and reproduced in
 [`README.md`](./README.md#quirks-schema-reference)). Set the flags your engine
-needs as class attributes on a subclass, and override the launch hook that
-matches how your engine owns Playwright. There are two lifecycle patterns:
+needs as class attributes on a subclass, and override the launch hook:
 
-### Pattern 1 — Engine accepts an external Playwright instance
+### Launch hook
 
-The engine exposes a constructor like `NewBrowser(playwright, ...)` that takes
-an already-running Playwright and returns a browser. **Do not** override
-`_ensure_playwright` — let the base class own the Playwright lifecycle. Override
-**`_launch_browser` only**, handing the base-supplied `playwright` to the
-engine. (Camoufox is the example of this pattern; see `camoufox-py/bridge.py`.)
+The base class owns the Playwright lifecycle. Override **`_launch_browser`
+only** (async, await the engine launch), handing the base-supplied `playwright`
+(`self._pw`) to the engine. Do not override `_ensure_playwright` — it is the
+base class's single-flight startup/teardown state machine. Camoufox is the
+example: it calls `AsyncNewBrowser(self._pw, ...)` in `camoufox-py/bridge.py`.
 
-### Pattern 2 — Engine owns its own Playwright instance
+`create_browser_context()` still drives the page through the standard
+`BrowserContext` / `Page` path, so navigation, snapshot, click, etc. keep
+working unchanged.
 
-The engine brings its own Playwright (e.g. it wraps a context manager that
-starts Playwright internally). Override **`_ensure_playwright`** and
-**`_maybe_stop_playwright`** to delegate to the engine's context manager, and
-**do not call super** in those overrides — the base implementation would start a
-redundant Playwright. The base class's `_newBrowserContext` still drives the
-page through the standard `BrowserContext` / `Page` path, so navigation,
-snapshot, click, etc. keep working unchanged.
-
-In both patterns, read user launch options from
-`self.plugin_config.get("launch", {})` (forwarded via the `browser.init` RPC
-from `settings.json` `config.launch`), and surface a helpful `_install_hint`
-string so a missing binary tells the user what to run rather than failing
-opaquely.
+Read user launch options from `self.plugin_config.get("launch", {})` (forwarded
+via the `browser.init` RPC from `settings.json` `config.launch`), and surface a
+helpful `_install_hint` string so a missing binary tells the user what to run
+rather than failing opaquely.
 
 ## Trade-offs
 
@@ -92,9 +83,8 @@ opaquely.
 - **Per-engine venv** at `user-backends/<name>-py/.venv/` — each stealth backend
   maintains its own dependencies.
 - **Humanized input** — `humanize=True` (Camoufox default) adds human-like
-  bezier mouse motion. On the current pinned binary it is timing-neutral (clicks
-  and moves measure the same as `humanize=false`); older binaries slowed clicks
-  (~1.5s each), which matters only for bulk automation.
+  bezier mouse motion; set `humanize=false` if timing matters for bulk
+  automation.
 - **`xvfb` on Linux** for `headless='virtual'` modes; true headless
   (`headless=True`) works without it.
 - **Back-navigation may be limited on patched binaries.** Camoufox keeps session

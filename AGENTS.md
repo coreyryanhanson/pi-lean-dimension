@@ -54,7 +54,7 @@ npm run fmt:py:check                     # ruff format check over Python (via uv
 npm run fmt:md                           # prettier --write over markdown
 npm run fmt:json                         # prettier --write over JSON/YAML
 npm run typecheck                        # tsc --noEmit per workspace package
-npm run test:py-bridge                   # Python bridge unit tests (pytest, no browser)
+npm run test:py-bridge                   # Python bridge tests (pytest; live tests auto-skip without browsers)
 npm run test:miniwob                     # MiniWoB++ cross-engine suite (auto-skips without browsers) — see bench/AGENTS.md
 npm run setup:miniwob                    # one-time clone of MiniWoB++ content
 npm run test:watch                       # vitest in watch mode
@@ -192,13 +192,15 @@ glyph follows `changed`/`restored` on search's own id.
   accessibility parsing, url safety, plugin contract validation, browser toggle,
   fetch backend, python adapter). These are mocked unit tests — no real browser
   or MiniWoB content required.
-- **Python bridge unit tests** (`pi-lean-portal/backends/python-base/tests/`):
-  pure-logic pytest tests for the shared `pi_browser_bridge` library
-  (accessibility, bot-detection, JSON-RPC transport, chromium-py/firefox-py
-  routing, `PlaywrightBridge` stealth-quirk flags). Use fakes/mocks; the
-  `playwright` import is lazily guarded, so they need only `pytest>=9.0` — no
-  Playwright wheel, no browser binaries. Run via `npm run test:py-bridge`; wired
-  into the `structural` CI job.
+- **Python bridge tests** (`pi-lean-portal/backends/python-base/tests/`): pytest
+  tests for the shared `pi_browser_bridge` library (accessibility,
+  bot-detection, JSON-RPC transport, chromium-py/firefox-py routing,
+  `PlaywrightBridge` stealth-quirk flags, async protocol v2). Unit tests use
+  fakes/mocks; the `playwright` import is lazily guarded. Live async-bridge
+  cancellation/disconnect tests (`test_live_async_bridge.py`) auto-skip without
+  a Chromium binary and run in CI against both the workspace Playwright (1.65.x)
+  and a separate 1.64.1 floor environment. Run via `npm run test:py-bridge`;
+  wired into the `structural` CI job.
 - **MiniWoB behavioral tests** (`bench/miniwob/suites/`): behavioral evaluation
   against real browser engines (MiniWoB tasks, browser interaction pipeline
   verification). These require a live browser and MiniWoB++ content.
@@ -233,19 +235,24 @@ and the coverage ceiling. Decision record:
 
 ## CI Pipeline
 
-`.github/workflows/ci.yml` runs three jobs; the workflow file is the source of
+`.github/workflows/ci.yml` runs four jobs; the workflow file is the source of
 truth for the step lists.
 
 - **`structural`** — every PR/push and manual dispatch. Fast, no browser: md
   lint, oxfmt/oxlint format+lint gates, ruff lint/format gates (Python tooling
-  runs via `uv`), `npm run test:ci`, Python bridge unit tests (Python 3.12 via
-  uv).
+  runs via `uv`), `npm run test:ci`, Python bridge tests (Python 3.12 via uv;
+  live browser tests auto-skip).
+- **`playwright-floor`** — every PR/push and manual dispatch. Provisions a
+  separate `playwright==1.64.1` venv outside the workspace lock, installs
+  Chromium, and runs the live Python bridge cancellation/quiescence tests for
+  the awaited-abort path.
 - **`miniwob`** — always on push/PR, opt-in on `workflow_dispatch`. Depends on
   `structural`; installs Chromium + Firefox (Node) and uv-syncs the Python
   bridge environment from the committed `uv.lock`, then runs the remote-attach
-  contract suites and `npm run test:miniwob` over `bench/miniwob/suites/`. Each
-  suite auto-skips without its browser prereqs, which keeps bare CI green
-  without path filtering.
+  contract suites, the shipped `-py` contract/persistence suites, the live
+  Python bridge tests under the workspace Playwright (1.65.x), and
+  `npm run test:miniwob` over `bench/miniwob/suites/`. Each suite auto-skips
+  without its browser prereqs, which keeps bare CI green without path filtering.
 - **`contributed`** — opt-in only, depends on `structural`. Installs the pinned
   Camoufox stack from `packages/pi-lean-portal/contributed/camoufox-py/pin.json`
   and runs its contract + user-backends suites. The pinned stack and its upgrade
@@ -253,8 +260,8 @@ truth for the step lists.
   stack").
 
 Both `workflow_dispatch` inputs (**miniwob**, **contributed**) default to off,
-so a bare manual run only exercises `structural`. Never bypass the MiniWoB
-preflight gate — see [`bench/AGENTS.md`](bench/AGENTS.md).
+so a bare manual run only exercises `structural` and `playwright-floor`. Never
+bypass the MiniWoB preflight gate — see [`bench/AGENTS.md`](bench/AGENTS.md).
 
 ## Formatting
 

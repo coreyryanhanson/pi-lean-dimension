@@ -3,22 +3,21 @@
  * `/web cookies` flows — the single gate before any live plugin call.
  *
  * Shared cookie contract (flow modules document only their own invariants):
- * - Target: every subcommand acts on the resolved profile (conversation
- *   default > settings default `browser.defaultProfile`); the running
- *   session's profile never overrides it. `import` refuses an unresolvable
+ * - Target: every subcommand acts on the resolved profile (explicit >
+ *   conversation default > record baseline > settings default
+ *   `browser.defaultProfile`). `import` refuses an unresolvable
  *   session id; `list`/`clear`/`remove`/`forget` degrade to none handling.
  *   None mode acts on a live none-mode session's ephemeral jar and refuses
  *   without one; `import`/`export` always refuse.
  * - Live vs disk: the live jar is used only when this conversation's own
  *   session record holds a running, non-crashed context on that profile whose
- *   plugin is registered and passes the synchronous `hasLiveContext(taskId)`
+ *   plugin is registered and passes the synchronous `hasLiveContext(contextKey)`
  *   probe — a field read with no browser contact, so a cookie command cannot
  *   respawn a dead bridge or launch a browser. Otherwise the saved state on
  *   disk is read/written
  *   (labelled as saved; missing file lists empty; corrupt state is refused or
  *   repaired per flow). Live calls go straight to the owning plugin, never
- *   the router (`requireInteractiveSession` would create a session and
- *   navigate).
+ *   through navigation (which could create or navigate a session).
  * - Live failures re-run the probe: verified-dead → disk path; verified-alive
  *   → refusal with nothing modified (mid-batch destructive failures abort and
  *   skip the disk write).
@@ -51,6 +50,7 @@ import {
 } from "./core/profile-resolution.js";
 import { errMessage } from "./core/shared/errors.js";
 import { sessionManager } from "./core/shared/session-manager.js";
+import { taskId } from "./core/shared/task-id.js";
 
 /** A resolved cookie target that can act (everything except a refusal). */
 export type ResolvedCookieTarget = Exclude<ProfileTarget, { kind: "refusal" }>;
@@ -62,7 +62,11 @@ export function resolveCookieTarget(
 	ctx: ExtensionContext,
 	policy: UnresolvableSessionPolicy,
 ): ProfileTarget {
-	return resolveProfileTarget(gatherProfileTiers(ctx), policy);
+	const baseline = sessionManager.getProfileBaseline(taskId(ctx));
+	return resolveProfileTarget(
+		{ ...gatherProfileTiers(ctx), recordBaseline: baseline },
+		policy,
+	);
 }
 
 /** Outcome of the own-session live-jar dispatch. `live` carries the plugin
@@ -70,7 +74,7 @@ export function resolveCookieTarget(
  * matched the target — the caller may name it in a saved-state label (the
  * dispatch's only consumer of the signal). */
 type LiveDispatch =
-	| { live: true; plugin: BrowserPlugin }
+	| { live: true; plugin: BrowserPlugin; contextKey: string }
 	| { live: false; crashedMatch: boolean };
 
 /** Own-session live-jar gate (`resolveLiveJar`); `target === undefined` is the
@@ -79,8 +83,11 @@ export function liveDispatch(
 	tid: string,
 	target: string | undefined,
 ): LiveDispatch {
-	const gate = resolveLiveJar(sessionManager.getSession(tid), target);
-	if ("plugin" in gate) return { live: true, plugin: gate.plugin };
+	const record = sessionManager.getActiveSession(tid);
+	const gate = resolveLiveJar(record, target);
+	if ("plugin" in gate && record) {
+		return { live: true, plugin: gate.plugin, contextKey: record.contextKey };
+	}
 	if ("skip" in gate && gate.skip === "crashed")
 		return { live: false, crashedMatch: true };
 	return { live: false, crashedMatch: false };

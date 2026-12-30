@@ -8,8 +8,7 @@
  * → storage-state.json on disk → third navigate still clean.
  *
  * This helper owns the six `it` blocks and the consent-dialog click flow
- * that every persistence file previously copy-pasted. The caller is
- * responsible for:
+ * shared by every persistence test file. The caller is responsible for:
  *
  *   - Prerequisite probing (path-based venv probe or `probeUserBackend`)
  *   - Adapter construction (choosing shipped vs contributed paths)
@@ -17,14 +16,16 @@
  *   - Passing `describe` or `describe.skip` depending on availability
  *
  * The helper references no backend names and no stealth-engine identifiers.
- * It is git-tracked and policy-clean.
  *
  * @module
  */
 
 import { it, expect, beforeAll, afterAll } from "vitest";
 import type { BrowserPlugin } from "../../core/plugin-api.js";
+import { contextKeyFor } from "../../core/shared/context-key.js";
 import { sessionManager } from "../../core/shared/session-manager.js";
+import { persistContextStorageState } from "../../core/context-disposal.js";
+import { seedSession } from "./session-fixtures.js";
 import {
 	loadStorageState,
 	deleteStorageState,
@@ -97,10 +98,10 @@ export interface PersistenceSuiteOptions {
  * suite.  The helper does **not** probe — that is the caller's job.
  *
  * Six `it` blocks (all parametrised with `opts.name` for attribution):
- * 1. Navigate with named profile → consent dialog visible
+ * 1. Navigate for the test profile → consent dialog visible
  * 2. Click Accept All → cookie set, dialog closes
- * 3. Create session + set persistState (simulates the router's setup)
- * 4. Re-navigate with same profile → dialog absent (cookies survived)
+ * 3. Record persistence policy and export/save a framework checkpoint
+ * 4. Re-navigate with preloaded state → dialog absent (cookies survived)
  * 5. storage-state.json on disk with the consent cookie
  * 6. Third navigate → still no dialog (persistence confirmed)
  *
@@ -119,7 +120,8 @@ export function runPersistenceSuite(
 		describeTimeout = 120_000,
 	} = opts;
 
-	const TASK_ID = `${name}-persistence`;
+	const BASE_TASK_ID = `${name}-persistence`;
+	const TASK_ID = contextKeyFor(BASE_TASK_ID, name);
 
 	describeFn(
 		`${name} cookie persistence across navigations`,
@@ -134,13 +136,12 @@ export function runPersistenceSuite(
 
 			afterAll(async () => {
 				await plugin.cleanupAll().catch(() => {});
+				sessionManager.removeSessionByContextKey(TASK_ID);
 				deleteStorageState(TEST_PROFILE);
 			});
 
 			it(`${name}: navigates — consent dialog is visible`, async () => {
-				const nav = await plugin.navigate(getServerUrl(), TASK_ID, navTimeout, {
-					profile: TEST_PROFILE,
-				});
+				const nav = await plugin.navigate(getServerUrl(), TASK_ID, navTimeout);
 				expect(nav.success).toBe(true);
 				expect(nav.title).toContain("Cookie Persistence Test");
 				expect(nav.snapshot).toContain("Consent");
@@ -166,21 +167,23 @@ export function runPersistenceSuite(
 				}
 			});
 
-			it(`${name}: creates session and sets persistState (simulating the router's setup)`, async () => {
-				sessionManager.createSession(TASK_ID, name);
-				const session = sessionManager.getSession(TASK_ID);
+			it(`${name}: records persistence policy and saves a framework checkpoint`, async () => {
+				seedSession(BASE_TASK_ID, name, TASK_ID);
+				sessionManager.updateSessionByContextKey(TASK_ID, {
+					persistState: true,
+					profileName: TEST_PROFILE,
+				});
+				const session = sessionManager.getSessionByContextKey(TASK_ID);
 				expect(session).toBeDefined();
-				if (session) {
-					session.persistState = true;
-					session.profileName = TEST_PROFILE;
-				}
+				const saved = await persistContextStorageState(session, plugin);
+				expect(saved).toBeDefined();
 			});
 
 			it(`${name}: navigates again — consent dialog does NOT reappear (cookies persisted)`, async () => {
-				// Mirror the router: it preloads storageState from disk on every
-				// navigate, so the plugin's live-context state must win over it.
+				// Mirror the router: checkpoint state is on disk before navigate,
+				// and a fresh context receives that preloaded state while a
+				// reused context keeps its own live state.
 				const nav = await plugin.navigate(getServerUrl(), TASK_ID, navTimeout, {
-					profile: TEST_PROFILE,
 					storageState: loadStorageState(TEST_PROFILE) ?? undefined,
 				});
 				expect(nav.success).toBe(true);
@@ -204,7 +207,6 @@ export function runPersistenceSuite(
 
 			it(`${name}: third navigate also has no consent dialog (persistence confirmed)`, async () => {
 				const nav = await plugin.navigate(getServerUrl(), TASK_ID, navTimeout, {
-					profile: TEST_PROFILE,
 					storageState: loadStorageState(TEST_PROFILE) ?? undefined,
 				});
 				expect(nav.success).toBe(true);

@@ -7,16 +7,20 @@
  * crashed. Structural: launchBrowser stubbed, no browser.
  */
 
-import { EventEmitter } from "node:events";
 import { beforeEach, describe, expect, it } from "vitest";
-import type { Browser, BrowserContext, Page } from "playwright";
-import { PlaywrightPluginBase } from "../backends/playwright-base/playwright-plugin.js";
-import { DEFAULT_CAPABILITIES } from "../core/plugin-api.js";
+import type { Browser, Page } from "playwright";
+import {
+	registerPluginDisconnectHandler,
+	type PluginDisconnectReport,
+} from "../core/plugin-api.js";
 import { sessionManager } from "../core/shared/session-manager.js";
-
-// Playwright's Browser/Context/Page are EventEmitters at runtime; the fakes
-// provide only the members the disconnect path touches.
-type FakeBrowser = Browser & EventEmitter;
+import { seedSession } from "./helpers/session-fixtures.js";
+import { handlePluginDisconnect } from "../core/router.js";
+import {
+	makeFakeBrowser,
+	makeTestPlugin,
+	type FakeBrowser,
+} from "./helpers/playwright-fakes.js";
 
 // Plugin private surface the tests reach into.
 type PluginInternals = {
@@ -25,45 +29,31 @@ type PluginInternals = {
 	_browserInit: Promise<Browser> | null;
 	_clearBrowser(): void;
 	_pages: Map<string, unknown>;
+	_currentOrigin(): string | undefined;
 };
 
-function makeBrowser(): FakeBrowser {
-	const browser = new EventEmitter() as unknown as FakeBrowser;
-	browser.newContext = async () => {
-		const context = new EventEmitter() as unknown as BrowserContext;
-		context.newPage = async () => new EventEmitter() as unknown as Page;
-		return context;
-	};
-	return browser;
-}
-
 function makePlugin(
-	launchImpl?: (browsers: FakeBrowser[]) => Promise<Browser>,
-): {
-	plugin: PlaywrightPluginBase;
-	browsers: FakeBrowser[];
-} {
+	launchImpl?: (browsers: FakeBrowser[]) => Promise<Browser | FakeBrowser>,
+	options?: { captureUserAgent?: boolean },
+) {
 	const browsers: FakeBrowser[] = [];
-	class TestPlugin extends PlaywrightPluginBase {
-		readonly name = "test-guard";
-		readonly capabilities = DEFAULT_CAPABILITIES;
-		protected get userAgent(): string {
-			return "test-agent";
-		}
-		protected get installHint(): string {
-			return "test hint";
-		}
-		protected async launchBrowser(): Promise<Browser> {
+	const plugin = makeTestPlugin({
+		name: "test-guard",
+		captureUserAgent: options?.captureUserAgent ?? false,
+		userAgent: "test-agent",
+		installHint: "test hint",
+		launchBrowser: async () => {
 			if (launchImpl) return launchImpl(browsers);
-			const browser = makeBrowser();
+			const browser = makeFakeBrowser();
 			browsers.push(browser);
 			return browser;
-		}
-	}
-	return { plugin: new TestPlugin(), browsers };
+		},
+	});
+	return { plugin, browsers };
 }
 
 beforeEach(() => {
+	registerPluginDisconnectHandler(handlePluginDisconnect);
 	sessionManager.removeAll();
 });
 
@@ -71,13 +61,17 @@ describe("stale-disconnect identity guard", () => {
 	it("a live disconnect marks sessions crashed and nulls the browser", async () => {
 		const { plugin } = makePlugin();
 		const p = plugin as unknown as PluginInternals;
-		sessionManager.createSession("t1", "test-guard");
-		await p.getOrCreateContext("t1");
+		const record = seedSession("t1", "test-guard");
+		const contextKey = record.contextKey;
+		await p.getOrCreateContext(contextKey);
 		const browser = p._browser!;
+		const origin = p._currentOrigin();
+		if (origin)
+			sessionManager.updateSessionByContextKey(contextKey, { origin });
 
 		browser.emit("disconnected");
 
-		expect(sessionManager.getSession("t1")?.crashed).toBe(true);
+		expect(sessionManager.getActiveSession("t1")?.crashed).toBe(true);
 		expect(p._browser).toBeNull();
 		// The init memo clears with the browser — one helper owns that pair.
 		expect(p._browserInit).toBeNull();
@@ -86,24 +80,30 @@ describe("stale-disconnect identity guard", () => {
 	it("a stale disconnect from a replaced browser leaves the live browser and its sessions untouched", async () => {
 		const { plugin, browsers } = makePlugin();
 		const p = plugin as unknown as PluginInternals;
-		sessionManager.createSession("t1", "test-guard");
-		await p.getOrCreateContext("t1");
+		const r1 = seedSession("t1", "test-guard");
+		await p.getOrCreateContext(r1.contextKey);
 		const first = browsers[0]!;
+		const o1 = p._currentOrigin();
+		if (o1)
+			sessionManager.updateSessionByContextKey(r1.contextKey, { origin: o1 });
 		// Simulate what cleanupAll / reconnect does: the old browser is
 		// retired and a new one becomes the shared instance before the old
 		// socket's disconnect event is delivered.
 		p._clearBrowser();
-		sessionManager.createSession("t2", "test-guard");
-		await p.getOrCreateContext("t2");
+		const r2 = seedSession("t2", "test-guard");
+		await p.getOrCreateContext(r2.contextKey);
 		const second = browsers[1]!;
+		const o2 = p._currentOrigin();
+		if (o2)
+			sessionManager.updateSessionByContextKey(r2.contextKey, { origin: o2 });
 		expect(p._browser).toBe(second);
 
 		first.emit("disconnected");
 
 		expect(p._browser).toBe(second);
-		expect(sessionManager.getSession("t1")?.crashed).toBe(false);
-		expect(sessionManager.getSession("t2")?.crashed).toBe(false);
-		expect(p._pages.has("t2")).toBe(true);
+		expect(sessionManager.getActiveSession("t1")?.crashed).toBe(false);
+		expect(sessionManager.getActiveSession("t2")?.crashed).toBe(false);
+		expect(p._pages.has(r2.contextKey)).toBe(true);
 	});
 
 	it("a cleanup during an in-flight launch disposes the stale browser instead of publishing it", async () => {
@@ -115,14 +115,14 @@ describe("stale-disconnect identity guard", () => {
 				}),
 		);
 		const p = plugin as unknown as PluginInternals;
-		sessionManager.createSession("t1", "test-guard");
+		seedSession("t1", "test-guard");
 		const launching = p.getOrCreateContext("t1");
 
 		// Cleanup fires while the launch is still in flight — there is nothing
 		// to close yet, so the late-arriving browser must never be published.
 		await plugin.cleanupAll();
 
-		const orphan = makeBrowser();
+		const orphan = makeFakeBrowser();
 		let closed = false;
 		orphan.close = async () => {
 			closed = true;
@@ -138,12 +138,35 @@ describe("stale-disconnect identity guard", () => {
 	it("concurrent first navigates share a single browser launch", async () => {
 		const { plugin, browsers } = makePlugin();
 		const p = plugin as unknown as PluginInternals;
-		sessionManager.createSession("t1", "test-guard");
-		sessionManager.createSession("t2", "test-guard");
+		seedSession("t1", "test-guard");
+		seedSession("t2", "test-guard");
 		await Promise.all([p.getOrCreateContext("t1"), p.getOrCreateContext("t2")]);
 
 		expect(browsers).toHaveLength(1);
 		expect(p._browser).toBe(browsers[0]!);
+	});
+
+	it("does not report a disconnect for intentional cleanupAll", async () => {
+		const reports: PluginDisconnectReport[] = [];
+		registerPluginDisconnectHandler((report) => reports.push(report));
+		try {
+			const { plugin } = makePlugin(async (created) => {
+				const browser = makeFakeBrowser();
+				browser.close = async () => {
+					browser.emit("disconnected");
+				};
+				created.push(browser);
+				return browser;
+			});
+			const p = plugin as unknown as PluginInternals;
+			await p.getOrCreateContext("t1");
+
+			await plugin.cleanupAll();
+
+			expect(reports).toEqual([]);
+		} finally {
+			registerPluginDisconnectHandler(handlePluginDisconnect);
+		}
 	});
 
 	it("a failed launch clears the memo so the next navigate retries", async () => {
@@ -151,7 +174,7 @@ describe("stale-disconnect identity guard", () => {
 		const { plugin, browsers } = makePlugin(async (created) => {
 			attempts++;
 			if (attempts === 1) throw new Error("ECONNREFUSED");
-			const browser = makeBrowser();
+			const browser = makeFakeBrowser();
 			created.push(browser);
 			return browser;
 		});
@@ -163,5 +186,36 @@ describe("stale-disconnect identity guard", () => {
 		await p.getOrCreateContext("t1");
 		expect(attempts).toBe(2);
 		expect(p._browser).toBe(browsers[0]!);
+	});
+
+	it("treats a disconnect during UA capture as a launch failure", async () => {
+		let attempts = 0;
+		const { plugin, browsers } = makePlugin(
+			async (created) => {
+				attempts++;
+				const browser = makeFakeBrowser();
+				browser.newPage = async () => {
+					if (attempts === 1) browser.emit("disconnected");
+					return {
+						evaluate: async () => "Test UA",
+						close: async () => {},
+					} as unknown as Page;
+				};
+				created.push(browser);
+				return browser;
+			},
+			{ captureUserAgent: true },
+		);
+		const p = plugin as unknown as PluginInternals;
+
+		await expect(p.getOrCreateContext("t1")).rejects.toThrow(
+			"disconnected during launch",
+		);
+		expect(p._browser).toBeNull();
+		expect(p._browserInit).toBeNull();
+
+		await p.getOrCreateContext("t1");
+		expect(attempts).toBe(2);
+		expect(p._browser).toBe(browsers[1]!);
 	});
 });

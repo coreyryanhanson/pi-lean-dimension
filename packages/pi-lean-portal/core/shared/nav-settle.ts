@@ -32,9 +32,8 @@ export interface NavigationSettlePage {
 /** Options for `waitForNavigationSettle`. */
 interface NavigationSettleOptions {
 	/**
-	 * Maximum time (ms) to wait for page readiness (load + networkidle)
-	 * when a navigation is detected.  Shared budget for both waits.
-	 * Default: 5000.
+	 * Maximum time (ms) for each page-readiness wait (load and networkidle)
+	 * when a navigation is detected. Default: 5000.
 	 */
 	navTimeoutMs?: number;
 	/**

@@ -25,6 +25,7 @@ import {
 } from "vitest";
 import type {
 	BrowserPlugin,
+	InteractionResult,
 	PluginCapabilities,
 } from "../../core/plugin-api.js";
 import { startTestServer, type TestServer } from "./test-server.js";
@@ -249,6 +250,27 @@ function contractTestHandler(
 	res.end(NOT_FOUND_HTML);
 }
 
+function expectInteractionShape(result: InteractionResult): void {
+	expect(result).toBeDefined();
+	expect(typeof result.success).toBe("boolean");
+	if (result.success) {
+		if (result.snapshot !== undefined) {
+			expect(typeof result.snapshot).toBe("string");
+		}
+		if (result.elementCount !== undefined) {
+			expect(typeof result.elementCount).toBe("number");
+		}
+		if (result.newUrl !== undefined) {
+			expect(typeof result.newUrl).toBe("string");
+		}
+		if (result.newTitle !== undefined) {
+			expect(typeof result.newTitle).toBe("string");
+		}
+	} else {
+		expect(result.error).toBeTruthy();
+	}
+}
+
 // ─── Main Export ─────────────────────────────────────────────────
 
 /**
@@ -347,8 +369,15 @@ export function runContractTests(
 					expect(result.url).toBeTruthy();
 					expect(result.snapshot).toBeTruthy();
 					expect(result.elementCount).toBeGreaterThanOrEqual(0);
+					expect(typeof result.origin).toBe("string");
+					expect(result.origin).toBeTruthy();
 				} else {
 					expect(result.error).toBeTruthy();
+					if (result.errorKind !== undefined) {
+						expect(["not-installed", "cancelled", "context-gone"]).toContain(
+							result.errorKind,
+						);
+					}
 				}
 			});
 
@@ -376,6 +405,22 @@ export function runContractTests(
 					expect(result.botDetected).toBeFalsy();
 				}
 			});
+
+			_it("classifies a pre-aborted navigation as cancelled", async () => {
+				const controller = new AbortController();
+				controller.abort();
+
+				const result = await plugin.navigate(
+					"https://example.com/",
+					TASK_ID,
+					30_000,
+					{ signal: controller.signal },
+				);
+
+				expect(result.success).toBe(false);
+				expect(result.errorKind).toBe("cancelled");
+				expect(result.error).toBeTruthy();
+			});
 		});
 
 		// ─── Snapshot ─────────────────────────────────────────
@@ -395,9 +440,23 @@ export function runContractTests(
 				if (result.success) {
 					expect(result.snapshot).toBeTruthy();
 					expect(result.elementCount).toBeGreaterThanOrEqual(0);
+					expect(typeof result.url).toBe("string");
+					expect(result.url).toBeTruthy();
+					expect(typeof result.title).toBe("string");
 				} else {
 					expect(result.error).toBeTruthy();
 				}
+			});
+
+			_it("reports context-gone after cleanup", async () => {
+				await plugin.navigate("https://example.com/", TASK_ID, 30_000);
+				await plugin.cleanup(TASK_ID);
+
+				const result = await plugin.snapshot(TASK_ID);
+
+				expect(result.success).toBe(false);
+				expect(result.error).toBeTruthy();
+				expect(result.errorKind).toBe("context-gone");
 			});
 		});
 
@@ -410,20 +469,7 @@ export function runContractTests(
 				// Use a ref that might exist; structural test just checks shape
 				const result = await plugin.click(TASK_ID, "@e1");
 
-				expect(result).toBeDefined();
-				expect(typeof result.success).toBe("boolean");
-
-				if (result.success) {
-					// snapshot and elementCount are optional on success
-					if (result.snapshot !== undefined) {
-						expect(typeof result.snapshot).toBe("string");
-					}
-					if (result.elementCount !== undefined) {
-						expect(typeof result.elementCount).toBe("number");
-					}
-				} else {
-					expect(result.error).toBeTruthy();
-				}
+				expectInteractionShape(result);
 			});
 		});
 
@@ -435,19 +481,7 @@ export function runContractTests(
 
 				const result = await plugin.type(TASK_ID, "@e1", "hello");
 
-				expect(result).toBeDefined();
-				expect(typeof result.success).toBe("boolean");
-
-				if (result.success) {
-					if (result.snapshot !== undefined) {
-						expect(typeof result.snapshot).toBe("string");
-					}
-					if (result.elementCount !== undefined) {
-						expect(typeof result.elementCount).toBe("number");
-					}
-				} else {
-					expect(result.error).toBeTruthy();
-				}
+				expectInteractionShape(result);
 			});
 		});
 
@@ -459,16 +493,7 @@ export function runContractTests(
 
 				const result = await plugin.scroll(TASK_ID, "down");
 
-				expect(result).toBeDefined();
-				expect(typeof result.success).toBe("boolean");
-
-				if (result.success) {
-					if (result.snapshot !== undefined) {
-						expect(typeof result.snapshot).toBe("string");
-					}
-				} else {
-					expect(result.error).toBeTruthy();
-				}
+				expectInteractionShape(result);
 			});
 
 			_it("accepts 'up' direction", async () => {
@@ -489,23 +514,7 @@ export function runContractTests(
 
 				const result = await plugin.goBack(TASK_ID);
 
-				expect(result).toBeDefined();
-				expect(typeof result.success).toBe("boolean");
-
-				if (result.success) {
-					// newUrl and newTitle are optional
-					if (result.newUrl !== undefined) {
-						expect(typeof result.newUrl).toBe("string");
-					}
-					if (result.newTitle !== undefined) {
-						expect(typeof result.newTitle).toBe("string");
-					}
-					if (result.snapshot !== undefined) {
-						expect(typeof result.snapshot).toBe("string");
-					}
-				} else {
-					expect(result.error).toBeTruthy();
-				}
+				expectInteractionShape(result);
 			});
 		});
 
@@ -517,16 +526,7 @@ export function runContractTests(
 
 				const result = await plugin.press(TASK_ID, "Enter");
 
-				expect(result).toBeDefined();
-				expect(typeof result.success).toBe("boolean");
-
-				if (result.success) {
-					if (result.snapshot !== undefined) {
-						expect(typeof result.snapshot).toBe("string");
-					}
-				} else {
-					expect(result.error).toBeTruthy();
-				}
+				expectInteractionShape(result);
 			});
 		});
 

@@ -10,12 +10,11 @@ showing up as a behavioural regression.
 """
 
 import importlib.util
-import io
 import sys
 import types
 from pathlib import Path
 
-import pytest
+from conftest import run_async
 
 _BRIDGE_PATH = (
     Path(__file__).resolve().parents[3] / "contributed" / "camoufox-py" / "bridge.py"
@@ -38,7 +37,13 @@ class TestCamoufoxBridgeQuirkContract:
 
     def test_describe_quirks_reports_the_contract(self) -> None:
         bridge = _load_bridge_class()()
-        result = bridge.handle_command("browser.describeQuirks", {}, 1)
+        init = run_async(
+            bridge.handle_command(
+                "browser.init", {"config": {}, "protocolVersion": 2}, 0
+            )
+        )
+        assert init["result"] == {"ok": True, "protocolVersion": 2}
+        result = run_async(bridge.handle_command("browser.describeQuirks", {}, 1))
         q = result["result"]
         assert q["eval_prefix"] == "mw:"
         assert q["retry_context_destroyed"] is True
@@ -49,50 +54,71 @@ class TestCamoufoxBridgeQuirkContract:
         assert q["fingerprint_managed_context"] is True
 
 
-class TestLaunchStdoutHygiene:
-    """The launch window redirects third-party stdout prints (camoufox
-    print()s to stdout with no file=stderr) to stderr so the JSON-RPC wire
-    stays clean, restoring ``sys.stdout`` even when the launch fails."""
+class TestAsyncLaunchContract:
+    """The template prepares Camoufox before the loop and awaits AsyncNewBrowser."""
 
     @staticmethod
-    def _install_camoufox_stub(monkeypatch, new_browser):
+    def _install_camoufox_stub(monkeypatch, async_new_browser):
         stub = types.ModuleType("camoufox")
-        stub.__dict__["NewBrowser"] = new_browser
+        stub.__dict__["AsyncNewBrowser"] = async_new_browser
         monkeypatch.setitem(sys.modules, "camoufox", stub)
 
-    def test_launch_redirects_stdout_pollution_to_stderr(self, monkeypatch) -> None:
-        """camoufox's launch-time prints go to stderr; stdout stays clean."""
-        real_stdout = sys.stdout
+    def test_launch_uses_async_new_browser_with_kwargs_mapping(
+        self, monkeypatch
+    ) -> None:
+        captured = {}
 
-        def new_browser(pw, **kwargs):
-            print("Skipping unknown patch: X")
+        async def async_new_browser(pw, **kwargs):
+            captured["pw"] = pw
+            captured["kwargs"] = kwargs
             return "browser-sentinel"
 
-        self._install_camoufox_stub(monkeypatch, new_browser)
+        self._install_camoufox_stub(monkeypatch, async_new_browser)
         bridge = _load_bridge_class()()
+        bridge._lifecycle.pw = "pw-sentinel"
+        bridge._plugin_config = {
+            "launch": {
+                "headless": False,
+                "os": "linux",
+                "geoip": False,
+                "humanize": False,
+                "enableCache": False,
+                "fingerprintPreset": "preset",
+                "executablePath": "/tmp/browser",
+                "proxy": {"server": "http://proxy"},
+                "mainWorldEval": False,
+            }
+        }
 
-        captured_out, captured_err = io.StringIO(), io.StringIO()
-        sys.stdout, sys.stderr = captured_out, captured_err
-        try:
-            result = bridge._launch_browser()
-        finally:
-            sys.stdout, sys.stderr = real_stdout, sys.stderr
+        bridge._prepare_camoufox()
+        # Removing the module proves launch uses the prepared reference rather
+        # than importing inside the awaited launch.
+        sys.modules.pop("camoufox", None)
+        result = run_async(bridge._launch_browser())
 
         assert result == "browser-sentinel"
-        assert captured_out.getvalue() == ""
-        assert "Skipping unknown patch" in captured_err.getvalue()
-        assert sys.stdout is real_stdout
+        assert captured["pw"] == "pw-sentinel"
+        assert captured["kwargs"] == {
+            "headless": False,
+            "os": "linux",
+            "geoip": False,
+            "humanize": False,
+            "enable_cache": False,
+            "fingerprint_preset": "preset",
+            "executable_path": "/tmp/browser",
+            "proxy": {"server": "http://proxy"},
+            "main_world_eval": False,
+        }
 
-    def test_launch_restores_stdout_on_error(self, monkeypatch) -> None:
-        """``sys.stdout`` is restored even when the launch raises."""
-        real_stdout = sys.stdout
+    def test_prepare_imports_and_runs_pin_check_before_loop(self, monkeypatch) -> None:
+        checked = []
 
-        def new_browser(pw, **kwargs):
-            raise RuntimeError("launch failed")
+        async def async_new_browser(pw, **kwargs):
+            return "browser-sentinel"
 
-        self._install_camoufox_stub(monkeypatch, new_browser)
+        self._install_camoufox_stub(monkeypatch, async_new_browser)
         bridge = _load_bridge_class()()
-
-        with pytest.raises(RuntimeError, match="launch failed"):
-            bridge._launch_browser()
-        assert sys.stdout is real_stdout
+        bridge._check_pinned_version = lambda: checked.append(True)
+        camoufox = bridge._prepare_camoufox()
+        assert checked == [True]
+        assert bridge._camoufox is camoufox

@@ -99,8 +99,10 @@ async function performFetch(
 	const timeoutId = setTimeout(() => controller.abort(), timeoutMs);
 
 	// Wire up external signal
+	const onAbort = () => controller.abort();
 	if (signal) {
-		signal.addEventListener("abort", () => controller.abort(), { once: true });
+		if (signal.aborted) controller.abort();
+		else signal.addEventListener("abort", onAbort, { once: true });
 	}
 
 	try {
@@ -133,6 +135,7 @@ async function performFetch(
 		// Timer stays armed through the body read, so `timeout` bounds the
 		// whole request, not just the response headers.
 		clearTimeout(timeoutId);
+		signal?.removeEventListener("abort", onAbort);
 	}
 }
 
@@ -279,12 +282,9 @@ export function cleanupFetchTempFiles(taskId?: string): void {
 }
 
 /**
- * Decoupled web fetch entry point.
+ * Stateless HTTP fetch entry point.
  *
  * Pipeline: fetch → JS detection → bot detection → content capping
- *
- * This function is the new recommended way to perform a stateless HTTP fetch.
- * It replaces the router-level fetch dispatch that used to live in `router.ts navigate()`.
  */
 export async function webFetch(
 	options: WebFetchOptions,

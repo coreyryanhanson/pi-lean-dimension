@@ -75,17 +75,15 @@ vi.mock("../core/plugin-config.js", () => ({
 
 vi.mock("../core/shared/session-manager.js", () => ({
 	sessionManager: {
-		removeSession: vi.fn(),
-		createSession: vi.fn(),
-		getSession: vi.fn(() => ({
+		removeSessionByContextKey: vi.fn(),
+		getSessionByContextKey: vi.fn(() => ({
 			currentUrl: "",
 			currentTitle: "",
 			persistState: false,
 		})),
-		updateSession: vi.fn(),
+		updateSessionByContextKey: vi.fn(),
 		getStatus: vi.fn(() => "idle"),
-		setLastNav: vi.fn(),
-		getLastNav: vi.fn(() => null),
+		getProfileBaseline: vi.fn(() => undefined),
 		getSessionId: vi.fn(() => "test-session"),
 	},
 }));
@@ -161,7 +159,7 @@ describe("browser-navigate notify path", () => {
 			// pip hint; they never set errorKind, so the notify must stay silent.
 			label: "install-shaped error text without an errorKind tag",
 			error:
-				"ERROR: Playwright chromium is not installed.\n  pip install playwright",
+				"ERROR: Playwright chromium is not installed.\n  pip install -U 'playwright>=1.64.1'",
 			backendUsed: "chromium-py",
 		},
 	])("does not emit notify for $label", async ({ error, backendUsed }) => {
@@ -376,5 +374,71 @@ describe("profile-refusal rendering", () => {
 			.join("\n");
 		expect(text).toContain("📋 session");
 		expect(text).not.toContain("_session-abc123");
+	});
+});
+
+// ─── Cancelled-navigation rendering ────────────────────────────
+
+describe("cancelled-navigation rendering", () => {
+	const mockCtx = {
+		sessionManager: { getSessionId: vi.fn(() => "test-session") },
+		ui: {
+			notify: vi.fn(),
+			setStatus: vi.fn(),
+			theme: { fg: vi.fn((_c: string, t: string) => t) },
+		},
+	};
+
+	afterEach(() => {
+		vi.clearAllMocks();
+	});
+
+	it("reports cancellation without the site-failure prefix", async () => {
+		const { navigate } = await import("../core/router.js");
+		(navigate as ReturnType<typeof vi.fn>).mockResolvedValueOnce({
+			success: false,
+			url: "https://example.com/",
+			title: "",
+			snapshot: "",
+			elementCount: 0,
+			error: "Navigation cancelled.",
+			errorKind: "cancelled",
+			backendUsed: "chromium-py",
+			remainingBackend: "chromium",
+		});
+
+		const result = await browserNavigateTool.execute(
+			"call-cancel-1",
+			{ url: "https://example.com/" },
+			undefined,
+			undefined,
+			mockCtx as any,
+		);
+
+		const first = (result.content as Array<{ type: string; text: string }>)[0];
+		expect(first?.text).toContain("Navigation cancelled.");
+		expect(first?.text).toContain("Active backend remains: chromium");
+		expect(first?.text).not.toContain("Failed to load page");
+		expect((result.details as Record<string, unknown>).errorKind).toBe(
+			"cancelled",
+		);
+	});
+
+	it("renderResult prefixes the cancellation with 'Cancelled:'", () => {
+		const theme = { fg: (_c: string, t: string) => t } as any;
+		const rendered = browserNavigateTool.renderResult!(
+			{
+				content: [{ type: "text", text: "Navigation cancelled." }],
+				details: { error: true, errorKind: "cancelled" },
+			} as any,
+			{ expanded: false, isPartial: false },
+			theme,
+			undefined as any,
+		);
+		const text = (rendered as unknown as { render(w: number): string[] })
+			.render(200)
+			.join("\n");
+		expect(text).toContain("Cancelled:");
+		expect(text).not.toContain("Failed:");
 	});
 });

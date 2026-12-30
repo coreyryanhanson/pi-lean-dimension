@@ -54,8 +54,8 @@ export async function importCookies(
 		);
 	}
 
-	// Resolve the target profile — the user-chosen default (conversation
-	// default > settings default); session state never overrides it. Unlike
+	// Resolve the target profile with the shared tier precedence
+	// (conversation default > record baseline > settings default). Unlike
 	// navigate (console-warn + fall back to none, dropping the cookies), an
 	// unresolvable session id surfaces as a refusal here.
 	const target = resolveCookieTarget(ctx, "refuse");
@@ -82,8 +82,8 @@ export async function importCookies(
 	// before the disk persist so the import's write is the last write (a
 	// synced context's subsequent save preserves the imported cookies).
 	// Direct plugin calls via the shared traversal — never through the
-	// router, whose session resolution can auto-create and *navigate* a
-	// session; a cookie import must never launch a browser.
+	// router's navigation lifecycle; a cookie import must never launch a
+	// browser.
 	let synced = 0;
 	let syncFailed = 0;
 	// Skips are benign: a session that flipped already had its retire-save
@@ -99,9 +99,9 @@ export async function importCookies(
 	const { unreachable } = await forEachLiveSession(
 		profileName,
 		undefined,
-		async ({ taskId, plugin }) => {
+		async ({ contextKey, plugin }) => {
 			try {
-				const got = await plugin.getCookies(taskId);
+				const got = await plugin.getCookies(contextKey);
 				if (!got.success) {
 					syncFailed++;
 					return;
@@ -109,7 +109,7 @@ export async function importCookies(
 				// Re-check after the await: a concurrent navigate can flip the
 				// session's profile while this call is suspended, and pushing into
 				// the new owner's context would contaminate that profile's next save.
-				if (!stillOnProfile(taskId, profileName)) {
+				if (!stillOnProfile(contextKey, profileName)) {
 					syncSkipped++;
 					return;
 				}
@@ -119,7 +119,7 @@ export async function importCookies(
 				const lift = liftSecurityAttributes(got.cookies, parsed.cookies);
 				for (const k of lift.collidedKeys) collisionKeys.add(k);
 				for (const k of lift.rejectedKeys) rejectedKeys.add(k);
-				const added = await plugin.addCookies(taskId, lift.cookies);
+				const added = await plugin.addCookies(contextKey, lift.cookies);
 				if (added.success) synced++;
 				else syncFailed++;
 			} catch {

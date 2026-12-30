@@ -13,6 +13,7 @@ import { pluginRegistry } from "../core/plugin-registry.js";
 import { sessionManager } from "../core/shared/session-manager.js";
 import { removeAllSnapshotFiles } from "../core/shared/snapshot-cache.js";
 import { MockPlugin, makeConfig } from "./helpers/mock-plugin.js";
+import { contextKeyFor } from "../core/shared/context-key.js";
 
 // ─── Setup ───────────────────────────────────────────────────────
 
@@ -45,7 +46,7 @@ describe("Router dispatch", () => {
 			expect(navCalls).toHaveLength(1);
 			const [url, taskId, timeoutMs] = navCalls![0] as [string, string, number];
 			expect(url).toBe("https://example.com/");
-			expect(taskId).toBe("default");
+			expect(taskId).toBe(contextKeyFor("default", "mock"));
 			expect(timeoutMs).toBe(30_000);
 		});
 
@@ -101,15 +102,10 @@ describe("Router dispatch", () => {
 			expect(result.botDetectionWarning).toBe(true);
 		});
 
-		it("stores lastNav and creates a session on success", async () => {
+		it("creates an active session on success", async () => {
 			await router.navigate("https://example.com");
 
-			const lastNav = sessionManager.getLastNav("default");
-			expect(lastNav).toBeDefined();
-			expect(lastNav!.url).toBe("https://example.com/");
-			expect(lastNav!.pluginName).toBe("mock");
-
-			const session = sessionManager.getSession("default");
+			const session = sessionManager.getActiveSession("default");
 			expect(session).toBeDefined();
 			expect(session!.pluginName).toBe("mock");
 			expect(session!.currentUrl).toBe("https://example.com/");
@@ -128,7 +124,7 @@ describe("Router dispatch", () => {
 			await router.navigate("https://example.com");
 
 			// Session should be removed on failure
-			const session = sessionManager.getSession("default");
+			const session = sessionManager.getActiveSession("default");
 			expect(session).toBeUndefined();
 
 			// Plugin.cleanup should have been called
@@ -166,24 +162,29 @@ describe("Router dispatch", () => {
 			expect(mock.calls.get("snapshot")).toHaveLength(1);
 		});
 
-		it("returns error without an existing session or lastNav", async () => {
+		it("returns error without an existing session", async () => {
 			const result = await router.snapshot("other-task");
 			expect(result.success).toBe(false);
 			expect(result.error).toMatch(/no active session/i);
 		});
 
-		it("auto-creates session from lastNav and returns snapshot", async () => {
-			sessionManager.setLastNav(
-				"default",
-				"https://example.com",
-				"Mock",
-				"mock",
-			);
+		it("normalizes a throwing plugin into a failure result", async () => {
+			await router.navigate("https://example.com");
+			mock.shouldThrow.add("snapshot");
+
 			const result = await router.snapshot("default");
-			expect(result.success).toBe(true);
-			// Should have navigated to recreate the session
-			expect(mock.calls.get("navigate")).toHaveLength(1);
-			expect(mock.calls.get("snapshot")).toHaveLength(1);
+			expect(result).toMatchObject({
+				success: false,
+				snapshot: "",
+				elementCount: 0,
+				error: "snapshot failed",
+			});
+		});
+
+		it("does not implicitly recreate a missing session", async () => {
+			const result = await router.snapshot("default");
+			expect(result.success).toBe(false);
+			expect(mock.calls.get("navigate")).toBeUndefined();
 		});
 
 		it("compacts snapshot when full=false (default)", async () => {
@@ -204,17 +205,21 @@ describe("Router dispatch", () => {
 			expect(result.success).toBe(true);
 			expect(result.snapshot).toBe(longSnap);
 		});
+	});
 
-		it("returns error when auto-creation fails (lastNav plugin gone)", async () => {
-			sessionManager.setLastNav(
-				"default",
-				"https://example.com",
-				"Mock",
-				"extinct-plugin",
-			);
-			const result = await router.snapshot("default");
-			expect(result.success).toBe(false);
-			expect(result.error).toMatch(/no active session/i);
+	describe("snapshot metadata ownership", () => {
+		it("applies live url/title from snapshot results to the record", async () => {
+			await router.navigate("https://example.com");
+			mock.snapResult = {
+				snapshot: "- link [snap]",
+				elementCount: 1,
+				url: "https://snapped.example/",
+				title: "Snapped",
+			};
+			await router.snapshot("default");
+			const record = sessionManager.getActiveSession("default")!;
+			expect(record.currentUrl).toBe("https://snapped.example/");
+			expect(record.currentTitle).toBe("Snapped");
 		});
 	});
 
@@ -228,63 +233,35 @@ describe("Router dispatch", () => {
 			const result = await router.click("default", "@e1");
 			expect(result.success).toBe(true);
 			const [taskId, ref] = mock.calls.get("click")![0] as [string, string];
-			expect(taskId).toBe("default");
+			expect(taskId).toBe(contextKeyFor("default", "mock"));
 			expect(ref).toBe("@e1");
 		});
 
-		it("returns error without an existing session or lastNav", async () => {
-			const result = await router.click("default", "@e1");
-			expect(result.success).toBe(false);
-			expect(result.error).toMatch(/no active session/i);
-		});
-
-		it("returns snapshot on auto-created session (stale refs)", async () => {
-			sessionManager.setLastNav(
-				"default",
-				"https://example.com",
-				"Mock",
-				"mock",
-			);
-			const result = await router.click("default", "@e1");
-			expect(result.success).toBe(true);
-			// Should have navigated to recreate session
-			expect(mock.calls.get("navigate")).toHaveLength(1);
-			// Should NOT have clicked (stale refs)
-			expect(mock.calls.get("click")).toBeUndefined();
-			// Should contain the accessibility tree hint
-			expect(result.snapshot).toMatch(/accessibility tree/i);
-		});
-
-		it("returns error when auto-creation navigation fails", async () => {
-			mock.navResult = {
-				success: false,
-				error: "navig error",
-				url: "https://example.com",
-				title: "",
-				snapshot: "",
-				elementCount: 0,
+		it("applies interaction newUrl/newTitle metadata to the record", async () => {
+			await router.navigate("https://example.com");
+			mock.interactResult = {
+				newUrl: "https://clicked.example/",
+				newTitle: "Clicked Page",
 			};
-			sessionManager.setLastNav(
-				"default",
-				"https://example.com",
-				"Mock",
-				"mock",
-			);
-			const result = await router.click("default", "@e1");
-			expect(result.success).toBe(false);
-			expect(result.error).toMatch(/no active session/i);
+			await router.click("default", "@e1");
+			const record = sessionManager.getActiveSession("default")!;
+			expect(record.currentUrl).toBe("https://clicked.example/");
+			expect(record.currentTitle).toBe("Clicked Page");
 		});
 
-		it("returns error when lastNav references a missing plugin", async () => {
-			sessionManager.setLastNav(
-				"default",
-				"https://example.com",
-				"Mock",
-				"extinct",
-			);
+		it("returns error without an existing session", async () => {
 			const result = await router.click("default", "@e1");
 			expect(result.success).toBe(false);
 			expect(result.error).toMatch(/no active session/i);
+			expect(mock.calls.get("navigate")).toBeUndefined();
+		});
+
+		it("normalizes a throwing plugin into a failure result", async () => {
+			await router.navigate("https://example.com");
+			mock.shouldThrow.add("click");
+
+			const result = await router.click("default", "@e1");
+			expect(result).toEqual({ success: false, error: "click failed" });
 		});
 	});
 
@@ -302,7 +279,7 @@ describe("Router dispatch", () => {
 				string,
 				string,
 			];
-			expect(taskId).toBe("default");
+			expect(taskId).toBe(contextKeyFor("default", "mock"));
 			expect(ref).toBe("@e2");
 			expect(text).toBe("hello world");
 		});
@@ -311,19 +288,6 @@ describe("Router dispatch", () => {
 			const result = await router.type("default", "@e2", "hello");
 			expect(result.success).toBe(false);
 			expect(result.error).toMatch(/no active session/i);
-		});
-
-		it("returns snapshot on auto-created session (stale refs)", async () => {
-			sessionManager.setLastNav(
-				"default",
-				"https://example.com",
-				"Mock",
-				"mock",
-			);
-			const result = await router.type("default", "@e2", "hello");
-			expect(result.success).toBe(true);
-			expect(mock.calls.get("type")).toBeUndefined();
-			expect(result.snapshot).toMatch(/accessibility tree/i);
 		});
 	});
 
@@ -390,7 +354,9 @@ describe("Router dispatch", () => {
 
 			const path = await router.screenshotToTemp("default");
 			expect(path).toBeDefined();
-			expect(path).toMatch(/\/screenshot-default\.jpg$/);
+			expect(path).toMatch(
+				new RegExp(`/screenshot-${contextKeyFor("default", "mock")}\\.jpg$`),
+			);
 		});
 
 		it("returns null without a session", async () => {
@@ -428,6 +394,18 @@ describe("Router dispatch", () => {
 			expect(result.success).toBe(false);
 			expect(result.messages).toEqual([]);
 		});
+
+		it("normalizes a throwing plugin into a failure result", async () => {
+			await router.navigate("https://example.com");
+			mock.shouldThrow.add("getConsoleMessages");
+
+			const result = await router.getConsoleMessages("default");
+			expect(result).toEqual({
+				success: false,
+				messages: [],
+				error: "getConsoleMessages failed",
+			});
+		});
 	});
 
 	describe("clearConsole()", () => {
@@ -463,6 +441,14 @@ describe("Router dispatch", () => {
 			expect(result.success).toBe(false);
 			expect(result.error).toMatch(/no active session/i);
 		});
+
+		it("normalizes a throwing plugin into a failure result", async () => {
+			await router.navigate("https://example.com");
+			mock.shouldThrow.add("evaluate");
+
+			const result = await router.evaluate("default", "1 + 1");
+			expect(result).toEqual({ success: false, error: "evaluate failed" });
+		});
 	});
 
 	// ─── Task ID handling ──────────────────────────────────────
@@ -470,14 +456,14 @@ describe("Router dispatch", () => {
 	describe("task ID handling", () => {
 		it("uses provided taskId for session creation", async () => {
 			await router.navigate("https://example.com", { taskId: "my-task" });
-			const session = sessionManager.getSession("my-task");
+			const session = sessionManager.getActiveSession("my-task");
 			expect(session).toBeDefined();
 			expect(session!.pluginName).toBe("mock");
 		});
 
 		it("defaults to 'default' when no taskId is given", async () => {
 			await router.navigate("https://example.com");
-			const session = sessionManager.getSession("default");
+			const session = sessionManager.getActiveSession("default");
 			expect(session).toBeDefined();
 		});
 
@@ -490,59 +476,13 @@ describe("Router dispatch", () => {
 			await router.navigate("https://alpha.com", { taskId: "task-a" });
 			await router.navigate("https://beta.com", { taskId: "task-b" });
 
-			expect(sessionManager.getSession("task-a")!.currentUrl).toBe(
+			expect(sessionManager.getActiveSession("task-a")!.currentUrl).toBe(
 				"https://alpha.com/",
 			);
-			expect(sessionManager.getSession("task-b")!.currentUrl).toBe(
+			expect(sessionManager.getActiveSession("task-b")!.currentUrl).toBe(
 				"https://beta.com/",
 			);
 		});
-	});
-});
-
-// ─── compactSnapshot unit tests ──────────────────────────────────
-
-describe("compactSnapshot()", () => {
-	it("returns short snapshots unchanged", () => {
-		const short = '- button "Click me"\n- link "More"\n';
-		const result = router.compactSnapshot(short, 2);
-		expect(result).toBe(short);
-	});
-
-	it("truncates medium snapshots at a newline boundary near 2500 chars", () => {
-		// Create a snapshot in the medium range (2800-8000 chars)
-		const content = "line content here\n".repeat(200); // ~3600 chars
-		const result = router.compactSnapshot(content, 30);
-		expect(result.length).toBeLessThan(content.length);
-		// Should include element count hint
-		expect(result).toContain("30 elements");
-		// Should end with a truncation note
-		expect(result).toContain("more chars");
-	});
-
-	it("preserves top section for very large snapshots (>8000)", () => {
-		const content = "top-section-data-line\n".repeat(500); // ~12500 chars
-		const result = router.compactSnapshot(content, 100);
-		expect(result.length).toBeLessThan(content.length);
-		// Should preserve roughly the top part
-		expect(result).toContain("top-section-data-line");
-	});
-
-	it("handles empty snapshots gracefully", () => {
-		const result = router.compactSnapshot("", 0);
-		expect(result).toBe("");
-	});
-
-	it("includes element count hint in truncation notes", () => {
-		const content = "x\n".repeat(2000); // 4000 chars — over the truncation threshold
-		const result = router.compactSnapshot(content, 15);
-		expect(result).toMatch(/\d+ elements/);
-	});
-
-	it("omits element count when count is zero", () => {
-		const content = "x\n".repeat(2000); // 4000 chars — over the truncation threshold
-		const result = router.compactSnapshot(content, 0);
-		expect(result).not.toMatch(/\d+ elements/);
 	});
 });
 
@@ -654,7 +594,7 @@ describe("bot detection UX", () => {
 			await router.navigate("https://challenge.example", {
 				taskId: "challenge-test",
 			});
-			const session = sessionManager.getSession("challenge-test");
+			const session = sessionManager.getActiveSession("challenge-test");
 			expect(session).toBeUndefined();
 
 			// cleanup should have been called on the plugin
@@ -670,7 +610,7 @@ describe("bot detection UX", () => {
 			mock.navResult = { snapshot: rawSnap };
 			await router.navigate("https://example.com");
 
-			const session = sessionManager.getSession("default");
+			const session = sessionManager.getActiveSession("default");
 			expect(session?.currentSnapshotFingerprint).toBeDefined();
 			const { snapshotFingerprint } =
 				await import("../core/shared/accessibility-tree.js");
@@ -714,7 +654,7 @@ describe("bot detection UX", () => {
 			mock.interactResult = { snapshot: clickSnap };
 			await router.click("default", "e1");
 
-			const session = sessionManager.getSession("default");
+			const session = sessionManager.getActiveSession("default");
 			const { snapshotFingerprint } =
 				await import("../core/shared/accessibility-tree.js");
 			expect(session!.currentSnapshotFingerprint).toBe(
@@ -731,7 +671,7 @@ describe("bot detection UX", () => {
 			mock.snapResult = { snapshot: snapSnap };
 			await router.snapshot("default");
 
-			const session = sessionManager.getSession("default");
+			const session = sessionManager.getActiveSession("default");
 			const { snapshotFingerprint } =
 				await import("../core/shared/accessibility-tree.js");
 			expect(session!.currentSnapshotFingerprint).toBe(
@@ -740,92 +680,60 @@ describe("bot detection UX", () => {
 		});
 	});
 
-	// ─── Profile-aware auto-recovery ────────────────────────────────
-	describe("profile-aware auto-recovery", () => {
-		it("restores profileName from lastNav on auto-creation", async () => {
-			await sessionManager.removeAll();
-			sessionManager.setLastNav(
-				"default",
-				"https://example.com",
-				"Mock",
-				"mock",
-				"work",
-			);
+	// ─── URL-less resume, sticky auto, parking ──────────────────────
+	describe("resume, sticky auto, and parking", () => {
+		it("resumes the active page without navigating", async () => {
+			await router.navigate("https://example.com");
+			mock.calls.delete("navigate");
 
-			const result = await router.snapshot("default");
+			const result = await router.navigate(undefined);
+
 			expect(result.success).toBe(true);
-
-			const session = sessionManager.getSession("default");
-			expect(session).toBeDefined();
-			expect(session!.profileName).toBe("work");
+			expect(result.resumed).toBe(true);
+			expect(mock.calls.get("navigate")).toBeUndefined();
+			expect(mock.calls.get("snapshot")).toHaveLength(1);
 		});
 
-		it("restores session profile from lastNav on auto-creation", async () => {
-			await sessionManager.removeAll();
-			sessionManager.setLastNav(
-				"default",
-				"https://example.com",
-				"Mock",
-				"mock",
-				"_session-test-session-abc",
-			);
-
-			const result = await router.snapshot("default");
-			expect(result.success).toBe(true);
-
-			const session = sessionManager.getSession("default");
-			expect(session).toBeDefined();
-			expect(session!.profileName).toBe("_session-test-session-abc");
+		it("fails URL-less resume when no session exists and launches nothing", async () => {
+			const result = await router.navigate(undefined);
+			expect(result.success).toBe(false);
+			expect(result.error).toMatch(/url/i);
+			expect(mock.calls.get("navigate")).toBeUndefined();
 		});
 
-		it("no profileName restored when lastNav has no profile", async () => {
-			await sessionManager.removeAll();
-			sessionManager.setLastNav(
-				"default",
-				"https://example.com",
-				"Mock",
+		it("parks the prior backend on switch and reactivates on explicit resume", async () => {
+			const other = new MockPlugin("other");
+			pluginRegistry.register(other, makeConfig({ name: "other" }));
+
+			await router.navigate("https://example.com", { strategy: "mock" });
+			mock.calls.delete("cleanup");
+
+			await router.navigate("https://other.example.com", {
+				strategy: "other",
+			});
+			expect(sessionManager.getActiveSession("default")?.pluginName).toBe(
+				"other",
+			);
+			expect(mock.calls.get("cleanup")).toBeUndefined();
+
+			const resumed = await router.navigate(undefined, { strategy: "mock" });
+			expect(resumed.success).toBe(true);
+			expect(resumed.resumed).toBe(true);
+			expect(sessionManager.getActiveSession("default")?.pluginName).toBe(
 				"mock",
 			);
-
-			const result = await router.snapshot("default");
-			expect(result.success).toBe(true);
-
-			const session = sessionManager.getSession("default");
-			expect(session).toBeDefined();
-			expect(session!.profileName).toBeUndefined();
 		});
 
-		it("click auto-recovers and returns stale ref hint", async () => {
-			await sessionManager.removeAll();
-			sessionManager.setLastNav(
-				"default",
-				"https://example.com",
-				"Mock",
-				"mock",
-				"work",
-			);
+		it("sticky auto keeps the active backend even after an explicit switch", async () => {
+			const other = new MockPlugin("other");
+			pluginRegistry.register(other, makeConfig({ name: "other" }));
 
-			const result = await router.click("default", "@e5");
-			expect(result.success).toBe(true);
-			expect(mock.calls.get("click")).toBeUndefined();
-			expect(mock.calls.get("navigate")).toBeDefined();
-			expect(result.snapshot).toMatch(/accessibility tree/i);
-		});
+			await router.navigate("https://example.com", { strategy: "other" });
+			other.calls.delete("navigate");
 
-		it("type auto-recovers and returns stale ref hint", async () => {
-			await sessionManager.removeAll();
-			sessionManager.setLastNav(
-				"default",
-				"https://example.com",
-				"Mock",
-				"mock",
-				"work",
-			);
-
-			const result = await router.type("default", "@e3", "hello");
-			expect(result.success).toBe(true);
-			expect(mock.calls.get("type")).toBeUndefined();
-			expect(mock.calls.get("navigate")).toBeDefined();
+			await router.navigate("https://next.example.com");
+			expect(other.calls.get("navigate")).toHaveLength(1);
+			expect(mock.calls.get("navigate")).toBeUndefined();
 		});
 	});
 });

@@ -11,7 +11,9 @@ This guide walks through the install flow with
 [**Camoufox**](https://github.com/daijro/camoufox) as the worked example. The
 same shape applies to any stealth backend that subclasses `PlaywrightBridge`
 using the [quirks schema](#quirks-schema-reference) documented in
-`playwright_base.py`.
+`playwright_base.py`. User-authored bridges must speak protocol version 2 (the
+versioned `browser.init` handshake), run on the async bridge API with Python
+`>=3.12` and Python Playwright `>=1.64.1`; old synchronous bridges are rejected.
 
 > **You need the git repo, not just `npm install pi-lean-portal`.** The template
 > bridge and this README live under `packages/pi-lean-portal/contributed/` in
@@ -48,22 +50,13 @@ rejects (every `new_context` fails). 1.64.1 is the newest version verified
 against the pinned binary. The bridge's `_check_pinned_version` advisory check
 warns when the installed driver diverges.
 
-On the pinned stack (`159.0-beta.43` + playwright 1.64.1), the bridge drops two
-workarounds that older binaries needed — `_skip_default_viewport` (the
-`isMobile` rejection in `Browser.setDefaultViewport` is fixed) and
-`_skip_networkidle` (`networkidle` fires reliably again). It keeps
-`_wrap_mw_eval_in_eval` as insurance: the wrap is a no-op where the binary
-evaluates `mw:` scripts verbatim (as the pinned binary does), but it keeps
-multi-statement scripts working on stealth binaries whose main-world wrapper
-only accepts a single expression. It keeps `_retry_context_destroyed`
-(challenge-page settle-navigates still destroy the `mw:` eval context) and the
-widened `_settle_budget_ms`
-
-- `_url_stability_settle` (Juggler event latency is still higher than a standard
-  browser). The dropped flags remain in `playwright_base.py` as opt-in quirk
-  mechanisms for other contributed stealth backends — only the Camoufox bridge
-  stopped setting them. Per-flag semantics and binary provenance: see the quirk
-  table below.
+On the pinned stack (`159.0-beta.43` + Playwright 1.64.1), Camoufox leaves
+`_skip_default_viewport` and `_skip_networkidle` off (the binary handles both),
+keeps `_wrap_mw_eval_in_eval` as a no-op safeguard for single-expression
+wrappers, and enables `_retry_context_destroyed`, a widened `_settle_budget_ms`,
+and `_url_stability_settle` for Juggler latency. All flags remain opt-in
+mechanisms for other stealth backends; per-flag semantics are in the table
+below.
 
 ### Upgrade procedure
 
@@ -72,8 +65,8 @@ widened `_settle_budget_ms`
    `npm run setup:miniwob` then
    `CONTRIB_RUN=1 npx vitest run packages/pi-lean-portal/__tests__/run-contributed-suites.test.ts bench/miniwob/suites/miniwob-user-backends.test.ts`.
 2. Adapt the affected quirks in `contributed/camoufox-py/bridge.py` and/or
-   `backends/python-base/pi_browser_bridge/playwright_base.py`. Keep the
-   `ponytail:` ceiling-notes on each quirk accurate to the new binary.
+   `backends/python-base/pi_browser_bridge/playwright_base.py`. Keep the quirk
+   and limit comments on each flag accurate to the new binary.
 3. Update `pin.json` to the newest passing version and re-run the `contributed`
    job via `workflow_dispatch` to confirm green.
 4. The `pin.json` file drives both CI and the per-backend binary drift check
@@ -124,8 +117,9 @@ PATH) and no `launch` object:
 
 A supplied array replaces the default list wholesale, so re-list any defaults
 you still want (as above). Select the backend with `strategy: "chromium-py"` on
-`browser-navigate`. The Python runtime needs Playwright installed inside the
-repo-root `.venv` — no binary fetch, no separate venv per engine.
+`browser-navigate`. The runtime uses the Playwright installed in the Python
+interpreter running the backend (`python3` by default, or the interpreter named
+by `pythonPath`) — no binary fetch, no separate venv per engine required.
 
 ## Install flow (Camoufox)
 
@@ -174,12 +168,13 @@ pip install "cloverlabs-camoufox[geoip]==0.6.0" "playwright==1.64.1"
 ```
 
 Pin values come from `contributed/camoufox-py/pin.json` — update this command
-together with that file when the pin moves.
+together with that file when the pin moves. The Camoufox venv keeps the exact
+pin for binary compatibility.
 
 You do **not** need to `pip install` the shared `pi_browser_bridge` library —
 the `PythonPluginAdapter` injects the package's `backends/python-base/` onto
-`PYTHONPATH` automatically at spawn time (see `python-adapter.ts`
-`_buildPythonPath()`), so
+`PYTHONPATH` automatically at spawn time (see
+`backends/python-adapter/launch.ts` `buildPythonPath()`), so
 `from pi_browser_bridge.playwright_base import PlaywrightBridge` works from your
 venv without a PyPI package.
 
@@ -244,7 +239,7 @@ Notes:
   resolves to `<agent dir>/pi-lean-portal/user-backends/camoufox-py/`).
 - **`launch`** keys are forwarded to the bridge as `plugin_config.launch` via
   the `browser.init` RPC. The Camoufox bridge reads them in `_launch_browser()`
-  and passes them to `camoufox.NewBrowser`. Defaults if you omit them:
+  and passes them to `camoufox.AsyncNewBrowser`. Defaults if you omit them:
   `headless=true`, `os="windows"`, `geoip=true`, `humanize=true`,
   `enableCache=true`, `mainWorldEval=true`.
 - **Stealth backends are never in the default fallback list.** When
@@ -258,8 +253,8 @@ Notes:
    appears once `settings.json` is picked up).
 2. **`browser-navigate` to a test page** — e.g. navigate to
    `https://example.com`. The first navigate spawns the bridge, runs the `ping`
-   handshake, sends `browser.init`, launches Camoufox, and returns an
-   accessibility tree.
+   → `browser.init` handshake, launches Camoufox, and returns an accessibility
+   tree.
 3. **Missing binary** — if you skipped step 4, the navigate fails with the
    bridge's `_install_hint` telling you to run `python -m camoufox fetch`.
 
@@ -307,26 +302,28 @@ own benchmark against a different backend setup.
 
 The contract for writing your own stealth backend is the set of class attributes
 on `PlaywrightBridge` in
-`backends/python-base/pi_browser_bridge/playwright_base.py`. Set them as class
-attributes on your subclass:
+`backends/python-base/pi_browser_bridge/playwright_base.py`. The base is async
+(one `asyncio` loop via `async_playwright`), so `_launch_browser()` must be
+`async` and await the engine launch (`self._pw.chromium.launch(...)` or
+`camoufox.AsyncNewBrowser(...)`); set the flags as class attributes on your
+subclass:
 
 | Flag                                 | Default | Effect when set                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                    |
 | ------------------------------------ | ------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `_fingerprint_managed_context`       | `False` | `create_browser_context()` skips hardcoded `viewport`/`user_agent`; lets the fingerprint package set them.                                                                                                                                                                                                                                                                                                                                                                                                                                         |
 | `_eval_prefix`                       | `""`    | Prepended to every `page.evaluate` expression in `do_evaluate` (e.g. Camoufox's `"mw:"` routes writes to the main world).                                                                                                                                                                                                                                                                                                                                                                                                                          |
-| `_scroll_via_wheel`                  | `False` | `do_scroll` uses `page.mouse.wheel` instead of `page.evaluate("window.scrollBy")`. Binary-dependent: legacy Camoufox (`135.0.1-beta.24`) needed `True` — eval-write scrollBy no-op'd under the isolated world; `152.0.4-beta.27`/`.28` needed `False` — the wheel path no-op'd; on `159.0-beta.43` both paths scroll, so it is a preference.                                                                                                                                                                                                       |
-| `_skip_default_viewport`             | `False` | Skips Playwright's `Browser.setDefaultViewport` CDP call. Camoufox binaries up to `152.0.4-beta.28` rejected the `isMobile` prop; fixed in `159.0-beta.43`.                                                                                                                                                                                                                                                                                                                                                                                        |
-| `_skip_networkidle`                  | `False` | Nav-settle uses `load` instead of `networkidle` (older patched binaries didn't fire `networkidle` reliably / could deadlock the Juggler driver).                                                                                                                                                                                                                                                                                                                                                                                                   |
-| `_wrap_mw_eval_in_eval`              | `False` | `do_evaluate` rewrites the expression as `eval(<JSON-string of expression>)` before prepending `_eval_prefix`, so multi-statement scripts survive main-world wrappers that only accept a single expression (legacy Camoufox binaries up to `152.0.4-beta.28`). A harmless no-op where `mw:` scripts evaluate verbatim, so the Camoufox bridge keeps it set defensively.                                                                                                                                                                            |
-| `_retry_context_destroyed`           | `False` | `do_evaluate` recovers one transient `Execution context was destroyed` error — a challenge-page settle-navigate that destroys the eval context between snapshot and the next eval — with `wait_for_load_state("load")` + a 100 ms settle beat + one retry. Camoufox sets it (the race still exists on `159.0-beta.43`).                                                                                                                                                                                                                            |
+| `_scroll_via_wheel`                  | `False` | `do_scroll` uses `page.mouse.wheel` instead of `page.evaluate("window.scrollBy")`. Binary-dependent; set when one path fails to move the page.                                                                                                                                                                                                                                                                                                                                                                                                     |
+| `_skip_default_viewport`             | `False` | Passes `no_viewport=True` to skip `Browser.setDefaultViewport` (handles binaries that reject the `isMobile` property).                                                                                                                                                                                                                                                                                                                                                                                                                             |
+| `_skip_networkidle`                  | `False` | Nav-settle uses `load` instead of `networkidle` (for binaries where `networkidle` times out or deadlocks the driver).                                                                                                                                                                                                                                                                                                                                                                                                                              |
+| `_wrap_mw_eval_in_eval`              | `False` | `do_evaluate` wraps the expression as `eval(<JSON-string>)` before prepending `_eval_prefix`, so multi-statement scripts survive single-expression main-world wrappers. No-op where scripts evaluate verbatim.                                                                                                                                                                                                                                                                                                                                     |
+| `_retry_context_destroyed`           | `False` | `do_evaluate` recovers one transient `Execution context was destroyed` error with `wait_for_load_state("load")` + a 100 ms settle beat + one retry.                                                                                                                                                                                                                                                                                                                                                                                                |
 | `_settle_budget_ms`                  | `400`   | Poll budget (ms) for `_wait_for_navigation_settle` when no `framenavigated` event fires. Stealth backends whose patched Juggler fires events with higher latency (e.g. Camoufox) set a larger value (2000) to avoid settling before the navigation commit is observable.                                                                                                                                                                                                                                                                           |
 | `_url_stability_settle`              | `False` | When True, the no-nav poll waits for the URL to stabilise at a new value for 150 ms before exiting, instead of a fixed budget. Complements a wider `_settle_budget_ms` by confirming the URL has finished changing.                                                                                                                                                                                                                                                                                                                                |
 | `_csp_safe_readonly_via_init_script` | `False` | `create_browser_context` registers an init script (isolated world, CSP-free) that wraps the EXTRACTOR_SCRIPT in a `DOMContentLoaded`-deferred IIFE writing JSON to `<meta id="__pi-extract">`. `do_evaluate(read_only=True)` reads from that meta via `query_selector` + `get_attribute` instead of `page.evaluate` (which is CSP-blocked on some patched-Firefox stealth binaries). The adapter plumbs the script via the `browser.init` config key `readOnlyExtractorScript` — re-implementations of the adapter side must send it the same way. |
 
-All flags default off, so the shipped `chromium-py` / `firefox-py` behavior is
-bit-identical to a pre-stealth install. For the two lifecycle patterns
-(engine-accepts-external-Playwright vs. engine-owns-its-own-Playwright) and the
-trade-offs of writing your own, see [`CHOOSING.md`](./CHOOSING.md).
+All flags default off, preserving the shipped `chromium-py` / `firefox-py`
+behavior. For the launch-hook contract and the trade-offs of writing your own,
+see [`CHOOSING.md`](./CHOOSING.md).
 
 ## Test-local settings for contributed runners
 

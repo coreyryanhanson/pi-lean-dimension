@@ -16,6 +16,7 @@ import {
 	type FooterCtx,
 } from "./shared/portal-state.js";
 import { sessionManager } from "./shared/session-manager.js";
+import { taskId } from "./shared/task-id.js";
 import {
 	gatherProfileTiers,
 	resolveProfileTarget,
@@ -33,7 +34,11 @@ function resolveStatusProfile(ctx: {
 }): string {
 	// A status repaint must not log the fallback warning; an unresolvable
 	// session target refuses and renders as none, like any refused target.
-	const target = resolveProfileTarget(gatherProfileTiers(ctx), "refuse");
+	const baseline = sessionManager.getProfileBaseline(taskId(ctx));
+	const target = resolveProfileTarget(
+		{ ...gatherProfileTiers(ctx), recordBaseline: baseline },
+		"refuse",
+	);
 	if (target.kind === "session") return "session 📋";
 	if (target.kind === "named")
 		return `${truncateName(target.profileName, 24)} 👤`;

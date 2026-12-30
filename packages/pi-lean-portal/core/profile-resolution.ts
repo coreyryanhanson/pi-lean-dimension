@@ -26,11 +26,15 @@ export type ProfileTarget =
 	| { kind: "refusal"; error: string };
 
 /** The tier inputs of profile resolution as pure data: precedence is
- * `explicit` > `conversationDefault` > `settingsDefault`, with `piSessionId`
- * resolving `session`-mode targets. */
+ * `explicit` > `conversationDefault` > `recordBaseline` > `settingsDefault`,
+ * with `piSessionId` resolving `session`-mode targets. `recordBaseline` is
+ * `undefined` when the conversation has no records, `null` when a record
+ * exists with no profile (an explicit `none` target), otherwise the record's
+ * profile name. */
 export interface ProfileTiers {
 	explicit?: string | undefined;
 	conversationDefault?: string | undefined;
+	recordBaseline?: string | null | undefined;
 	settingsDefault?: string | undefined;
 	piSessionId?: string | undefined;
 }
@@ -64,8 +68,20 @@ export function resolveProfileTarget(
 	tiers: ProfileTiers,
 	onUnresolvableSession: UnresolvableSessionPolicy,
 ): ProfileTarget {
-	const { explicit, conversationDefault, settingsDefault, piSessionId } = tiers;
-	const input = (explicit ?? conversationDefault ?? settingsDefault)?.trim();
+	const {
+		explicit,
+		conversationDefault,
+		recordBaseline,
+		settingsDefault,
+		piSessionId,
+	} = tiers;
+	const baselineInput =
+		recordBaseline === undefined
+			? settingsDefault
+			: recordBaseline === null
+				? "none"
+				: recordBaseline;
+	const input = (explicit ?? conversationDefault ?? baselineInput)?.trim();
 
 	if (input === undefined || input === "none") {
 		return { kind: "none", degraded: false };

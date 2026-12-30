@@ -58,10 +58,12 @@ describe("validatePlugin", () => {
 	});
 
 	it("requires methods the router calls unconditionally", () => {
-		// getElementCache (browser-inspect), cookies (cookie tools), cleanupAll (shutdown)
+		// getElementCache (browser-inspect), cookies (cookie tools), exportStorageState
+		// (persistence saves), cleanupAll (shutdown)
 		const dispatchRequired = [
 			"getElementCache",
 			"getCookies",
+			"exportStorageState",
 			"addCookies",
 			"clearCookies",
 			"cleanupAll",

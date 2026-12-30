@@ -21,39 +21,65 @@ implements the whole set. What the method list does not tell you:
   session resolution would launch a browser.
 - `getElementCache` is internal to `browser-inspect`; `init` and `cleanupAll`
   are framework lifecycles.
-- Profile persistence is not a plugin method — both backend families call the
-  shared `persistSessionState()` in `core/shared/storage-state.ts`.
+- Profile persistence is framework-owned: plugins expose raw state through
+  `exportStorageState(contextKey)`; disposal and navigate checkpoints call the
+  shared `persistSessionState()` in `core/shared/storage-state.ts` with the
+  owning record's policy. Plugins never read session records for saves.
 
 ## Router dispatch (`core/router.ts`)
 
 Every tool call goes through the router. Invariants:
 
-- **Strategy**: `resolveStrategy("auto")` picks the first enabled plugin;
-  `"<name>"` picks that one.
-- **Sessions**: one per taskId (`browser-NNN` via `core/shared/task-id.ts`),
-  created on first navigate, torn down on shutdown. They survive `/reload`,
-  `/resume` and `/fork` via `lastNav` recovery.
+- **Strategy**: sticky `"auto"` targets the conversation's active backend when
+  it is still enabled, otherwise the first enabled plugin; `"<name>"` picks that
+  one.
+- **Context identity and records**: the conversation's base taskId
+  (`browser-NNN` via `core/shared/task-id.ts`) is tool/command-facing. Each live
+  context is stored under a `contextKey = baseTaskId + "-" + hex(backendName)`
+  (`core/shared/context-key.ts`), and plugins receive contextKeys as their task
+  ids. `SessionManager` stores records by contextKey with an active pointer per
+  conversation and exposes active-only and running (active + parked) views.
+  Framework modules are the sole record writers; plugins return
+  URL/title/newUrl/newTitle metadata through result contracts and report
+  lifecycle events through the disconnect sink. Per-context disposal
+  (`core/context-disposal.ts`) saves per policy, invokes plugin cleanup, clears
+  snapshot/screenshot/dialog/console side state
+  (`core/shared/context-side-state.ts`), and removes the record.
+- **Navigation lifecycle** (`core/session-lifecycle.ts`): one coordinator owns
+  URL navigation and URL-less resume, serialized per conversation. Same-profile
+  backend switches park the prior record; a failed or blocked navigation closes
+  only its target; abort leaves a pre-existing target intact and disposes a
+  fresh target; activation flips only after validation. Profile changes dispose
+  all conversation records through context-disposal. Non-navigate tools resolve
+  only the active record and never auto-navigate.
 - **Truncation** (compact, everywhere): a snapshot over the compact limit is
   cut, and a very large one collapses to a top slice plus a summary — the
-  `COMPACT_*` constants in `core/router.ts` are the numbers. Interaction and
-  snapshot results end with `\nfingerprint:XXXXX` so a DOM change is detectable.
-- **Bot detection**: `botDetected && elementCount < 5` fails the navigate hard,
-  but the untruncated content still passes through for human judgement. Signals
-  (title, body text, raw HTML) are mirrored in `core/shared/bot-detection.ts`
-  and `backends/python-base/pi_browser_bridge/bot_detection.py` — a new signal
-  goes in both.
-- **Crashed sessions** are detected and re-navigated to `lastNav`.
-- **Stale `@e` refs**: an interaction against a session that was just
-  auto-created returns a fresh snapshot instead of performing the action.
+  `COMPACT_SNAPSHOT_*` constants in `core/snapshot-output.ts` are the numbers;
+  snapshot formatting, cache notices, dialog events, and dialog detection from
+  the element cache live there. Compact snapshots and successful interactions
+  with a non-empty snapshot end with `\nfingerprint:XXXXX` so a DOM change is
+  detectable; full (`full: true`) and empty snapshots intentionally return raw
+  text/dialog events without a fingerprint or cache notice.
+- **Bot detection**: `botDetected && elementCount < 5` fails the navigate hard
+  and closes the navigated target, leaving any other active/parked record
+  untouched. Signal lists and failed-navigation error keywords live in
+  `core/shared/browser-data.json`; `core/shared/bot-detection.ts` and
+  `backends/python-base/pi_browser_bridge/bot_detection.py` both implement
+  matching against that shared data.
+- **Disconnect consumer**: `handlePluginDisconnect` (registered in
+  `core/router.ts`) matches reports by pluginName and live-instance `origin`; an
+  active record is marked crashed, while a non-active record is disposed through
+  its plugin cleanup and side-state removal. Stale-origin reports are ignored.
 
 ## Profile resolution (`core/profile-resolution.ts`)
 
-`resolveProfileTarget` is the one resolution, shared by navigate, the cookie
-commands and the footer — `resolveNavigateProfile` is navigate's entry into it,
-and `gatherProfileTiers` is its single module-state read point. Tiers, highest
-first: explicit `profile` tool param > conversation default
-(`/web profile <name>`, or `none` / `session` to reset it) >
-`browser.defaultProfile` > `session`.
+`resolveProfileTarget` is the one resolution, shared by navigate, resume, the
+cookie commands and the footer — `resolveNavigateProfile` is navigate's entry
+into it, and `gatherProfileTiers` is its single module-state read point. Tiers,
+highest first: explicit `profile` tool param > conversation default
+(`/web profile <name>`, or `none` / `session` to reset it) > the conversation's
+record baseline (active record's profile, else a parked record's; a record with
+no profile is an explicit `none` target) > `browser.defaultProfile` > `session`.
 
 - **Agent-typed names are never lazy-created.** An explicit `profile` is
   agent-typed, a default is conversation-typed; a nonexistent agent-typed name
@@ -99,24 +125,28 @@ first: explicit `profile` tool param > conversation default
 `PI_PORTAL_PROFILE_DIR` relocates the whole tree (tests use it; doing so in
 production orphans saved state).
 
-- **Load, then save before reuse.** On `navigate()` the router loads the
-  profile's saved state and passes it as `options.storageState`;
-  `requireInteractiveSession()` does the same when restoring from
-  `lastNav.profileName`. Both families `_persistState()` before closing or
-  reusing a context — `PlaywrightPluginBase._persistState` calls
-  `context.storageState()`, `PythonPluginAdapter._persistState` fetches it over
-  the `browser.getStorageState` RPC, and both land in `persistSessionState()` —
-  so cookies set mid-session (consent, login) survive re-navigate, crash
-  recovery, `/reload` and `/resume`. A save is keyed to the profile that created
-  the context (the `profile` navigate option, recorded on the backend's per-task
-  entry), never to `session.profileName`. On a profile or backend switch the
-  router retires the old context first (persist-then-close via `cleanup()` on
-  its owner), so the old cookies land in their own profile before the new state
-  loads.
-- **Chromium in-memory fallback.** `_persistState()` returns the state it just
-  saved; a re-navigate to the context's owning profile prefers that over the
-  router's pre-navigate disk read (falling back if the save failed), so cookies
-  survive even when no disk copy existed before.
+- **Load, then save before reuse.** On `navigate()` the coordinator loads the
+  profile's saved state and passes it as `options.storageState` for fresh
+  contexts. Saving is framework-owned: before navigating a live same-profile
+  context, the coordinator checkpoints through `persistContextStorageState()`
+  (which calls `persistSessionState()` with the record's `persistState` gate and
+  `plugin.exportStorageState()`), and `disposeContext()` saves before plugin
+  cleanup unless `skipSave` is set. The Node base exports via
+  `context.storageState()`; the Python adapter fetches `browser.getStorageState`
+  over JSON-RPC. Plugins only close contexts in `cleanup()` and never read
+  session records or write disk. Cookies set mid-session (consent, login)
+  survive re-navigate, profile switches, and conversation end; saves are keyed
+  to the record's profile name. A profile change retires every conversation
+  record through disposal before the new state loads; a same-profile backend
+  switch parks the prior context untouched.
+- **Live-context authority.** Both backend families reuse a live context for its
+  context key (`ensure_session()` / `getOrCreateContext()`) and ignore any
+  preloaded `storageState` there; a closed page is recreated inside the
+  preserved context with fresh page state. Profile identity and profile-change
+  disposal are framework-owned: plugin navigate receives only a context key, an
+  optional abort signal, and optional `storageState`, which applies only when a
+  fresh context is created. A profile change disposes the old record and context
+  before the plugin is called.
 - **Atomic, best-effort concurrent.** `saveStorageState()` writes a temp file
   then renames, so no half-writes. Concurrent writers merge by cookie
   `name+domain+path` and localStorage `origin+name`, which is enough for two
@@ -189,11 +219,11 @@ conversation-default setter.
 - `● <profile component> <state component>` — tools enabled: the **profile**
   component (dim) is the same `resolveProfileTarget` target, as `session 📋` /
   `none 👻` / `<name> 👤` with names truncated to 24 chars; its presence is
-  unconditional (even the packaged default renders), session records are never
-  consulted, `_session-*` never renders, and a refused target renders `none 👻`.
-  The **state** component is the `sessionManager.getStatus({ profiles: false })`
-  body with the per-profile grouping and bracket tag suppressed while counts and
-  crash text remain.
+  unconditional (even the packaged default renders), the active/parked record
+  baseline participates in resolution, `_session-*` never renders, and a refused
+  target renders `none 👻`. The **state** component is the
+  `sessionManager.getStatus({ profiles: false })` body with the per-profile
+  grouping and bracket tag suppressed while counts and crash text remain.
 - The dot is green in learn mode, accent otherwise.
 
 (The `search` slot is owned by `pi-lean-search` — see that package's
@@ -201,10 +231,11 @@ conversation-default setter.
 
 ## Backends (`backends/` vs `core/`)
 
-- `backends/` — plugin implementations (Node `index.ts` or Python `bridge.py`).
-  `core/` — framework: plugin API, registry, config loader, router.
-  `core/shared/` — used by both. Plugins and the router import
-  `../../core/plugin-api.js` and `../../core/shared/*.js`.
+- `backends/` — plugin implementations (`<name>/index.ts` or `<name>/bridge.py`)
+  plus shared backend implementation directories (`playwright-base/`,
+  `python-base/`, `python-adapter/`). `core/` — framework: plugin API, registry,
+  config loader, router. `core/shared/` — used by both. Plugins and the router
+  import `../../core/plugin-api.js` and `../../core/shared/*.js`.
   `core/shared/paths.ts` is the single resolver for portal-owned data roots
   (`pi-lean-portal/`, `web-guides/`, `user-backends/`, `sessions/`), resolved
   per call (never cached at module load) so the roots cannot diverge.
@@ -238,13 +269,19 @@ backends and must not emit validation errors for plugins nobody asked for
   `docker/remote-browser/` (repo-only recipes, not shipped). Opt-in with
   `config.endpoint`; the plugin is always the client, portal never serves its
   own browser.
-- **`browser.init` RPC.** After the `ping` handshake
-  `backends/python-adapter.ts` sends one `browser.init` with `{config}`; the
-  bridge stores `self._plugin_config` and subclasses read
-  `self.plugin_config.get("launch", {})`. A bridge that does not recognize it
-  rejects with "bridge too old", so upgrades fail loudly; it is re-sent after
-  crash-recovery restarts.
-- **`PYTHONPATH` injection.** `_buildPythonPath()` **appends** the package's
+- **`browser.init` RPC (protocol version 2).** After the `ping` handshake
+  `backends/python-adapter/adapter.ts` sends one `browser.init` with
+  `{config, protocolVersion: 2}` and requires `{ok: true, protocolVersion: 2}`;
+  the bridge stores `self._plugin_config` and subclasses read
+  `self.plugin_config.get("launch", {})`. The bridge rejects a wrong/missing
+  protocol version or Python Playwright older than 1.64.1 with `PROTOCOL_ERROR`
+  (`-32004`) before any browser work; until a successful init it accepts only
+  `ping`, `browser.init`, `shutdown`, and EOF. A bridge that does not recognize
+  `browser.init` fails with "bridge too old" (`-32601`), and the adapter kills
+  the process on any handshake failure; it is re-sent after crash-recovery
+  restarts.
+- **`PYTHONPATH` injection.** `buildPythonPath()` in
+  `backends/python-adapter/launch.ts` **appends** the package's
   `backends/python-base/` to the existing `PYTHONPATH`, so a user bridge in its
   own venv can import `pi_browser_bridge` without a `pip install` of
   `pi-browser-bridge` (which is not on PyPI). Appended, not prepended, so a
@@ -282,23 +319,29 @@ The stealth contract is a set of class attributes on `PlaywrightBridge`
 subclass; each attribute's docstring there and the table in
 [`contributed/README.md`](contributed/README.md#quirks-schema-reference) are
 authoritative. All default to the shipped behaviour, so `chromium-py` /
-`firefox-py` stay bit-identical to a pre-stealth install, and the two internal
-tunables (`_settle_budget_ms`, `_url_stability_settle`) take their defaults from
-the shared TS↔Python parity file `core/shared/browser-data.json` so both
-runtimes stay in lockstep.
+`firefox-py` keep the shipped behavior. The internal `_settle_budget_ms` tunable
+and nav-settle timings take their defaults from the shared TS↔Python parity file
+`core/shared/browser-data.json`; `_url_stability_settle` is a Python-only opt-in
+quirk.
 
-`browser.describeQuirks` reports only the 8 flags registered in `_QUIRK_FLAGS`:
-a descriptor-visible flag must be registered there **and** mirrored in the
-TypeScript `QuirksDescriptor` normalizer in `python-adapter.ts`.
+`browser.describeQuirks` reports only the 8 flags whose defaults live in
+`core/shared/browser-data.json`; Python `_QUIRK_FLAGS`/class attributes derive
+from that shared schema (pinned by
+`backends/python-base/tests/test_browser_data.py`). The test-only
+`describeQuirksOf()` helper in `__tests__/helpers/python-adapter-fixtures.ts`
+normalizes the descriptor for the contributed-backend quirks suite; there is no
+product-facing adapter method.
 
 **Camoufox is the shipped, tested template**:
 `contributed/camoufox-py/bridge.py` (repo only, not in the npm tarball) plus
 `pin.json` pinning package, binary and playwright, with
 `_check_pinned_version()` warning on drift at bridge start. It injects its
-fingerprint at browser launch (`camoufox.NewBrowser`, `main_world_eval=True`),
-so plain `browser.new_context()` is correct — do not reintroduce a
-`NewContext`/context-factory path. `headless='virtual'` needs the `xvfb` system
-package on Linux; true headless (the template's default) does not.
+fingerprint at browser launch (`camoufox.AsyncNewBrowser`,
+`main_world_eval=True`), so plain `browser.new_context()` is correct — do not
+reintroduce a `NewContext`/context-factory path. `headless='virtual'` needs the
+`xvfb` system package on Linux; true headless (the template's default) does not.
+The bridge floor is Python Playwright `>=1.64.1`; the contributed Camoufox venv
+keeps its exact `playwright==1.64.1` pin for binary compatibility.
 
 ## Engine parity notes
 
@@ -310,10 +353,10 @@ package on Linux; true headless (the template's default) does not.
   (`backends/python-base/pi_browser_bridge/accessibility.py`) are an identical
   single-pass algorithm — change both. A divergence that matters gets documented
   here rather than papered over.
-- **User-Agent drift.** Node Firefox probes the real UA at lazy init and caches
-  it; the Python Firefox bridge hardcodes a fallback (`rv:135.0`). It will drift
-  with Firefox releases — update it in `backends/firefox-py/bridge.py` for
-  UA-sensitive sites.
+- **User-Agent drift.** Both Node and Python Firefox probe the real UA at lazy
+  init and cache it; the Python Firefox bridge keeps `rv:135.0` as a fallback
+  when the probe fails. Update it in `backends/firefox-py/bridge.py` if the
+  fallback drifts with Firefox releases.
 - **`hasLiveContext` differs by family.** Node answers from in-process entry
   presence (a closed page with a surviving context is still live, since its next
   save can write the jar); Python answers at process level (entry plus live
@@ -331,37 +374,101 @@ per-backend contract tests auto-skip without their engine.
 and quirks suites (builders in `__tests__/helpers/`) against every discovered
 `user-backends/` backend, gated by `CONTRIB_RUN=1`; `firefox-remote.test.ts`
 carries a live-container smoke test gated by `FIREFOX_REMOTE_ENDPOINT`. Python
-bridge unit tests are pure-logic pytest under `backends/python-base/tests/`
-(`npm run test:py-bridge`), including a template contract that loads
-`contributed/camoufox-py/bridge.py` and pins its flag declarations.
+bridge tests under `backends/python-base/tests/` (`npm run test:py-bridge`) are
+async-await based without pytest-asyncio (via a `run_async` helper), share fake
+Playwright objects in `tests/fakes.py`, include the Camoufox template contract,
+and include live `test_live_async_bridge.py` cancellation/disconnect tests that
+auto-skip without a browser (Chromium-only; Firefox/Camoufox quirk paths are
+covered by the fake and contract suites). The adapter test mock
+(`__tests__/helpers/mock-python-bridge.py`) subclasses the real
+`PlaywrightBridge` over those fakes so adapter tests exercise real protocol
+dispatch. The `playwright-floor` CI job runs the live tests against
+`playwright==1.64.1`; the `miniwob` job runs them against the workspace lock
+(1.65.x) and runs the shipped `-py` contract and persistence suites
+(`chromium-py.test.ts`, `firefox-py.test.ts`,
+`chromium-firefox-py-persistence.test.ts`).
 
 ## Limits, invariants and debt
 
 - **Console capture.** Both `-py` backends inherit the 500-entry console ring
-  and dialog auto-dismissal from `PlaywrightBridge._setup_page_session()`. Every
-  Python backend must subclass `PlaywrightBridge` to get session setup and RPC
-  dispatch.
-- **`AbortSignal` is not supported on the Python bridge.** The router passes
-  `signal` unconditionally, with no capability check; the adapter accepts and
-  silently ignores it.
-- **Python reuses `BrowserContext`s across navigations.** `ensure_session()`
-  returns the existing session (Chromium creates a fresh context per navigate),
-  so in-process cookies survive without a save, but the router's `storageState`
-  is ignored on re-navigate. Reuse stays within one profile — the router retires
-  the context on a profile or backend switch.
-- **Role-based locators only.** Always `getByRole()` via `buildLocator()`, with
-  `.nth()` for duplicates — never XPath or CSS. `INTERACTIVE_ROLES` decides
-  which roles get `@e` refs.
+  and dialog auto-dismissal from `PlaywrightBridge._setup_page_session()`, which
+  delegates to `page_session.setup_page_session()`. Every Python backend must
+  subclass `PlaywrightBridge` to get session setup and RPC dispatch.
+- **Python async bridge (protocol v2).** `PlaywrightBridge` runs every
+  Playwright call on one `asyncio` loop via `async_playwright`; one daemon stdin
+  reader thread posts parsed requests onto the loop, and transport writes use
+  the stdout stream captured at import (with `sys.stdout` redirected to stderr).
+  Requests for one task id run FIFO; different task ids run concurrently.
+  `ping`, `browser.init`, `browser.cancel`, `browser.cleanup`, and
+  `browser.describeQuirks` bypass the per-task gate (cleanup drains and cancels
+  its task's in-flight requests first). `shutdown` is handled inline by the main
+  loop and cancels outstanding requests before teardown. Python-side modules
+  split by concern: `protocol_runtime.py` owns the JSON-RPC dispatch table,
+  per-task execution gates, cancellation, cleanup, and shutdown; `transport.py`
+  owns wire framing, request validation, and response/error builders;
+  `playwright_base.py` owns session/context and browser operations,
+  `browser_lifecycle.py` owns the browser process lifecycle state machine,
+  `evaluate.py` owns evaluation/CSP read-only helpers, `page_session.py` owns
+  per-page console/dialog capture, and `navigation_settle.py` owns navigation
+  waiting/retry. Browser startup is single-flight and teardown is
+  quiescence-gated; unexpected browser disconnects emit one id-less
+  `browser.event` notification (`browserId`) and clear the bridge's session
+  state. The adapter maps browser events and process exits to
+  `reportPluginDisconnect` using its `origin`/`browserId` identity; the router's
+  `handlePluginDisconnect` consumes and applies those reports against records by
+  `contextKey`/origin. On the TypeScript side,
+  `backends/python-adapter/jsonrpc-connection.ts` owns the subprocess, JSON-RPC
+  transport (framing, pending requests/timers, stderr, exit/kill), and
+  single-flight managed startup; `backends/python-adapter/handshake.ts` owns the
+  browser handshake policy (`ping`/`browser.init` validation), `adapter.ts` owns
+  `BrowserPlugin` orchestration, with plugin-local page/cache state in
+  `backends/python-adapter/context-registry.ts`, wire result mappers in
+  `backends/python-adapter/results.ts`, cancellation orchestration in
+  `backends/python-adapter/cancellable-rpc.ts`, and spawn-spec/env assembly in
+  `backends/python-adapter/launch.ts`. The handshake is injected into the
+  connection as a callback so the transport stays protocol-agnostic.
+- **Node/Python metadata and disconnect parity.** Both families return live
+  snapshot `url`/`title` and classify snapshot failures as
+  `page-closed`/`context-gone`; interaction results carry `newUrl`/`newTitle`;
+  navigate carries the live-instance `origin`, and browser/bridge disconnects
+  report through `reportPluginDisconnect` with contextKeys and origin. Plugins
+  never write session records — the framework applies metadata and lifecycle
+  state.
+- **Python Playwright floor.** The bridge handshake requires
+  `playwright>=1.64.1` (reads `playwright._repo_version.version_tuple`, falls
+  back to `importlib.metadata`); older synchronous bridges are not supported.
+- **`AbortSignal` on the Python bridge.** `navigate` wires the signal to
+  `browser.cancel`, which returns `{cancelled: bool}` immediately and never
+  spawns a process; the cancelled request's own response is the sole completion
+  channel (a failed navigate result with `errorKind: "cancelled"` and
+  `sessionLive`/`browserId` written after cleanup; non-navigate cancellations
+  still return `-32003`). At the backend layer, cancelling a navigation leaves a
+  pre-existing context alive and closes contexts created by the cancelled
+  request. The router queue owns abort rollback: pre-existing target contexts
+  survive, fresh targets are disposed, and the active pointer is deferred until
+  validation. Non-navigation commands remain non-cancellable from the router
+  layer.
+- **Only `navigate` spawns the Python bridge for session work.** Every other
+  session-scoped adapter call uses the live process directly and fails/no-ops
+  without one (`snapshot` returns `context-gone`; `cleanup` clears local state;
+  `exportStorageState` returns undefined). The test-only `describeQuirksOf()`
+  helper also starts and handshakes the bridge to read `browser.describeQuirks`
+  without launching a browser.
+- **Role-based locators only.** Node builds locators with `buildLocator()`,
+  Python with `build_locator_args()` + `page.get_by_role()` — always
+  `getByRole()`/`get_by_role()`, with `.nth()` for duplicates, never XPath or
+  CSS. `INTERACTIVE_ROLES` decides which roles get `@e` refs.
 - **Screenshot.** JPEG at 80% quality, viewport constrained to 1280 px wide,
   returned as a data URI.
-- **Truncation.** Snapshot limits live in the router; fetch
-  (`COMPACT_FETCH_LIMIT` in `core/fetch-backend.ts`, plain `fetch()` +
-  `node-html-parser` + `turndown`) spills to `/tmp/pi-lean-portal/fetch-*.md`;
-  `browser-inspect` is capped by default (`maxChars=0` for full, `query` for
-  case-insensitive substring on text, href and src). A truncated snapshot is
-  written whole to `/tmp/pi-lean-portal/snapshot-*.txt` by
-  `core/shared/snapshot-cache.ts`, last 2 per task, regardless of bot-detection
-  status; I/O failure degrades to inline-only.
+- **Truncation.** Snapshot limits and presentation live in
+  `core/snapshot-output.ts`; fetch (`COMPACT_FETCH_LIMIT` in
+  `core/fetch-backend.ts`, plain `fetch()` + `node-html-parser` + `turndown`)
+  spills to `/tmp/pi-lean-portal/fetch-*.md`; `browser-inspect` is capped by
+  default (`maxChars=0` for full, `query` for case-insensitive substring on
+  text, href and src). A truncated snapshot is written whole to
+  `/tmp/pi-lean-portal/snapshot-*.txt` by `core/shared/snapshot-cache.ts`, last
+  2 per context key, regardless of bot-detection status; I/O failure degrades to
+  inline-only.
 - **Element cache** (`core/shared/dom-extractor.ts`). `browser-inspect` requires
   `getElementCache()` and queries the parsed `Map<string, AriaCachedNode>`;
   `subtree=<role>` finds elements whose `parentRef` chain leads to a container

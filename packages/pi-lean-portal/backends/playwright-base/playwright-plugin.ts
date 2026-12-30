@@ -25,21 +25,23 @@ import {
 	clearConsoleLog,
 	clearDialogLog,
 } from "../../core/shared/browser-events.js";
-import { sessionManager } from "../../core/shared/session-manager.js";
-import { checkPage } from "../../core/shared/bot-detection.js";
+import {
+	checkBotErrorMessage,
+	checkPage,
+} from "../../core/shared/bot-detection.js";
 import { waitForNavigationSettle } from "../../core/shared/nav-settle.js";
 import { NAV_SETTLE } from "../../core/shared/browser-data.js";
+import { randomUUID } from "node:crypto";
 import { join } from "node:path";
 import { mkdirSync } from "node:fs";
-import { persistSessionState } from "../../core/shared/storage-state.js";
-import { loadFullConfig } from "../../core/plugin-config.js";
-import { INSTALL_HINT } from "../../core/plugin-api.js";
+import { INSTALL_HINT, reportPluginDisconnect } from "../../core/plugin-api.js";
 import type {
 	BrowserPlugin,
 	PluginCapabilities,
 	DialogEvent,
 	NavigateResult,
 	PluginNavigateOptions,
+	PluginStorageState,
 	SnapshotResult,
 	InteractionResult,
 	ScreenshotResult,
@@ -53,12 +55,10 @@ import type {
 
 // ─── Types ────────────────────────────────────────────────────────
 
-/** A per-task page entry: isolated BrowserContext + Page. */
+/** A per-context record: BrowserContext + Page. */
 type PageEntry = {
 	context: BrowserContext;
 	page: Page;
-	/** Profile that created this context; storage-state saves key off it */
-	profileName?: string | undefined;
 };
 
 // ─── PlaywrightPluginBase ─────────────────────────────────────────
@@ -70,6 +70,8 @@ type PageEntry = {
  * without string-sniffing the error text.
  */
 class InstallError extends Error {}
+
+const NAVIGATION_CANCELLED_MESSAGE = "Navigation cancelled.";
 
 export abstract class PlaywrightPluginBase implements BrowserPlugin {
 	// ── Subclass contract ──────────────────────────────────────
@@ -170,13 +172,21 @@ export abstract class PlaywrightPluginBase implements BrowserPlugin {
 	private _cachedUA: string | null = null;
 
 	/**
-	 * Per-task context + page tracking.
-	 * Each task gets its own isolated BrowserContext created fresh per navigate.
+	 * Per-context + page tracking. Each contextKey owns one BrowserContext;
+	 * navigations for the same contextKey reuse it, closed pages are replaced
+	 * in place.
 	 */
 	private _pages = new Map<string, PageEntry>();
 
 	/** Per-task element cache (ref → AriaCachedNode) */
 	private _elementCache = new Map<string, Map<string, AriaCachedNode>>();
+
+	/** Per-browser live-instance origin token for disconnect reports. */
+	private _browserOrigins = new WeakMap<Browser, string>();
+
+	private _currentOrigin(): string | undefined {
+		return this._browser ? this._browserOrigins.get(this._browser) : undefined;
+	}
 
 	// ── Lifecycle ───────────────────────────────────────────────
 
@@ -186,19 +196,20 @@ export abstract class PlaywrightPluginBase implements BrowserPlugin {
 
 	async cleanupAll(): Promise<void> {
 		// Close all pages — each cleanup() handles page + context lifecycle
-		// eslint-disable-next-line unicorn/no-useless-spread -- snapshot: cleanup(taskId) deletes from _pages during iteration
-		for (const taskId of [...this._pages.keys()]) {
-			await this.cleanup(taskId).catch(() => {});
+		// eslint-disable-next-line unicorn/no-useless-spread -- snapshot: cleanup(contextKey) deletes from _pages during iteration
+		for (const contextKey of [...this._pages.keys()]) {
+			await this.cleanup(contextKey).catch(() => {});
 		}
 
-		if (this._browser) {
+		const browser = this._browser;
+		this._clearBrowser();
+		if (browser) {
 			try {
-				await this._browser.close();
+				await browser.close();
 			} catch {
 				/* browser may already be closed */
 			}
 		}
-		this._clearBrowser();
 	}
 
 	// ── Internal helpers ───────────────────────────────────────
@@ -268,31 +279,41 @@ export abstract class PlaywrightPluginBase implements BrowserPlugin {
 	private async _launchAndAttach(): Promise<Browser> {
 		try {
 			const browser = await this._launchWithHint();
+			const origin = `${this.name}:${randomUUID()}`;
+			this._browserOrigins.set(browser, origin);
+			let disconnectedDuringLaunch = false;
 
 			// Auto-recover from browser crash/disconnect. On disconnect:
-			// mark all sessions crashed, clear caches, and null `_browser`
-			// so the next navigate() relaunches via lazy-init (which attaches
-			// a fresh handler to the new browser).
+			// report the lost instance through the framework sink, clear
+			// caches, and null `_browser` so the next navigate() relaunches
+			// via lazy-init (which attaches a fresh handler to the new browser).
 			const onDisconnected = () => {
+				disconnectedDuringLaunch = true;
 				// Identity guard: a stale disconnect event from a previous browser
 				// (possible for attach backends that reconnected to a restarted
 				// container before the old socket's error processing ran) must not
 				// null the live browser or crash its fresh sessions.
 				if (this._browser !== browser) return;
-				// All Page/Context objects are dead once the Browser
-				// disconnects — mark sessions crashed and clear caches.
-				for (const tid of this._pages.keys()) {
-					sessionManager.updateSession(tid, { crashed: true });
-					this._elementCache.delete(tid);
+				const contextKeys = [...this._pages.keys()];
+				for (const contextKey of contextKeys) {
+					this._elementCache.delete(contextKey);
 				}
 				this._pages.clear();
 				this._clearBrowser();
+				reportPluginDisconnect({
+					pluginName: this.name,
+					contextKeys,
+					origin,
+				});
 			};
 			browser.on("disconnected", onDisconnected);
 
 			// UA capture at first launch (Firefox opt-in)
 			if (this.captureUserAgent) {
 				await this._captureUA(browser);
+			}
+			if (disconnectedDuringLaunch) {
+				throw new Error("browser disconnected during launch");
 			}
 			return browser;
 		} catch (err: unknown) {
@@ -324,70 +345,59 @@ export abstract class PlaywrightPluginBase implements BrowserPlugin {
 	// ── Context lifecycle ────────────────────────────────────
 
 	/**
-	 * Get or create a BrowserContext and Page for a task.
+	 * Get or create a BrowserContext and Page for a context key.
 	 *
-	 * Always creates a fresh BrowserContext per navigate, closing any
-	 * existing page/context for the task first. Storage state from disk
-	 * is applied when a named/session profile is active.
+	 * A live context for the context key is reused, recreating a closed page
+	 * in place. A missing entry creates a fresh context from the framework's
+	 * preloaded `storageState`.
 	 */
 	private async getOrCreateContext(
-		taskId: string,
-		options?: Pick<PluginNavigateOptions, "storageState" | "profile">,
+		contextKey: string,
+		options?: Pick<PluginNavigateOptions, "storageState">,
 	): Promise<{
 		context: BrowserContext;
 		page: Page;
 		isNew: boolean;
 	}> {
-		// 1. Check if task already has a page/context — close it (fresh per navigate)
-		const existing = this._pages.get(taskId);
-		let savedState: { cookies: unknown[]; origins: unknown[] } | undefined;
+		const existing = this._pages.get(contextKey);
 		if (existing) {
-			// ── Save storage state before closing (persistent profiles) ─
-			savedState = await this._persistState(
-				taskId,
-				existing.context,
-				existing.profileName,
-			).catch(() => undefined);
-			try {
-				await existing.page.close();
-			} catch {
-				/* page may already be closed */
+			if (!this._isPageClosed(existing.page)) {
+				return { context: existing.context, page: existing.page, isNew: false };
 			}
+			let replacedPage: Page | null = null;
 			try {
-				await existing.context.close();
+				replacedPage = await existing.context.newPage();
+				installDialogHandlers(contextKey, replacedPage);
+				this._elementCache.set(contextKey, new Map());
+				existing.page = replacedPage;
+				return {
+					context: existing.context,
+					page: replacedPage,
+					isNew: false,
+				};
 			} catch {
-				/* context may already be closed */
+				// Context may be gone; clean up any page created above and
+				// fall through to a fresh context.
+				if (replacedPage) await replacedPage.close().catch(() => {});
 			}
-			this._pages.delete(taskId);
-			this._elementCache.delete(taskId);
+			await this.cleanup(contextKey).catch(() => {});
 		}
 
-		// 2. Determine effective storage state. A context that was alive until a
-		//    moment ago is always fresher than any disk read (the router reads disk
-		//    before the save below happened), so on a same-profile re-navigate the
-		//    just-saved state wins, falling back to the router's preload if the
-		//    save failed. A fresh context (first navigate, or a profile/backend
-		//    switch — the router retires the old context first) trusts the
-		//    router's preload.
-		const effectiveStorageState =
-			existing?.profileName === options?.profile
-				? (savedState ?? options?.storageState)
-				: options?.storageState;
-
-		// 3. Create fresh context
-		const context = await this._newBrowserContext(effectiveStorageState);
-		const page = await context.newPage();
-
-		const pageEntry: PageEntry = {
-			context,
-			page,
-			profileName: options?.profile,
-		};
-		this._pages.set(taskId, pageEntry);
-		installDialogHandlers(taskId, page);
-		this._elementCache.set(taskId, new Map());
-
-		return { context, page, isNew: true };
+		const context = await this._newBrowserContext(options?.storageState);
+		try {
+			const page = await context.newPage();
+			installDialogHandlers(contextKey, page);
+			this._elementCache.set(contextKey, new Map());
+			const pageEntry: PageEntry = { context, page };
+			this._pages.set(contextKey, pageEntry);
+			return { context, page, isNew: true };
+		} catch (err: unknown) {
+			this._elementCache.delete(contextKey);
+			clearDialogLog(contextKey);
+			clearConsoleLog(contextKey);
+			await context.close().catch(() => {});
+			throw err;
+		}
 	}
 
 	/**
@@ -450,19 +460,19 @@ export abstract class PlaywrightPluginBase implements BrowserPlugin {
 		return context;
 	}
 
-	private getPage(taskId: string): Page | undefined {
-		return this._pages.get(taskId)?.page;
+	private getPage(contextKey: string): Page | undefined {
+		return this._pages.get(contextKey)?.page;
 	}
 
 	/**
-	 * Returns the page for `taskId` or `null` if there is no active session.
+	 * Returns the page for `contextKey` or `null` if there is no active session.
 	 * Logs a "No active session" debug event when `op` is provided.
 	 */
-	private requirePage(taskId: string, op?: string): Page | null {
-		const page = this.getPage(taskId);
+	private requirePage(contextKey: string, op?: string): Page | null {
+		const page = this.getPage(contextKey);
 		if (!page && op) {
 			this._log(op, {
-				taskId,
+				contextKey,
 				success: false,
 				error: "No active session",
 			});
@@ -471,15 +481,15 @@ export abstract class PlaywrightPluginBase implements BrowserPlugin {
 	}
 
 	/**
-	 * Returns the full page entry (context + page) for `taskId` or `null`.
+	 * Returns the full page entry (context + page) for `contextKey` or `null`.
 	 * Logs a "No active session" debug event when `op` is provided.
 	 * Used by cookie/storage methods that also need the BrowserContext.
 	 */
-	private requireEntry(taskId: string, op?: string): PageEntry | null {
-		const entry = this._pages.get(taskId);
+	private requireEntry(contextKey: string, op?: string): PageEntry | null {
+		const entry = this._pages.get(contextKey);
 		if (!entry && op) {
 			this._log(op, {
-				taskId,
+				contextKey,
 				success: false,
 				error: "No active session",
 			});
@@ -491,77 +501,47 @@ export abstract class PlaywrightPluginBase implements BrowserPlugin {
 	 * Public interface — returns null when no cache exists (no session yet).
 	 * Does NOT auto-create an empty cache.
 	 */
-	getElementCache(taskId: string): Map<string, AriaCachedNode> | null {
-		return this._elementCache.get(taskId) ?? null;
+	getElementCache(contextKey: string): Map<string, AriaCachedNode> | null {
+		return this._elementCache.get(contextKey) ?? null;
 	}
 
 	/**
 	 * Private internal cache accessor — auto-creates an empty cache on miss
 	 * so internal callers (takeSnapshot, etc.) never need null checks.
 	 */
-	private getOrCreateCache(taskId: string): Map<string, AriaCachedNode> {
-		let cache = this._elementCache.get(taskId);
+	private getOrCreateCache(contextKey: string): Map<string, AriaCachedNode> {
+		let cache = this._elementCache.get(contextKey);
 		if (!cache) {
 			cache = new Map();
-			this._elementCache.set(taskId, cache);
+			this._elementCache.set(contextKey, cache);
 		}
 		return cache;
 	}
 
-	/**
-	 * Save storage state to disk for persistent sessions, returning the
-	 * raw state so callers can use it immediately (avoiding a disk read
-	 * for the new context).
-	 *
-	 * Best-effort — failures are logged to stderr and swallowed.
-	 * Checked against `session?.persistState` so non-persistent sessions
-	 * never trigger disk I/O.
-	 *
-	 * @param taskId - The task/session ID.
-	 * @param context - The Playwright BrowserContext to snapshot.
-	 * @param profileName - Name of the profile that owns `context`; the save is
-	 *                      keyed to it, not the session record (the router
-	 *                      retires before flipping, so the two agree on the
-	 *                      router path, but direct `plugin.navigate` callers
-	 *                      that skip cleanup rely on this field). Callers pass
-	 *                      the profile from the map entry they already hold, so
-	 *                      the save is correct regardless of map mutation order.
-	 * @returns The raw storage state object (cookies + origins), or undefined
-	 *          if the session is non-persistent or the save failed.
-	 */
-	private async _persistState(
-		taskId: string,
-		context: BrowserContext,
-		profileName: string | undefined,
-	): Promise<{ cookies: unknown[]; origins: unknown[] } | undefined> {
-		const session = sessionManager.getSession(taskId);
-		return persistSessionState(session, () => context.storageState(), {
-			profileName,
-			maxSizeBytes: loadFullConfig().browser.maxStorageStateSize,
-		});
-	}
-
 	private async takeSnapshot(
-		taskId: string,
+		contextKey: string,
 		page: Page,
+		signal?: AbortSignal,
 	): Promise<{
 		snapshot: string;
 		elementCount: number;
 		dialogEvents: DialogEvent[];
 	}> {
 		try {
-			const snap = await page.ariaSnapshot();
+			const snap = await page.ariaSnapshot(
+				signal === undefined ? undefined : { signal },
+			);
 			const parsed = parseSnapshot(snap);
 
 			// Update cache
-			const cache = this.getOrCreateCache(taskId);
+			const cache = this.getOrCreateCache(contextKey);
 			cache.clear();
 			for (const [ref, node] of parsed.elements) {
 				cache.set(ref, node);
 			}
 
 			// Collect recent dialog/crash events (last 10)
-			const rawDialogs = getDialogLog(taskId);
+			const rawDialogs = getDialogLog(contextKey);
 			const dialogEvents = rawDialogs.slice(-10).map((d) => ({
 				type: d.type,
 				message: d.message,
@@ -610,84 +590,132 @@ export abstract class PlaywrightPluginBase implements BrowserPlugin {
 
 	// ── Navigation & state ──────────────────────────────────────
 
+	private _cancelledNavigateResult(url: string): NavigateResult {
+		this._log("navigate", {
+			url,
+			plugin: this.name,
+			success: false,
+			botDetected: false,
+			elementCount: 0,
+			error: NAVIGATION_CANCELLED_MESSAGE,
+		});
+		return {
+			success: false,
+			url,
+			title: "",
+			snapshot: "",
+			elementCount: 0,
+			botDetected: false,
+			error: NAVIGATION_CANCELLED_MESSAGE,
+			errorKind: "cancelled",
+		};
+	}
+
+	private async _gotoWithBudget(
+		page: Page,
+		url: string,
+		timeoutMs: number,
+		signal?: AbortSignal,
+	): Promise<void> {
+		const deadline = timeoutMs > 0 ? Date.now() + timeoutMs : null;
+		let lastError: unknown;
+		for (let attempt = 0; attempt < 2; attempt++) {
+			let attemptTimeoutMs = timeoutMs;
+			if (deadline !== null) {
+				const remainingMs = deadline - Date.now();
+				if (remainingMs <= 0) {
+					throw (
+						lastError ?? new Error(`Navigation timed out after ${timeoutMs}ms`)
+					);
+				}
+				attemptTimeoutMs = Math.max(1, remainingMs);
+			}
+			try {
+				await page.goto(url, {
+					// "load" instead of "networkidle" so Cloudflare challenge pages
+					// finish loading their HTML; "networkidle" hangs on challenge
+					// pages that keep polling via XHR.
+					waitUntil: "load",
+					timeout: attemptTimeoutMs,
+					...(signal === undefined ? {} : { signal }),
+				});
+				return;
+			} catch (gotoErr: unknown) {
+				if (signal?.aborted) throw gotoErr;
+				const message =
+					gotoErr instanceof Error ? gotoErr.message : String(gotoErr);
+				const isTimeout =
+					gotoErr instanceof Error && gotoErr.name === "TimeoutError";
+				const isTransient =
+					!isTimeout &&
+					/net::ERR_|ECONNRESET|ECONNREFUSED|ETIMEDOUT|timeout|Interrupted/i.test(
+						message,
+					);
+				if (!isTransient || attempt > 0) throw gotoErr;
+				if (deadline !== null && deadline - Date.now() <= 2_000) throw gotoErr;
+				lastError = gotoErr;
+				await page.waitForTimeout(2_000);
+			}
+		}
+		throw lastError ?? new Error("Navigation failed");
+	}
+
 	async navigate(
 		url: string,
-		taskId: string,
+		contextKey: string,
 		timeoutMs: number = 30_000,
 		options?: PluginNavigateOptions,
 	): Promise<NavigateResult> {
+		const signal = options?.signal;
+		if (signal?.aborted) return this._cancelledNavigateResult(url);
+
+		let createdFresh = false;
+		const cancelled = async (): Promise<NavigateResult> => {
+			if (createdFresh) await this.cleanup(contextKey).catch(() => {});
+			return this._cancelledNavigateResult(url);
+		};
+
 		try {
-			const ctxOpts: Pick<PluginNavigateOptions, "storageState" | "profile"> =
-				{};
+			const ctxOpts: Pick<PluginNavigateOptions, "storageState"> = {};
 			if (options?.storageState !== undefined)
 				ctxOpts.storageState = options.storageState;
-			if (options?.profile !== undefined) ctxOpts.profile = options.profile;
-			const { page } = await this.getOrCreateContext(taskId, ctxOpts);
+			const { page, isNew } = await this.getOrCreateContext(
+				contextKey,
+				ctxOpts,
+			);
+			createdFresh = isNew;
+			if (signal?.aborted) return await cancelled();
 
-			// Wire up abort
-			if (options?.signal) {
-				options.signal.addEventListener(
-					"abort",
-					() => {
-						page.close().catch(() => {});
-					},
-					{ once: true },
-				);
-			}
-
-			// Navigate (with one retry for transient network errors)
-			for (let attempt = 0; attempt < 2; attempt++) {
-				try {
-					await page.goto(url, {
-						// "load" instead of "networkidle" so Cloudflare challenge pages
-						// finish loading their HTML; "networkidle" hangs on challenge
-						// pages that keep polling via XHR.
-						waitUntil: "load",
-						timeout: timeoutMs,
-					});
-					break; // success
-				} catch (gotoErr: unknown) {
-					const lastError =
-						gotoErr instanceof Error ? gotoErr.message : String(gotoErr);
-					const isTransient =
-						/net::ERR_|ECONNRESET|ECONNREFUSED|ETIMEDOUT|timeout|Interrupted/i.test(
-							lastError,
-						);
-					if (!isTransient || attempt > 0) {
-						throw gotoErr;
-					}
-					await page.waitForTimeout(2000);
-				}
-			}
+			await this._gotoWithBudget(page, url, timeoutMs, signal);
+			if (signal?.aborted) return await cancelled();
 
 			// Wait for dynamic content to settle
 			try {
 				await page.waitForFunction(NAV_SETTLE.domStabilizationJs, {
 					timeout: NAV_SETTLE.navTimeoutMs,
+					...(signal === undefined ? {} : { signal }),
 				});
 			} catch {
+				if (signal?.aborted) return await cancelled();
 				// Stabilization timed out — proceed with whatever is rendered
 			}
+			if (signal?.aborted) return await cancelled();
 
 			// Check for bot detection (Cloudflare, etc.) — AFTER DOM stabilizes
 			// so JS-injected challenge content is present when we check.
 			const botDetected = await this.checkBotDetection(page);
+			if (signal?.aborted) return await cancelled();
 
 			const title = await page.title();
+			if (signal?.aborted) return await cancelled();
 
 			// Take accessibility snapshot + collect dialog events
 			const {
 				snapshot: snapshotText,
 				elementCount,
 				dialogEvents,
-			} = await this.takeSnapshot(taskId, page);
-
-			// Update session manager
-			sessionManager.updateSession(taskId, {
-				currentUrl: page.url(),
-				currentTitle: title,
-				pluginName: this.name,
-			});
+			} = await this.takeSnapshot(contextKey, page, signal);
+			if (signal?.aborted) return await cancelled();
 
 			this._log("navigate", {
 				url: page.url(),
@@ -697,6 +725,7 @@ export abstract class PlaywrightPluginBase implements BrowserPlugin {
 				elementCount,
 			});
 
+			const origin = this._currentOrigin();
 			return {
 				success: true,
 				url: page.url(),
@@ -705,8 +734,10 @@ export abstract class PlaywrightPluginBase implements BrowserPlugin {
 				elementCount,
 				botDetected,
 				dialogEvents,
+				...(origin === undefined ? {} : { origin }),
 			};
 		} catch (err: unknown) {
+			if (signal?.aborted) return await cancelled();
 			const msg = err instanceof Error ? err.message : String(err);
 
 			// Try to check page content even on error — challenge pages may have
@@ -715,7 +746,7 @@ export abstract class PlaywrightPluginBase implements BrowserPlugin {
 			// swallow the bot-detection signal.
 			let pageBotDetected = false;
 			try {
-				const currentPage = this.getPage(taskId);
+				const currentPage = this.getPage(contextKey);
 				if (currentPage) {
 					pageBotDetected = await this.checkBotDetection(currentPage);
 				}
@@ -723,12 +754,7 @@ export abstract class PlaywrightPluginBase implements BrowserPlugin {
 				// page may not exist
 			}
 
-			const botDetected =
-				pageBotDetected ||
-				msg.includes("captcha") ||
-				msg.includes("cloudflare") ||
-				msg.includes("blocked") ||
-				msg.includes("challenge");
+			const botDetected = pageBotDetected || checkBotErrorMessage(msg);
 
 			this._log("navigate", {
 				url,
@@ -754,36 +780,78 @@ export abstract class PlaywrightPluginBase implements BrowserPlugin {
 		}
 	}
 
-	async snapshot(taskId: string): Promise<SnapshotResult> {
-		const page = this.requirePage(taskId, "snapshot");
-		if (!page) {
+	private _isPageClosed(page: Page): boolean {
+		try {
+			return typeof page.isClosed === "function" ? page.isClosed() : false;
+		} catch {
+			return false;
+		}
+	}
+
+	async snapshot(contextKey: string): Promise<SnapshotResult> {
+		const entry = this._pages.get(contextKey);
+		if (!entry) {
+			this._log("snapshot", {
+				contextKey,
+				success: false,
+				error: "No active session",
+			});
 			return {
 				success: false,
 				snapshot: "",
 				elementCount: 0,
 				error: "No active session",
+				errorKind: "context-gone",
+			};
+		}
+		const { page } = entry;
+		if (this._isPageClosed(page)) {
+			return {
+				success: false,
+				snapshot: "",
+				elementCount: 0,
+				error: "Page is closed.",
+				errorKind: "page-closed",
 			};
 		}
 
 		return this._logOp(
 			"snapshot",
-			{ taskId },
+			{ contextKey },
 			async () => {
-				const {
-					snapshot: snapText,
-					elementCount,
-					dialogEvents,
-				} = await this.takeSnapshot(taskId, page);
-				return {
-					success: true,
-					snapshot: snapText,
-					elementCount,
-					dialogEvents,
-				};
+				try {
+					const {
+						snapshot: snapText,
+						elementCount,
+						dialogEvents,
+					} = await this.takeSnapshot(contextKey, page);
+					const title = await page.title();
+					return {
+						success: true,
+						snapshot: snapText,
+						elementCount,
+						dialogEvents,
+						url: page.url(),
+						title,
+					};
+				} catch (err: unknown) {
+					const errorKind = this._isPageClosed(page)
+						? ("page-closed" as const)
+						: this._pages.get(contextKey) === entry
+							? undefined
+							: ("context-gone" as const);
+					return {
+						success: false,
+						snapshot: "",
+						elementCount: 0,
+						error: err instanceof Error ? err.message : String(err),
+						...(errorKind === undefined ? {} : { errorKind }),
+					};
+				}
 			},
 			(r) => ({
 				elementCount: r.elementCount,
-				dialogEvents: r.dialogEvents.length,
+				dialogEvents: r.dialogEvents?.length ?? 0,
 				fingerprint: r.snapshot.slice(0, 16),
 			}),
 		);
@@ -794,23 +862,23 @@ export abstract class PlaywrightPluginBase implements BrowserPlugin {
 	 * Handles the shared session/cache/locator preamble for interaction tools.
 	 */
 	private _resolveLocator(
-		taskId: string,
+		contextKey: string,
 		ref: string,
 		op: string,
 	):
 		| { page: Page; locator: Locator; node: AriaCachedNode }
 		| InteractionResult {
-		const page = this.requirePage(taskId, op);
+		const page = this.requirePage(contextKey, op);
 		if (!page) {
 			return { success: false, error: "No active session" };
 		}
 
 		const key = ref.startsWith("@") ? ref.slice(1) : ref;
-		const node = this.getOrCreateCache(taskId).get(key);
+		const node = this.getOrCreateCache(contextKey).get(key);
 
 		if (!node) {
 			this._log(op, {
-				taskId,
+				contextKey,
 				ref,
 				role: "(none)",
 				name: "(none)",
@@ -826,7 +894,7 @@ export abstract class PlaywrightPluginBase implements BrowserPlugin {
 		const locator = buildLocator(page, node);
 		if (!locator) {
 			this._log(op, {
-				taskId,
+				contextKey,
 				ref,
 				role: node.role,
 				name: node.name,
@@ -844,8 +912,8 @@ export abstract class PlaywrightPluginBase implements BrowserPlugin {
 
 	// ── Interaction ────────────────────────────────────────────
 
-	async click(taskId: string, ref: string): Promise<InteractionResult> {
-		const resolved = this._resolveLocator(taskId, ref, "click");
+	async click(contextKey: string, ref: string): Promise<InteractionResult> {
+		const resolved = this._resolveLocator(contextKey, ref, "click");
 		if (!("page" in resolved)) {
 			return resolved;
 		}
@@ -853,13 +921,13 @@ export abstract class PlaywrightPluginBase implements BrowserPlugin {
 
 		return this._logOp(
 			"click",
-			{ taskId, ref, role: node.role, name: node.name },
+			{ contextKey, ref, role: node.role, name: node.name },
 			async () => {
 				try {
 					const urlBefore = page.url();
 					await locator.click({ timeout: 5000 });
 
-					// Wait for potential navigation to settle (replaces fixed sleep)
+					// Wait for potential navigation to settle
 					const { navigated: _navigated } = await waitForNavigationSettle(
 						page,
 						urlBefore,
@@ -867,13 +935,9 @@ export abstract class PlaywrightPluginBase implements BrowserPlugin {
 
 					const newUrl = page.url();
 					const newTitle = await page.title();
-					sessionManager.updateSession(taskId, {
-						currentUrl: newUrl,
-						currentTitle: newTitle,
-					});
 
 					// Auto-snapshot
-					const snapResult = await this.takeSnapshot(taskId, page);
+					const snapResult = await this.takeSnapshot(contextKey, page);
 
 					return {
 						success: true,
@@ -894,11 +958,11 @@ export abstract class PlaywrightPluginBase implements BrowserPlugin {
 	}
 
 	async type(
-		taskId: string,
+		contextKey: string,
 		ref: string,
 		text: string,
 	): Promise<InteractionResult> {
-		const resolved = this._resolveLocator(taskId, ref, "type");
+		const resolved = this._resolveLocator(contextKey, ref, "type");
 		if (!("page" in resolved)) {
 			return resolved;
 		}
@@ -906,14 +970,14 @@ export abstract class PlaywrightPluginBase implements BrowserPlugin {
 
 		return this._logOp(
 			"type",
-			{ taskId, ref, role: node.role, name: node.name },
+			{ contextKey, ref, role: node.role, name: node.name },
 			async () => {
 				try {
 					await locator.click({ timeout: 5000 }); // Focus first
 					await locator.fill(text);
 
 					// Auto-snapshot
-					const snapResult = await this.takeSnapshot(taskId, page);
+					const snapResult = await this.takeSnapshot(contextKey, page);
 
 					return {
 						success: true,
@@ -933,17 +997,17 @@ export abstract class PlaywrightPluginBase implements BrowserPlugin {
 	}
 
 	async scroll(
-		taskId: string,
+		contextKey: string,
 		direction: "up" | "down",
 	): Promise<InteractionResult> {
-		const page = this.requirePage(taskId, "scroll");
+		const page = this.requirePage(contextKey, "scroll");
 		if (!page) {
 			return { success: false, error: "No active session" };
 		}
 
 		return this._logOp(
 			"scroll",
-			{ taskId, direction },
+			{ contextKey, direction },
 			async () => {
 				try {
 					const delta = direction === "down" ? 800 : -800;
@@ -952,7 +1016,7 @@ export abstract class PlaywrightPluginBase implements BrowserPlugin {
 					);
 					await page.waitForTimeout(200);
 
-					const snapResult = await this.takeSnapshot(taskId, page);
+					const snapResult = await this.takeSnapshot(contextKey, page);
 
 					return {
 						success: true,
@@ -971,15 +1035,15 @@ export abstract class PlaywrightPluginBase implements BrowserPlugin {
 		);
 	}
 
-	async goBack(taskId: string): Promise<InteractionResult> {
-		const page = this.requirePage(taskId, "goBack");
+	async goBack(contextKey: string): Promise<InteractionResult> {
+		const page = this.requirePage(contextKey, "goBack");
 		if (!page) {
 			return { success: false, error: "No active session" };
 		}
 
 		return this._logOp(
 			"goBack",
-			{ taskId },
+			{ contextKey },
 			async () => {
 				try {
 					await page.goBack({ waitUntil: "networkidle" });
@@ -987,12 +1051,8 @@ export abstract class PlaywrightPluginBase implements BrowserPlugin {
 
 					const newUrl = page.url();
 					const newTitle = await page.title();
-					sessionManager.updateSession(taskId, {
-						currentUrl: newUrl,
-						currentTitle: newTitle,
-					});
 
-					const snapResult = await this.takeSnapshot(taskId, page);
+					const snapResult = await this.takeSnapshot(contextKey, page);
 
 					return {
 						success: true,
@@ -1013,21 +1073,21 @@ export abstract class PlaywrightPluginBase implements BrowserPlugin {
 		);
 	}
 
-	async press(taskId: string, key: string): Promise<InteractionResult> {
-		const page = this.requirePage(taskId, "press");
+	async press(contextKey: string, key: string): Promise<InteractionResult> {
+		const page = this.requirePage(contextKey, "press");
 		if (!page) {
 			return { success: false, error: "No active session" };
 		}
 
 		return this._logOp(
 			"press",
-			{ taskId, key },
+			{ contextKey, key },
 			async () => {
 				try {
 					const urlBefore = page.url();
 					await page.keyboard.press(key);
 
-					// Wait for potential navigation to settle (replaces fixed sleep).
+					// Wait for potential navigation to settle.
 					// Shorter nav timeout since Enter-on-link nav is typically fast.
 					const { navigated: _navigated } = await waitForNavigationSettle(
 						page,
@@ -1039,12 +1099,8 @@ export abstract class PlaywrightPluginBase implements BrowserPlugin {
 
 					const newUrl = page.url();
 					const newTitle = await page.title();
-					sessionManager.updateSession(taskId, {
-						currentUrl: newUrl,
-						currentTitle: newTitle,
-					});
 
-					const snapResult = await this.takeSnapshot(taskId, page);
+					const snapResult = await this.takeSnapshot(contextKey, page);
 
 					return {
 						success: true,
@@ -1068,10 +1124,10 @@ export abstract class PlaywrightPluginBase implements BrowserPlugin {
 	// ── Media ──────────────────────────────────────────────────
 
 	async screenshot(
-		taskId: string,
+		contextKey: string,
 		options?: { fullPage?: boolean },
 	): Promise<ScreenshotResult> {
-		const page = this.requirePage(taskId);
+		const page = this.requirePage(contextKey);
 		if (!page) {
 			return { success: false, dataUri: "", error: "No active session" };
 		}
@@ -1097,24 +1153,24 @@ export abstract class PlaywrightPluginBase implements BrowserPlugin {
 
 	// ── Console & eval ─────────────────────────────────────────
 
-	async getConsoleMessages(taskId: string): Promise<ConsoleMessagesResult> {
-		const raw = getRawConsoleLog(taskId);
+	async getConsoleMessages(contextKey: string): Promise<ConsoleMessagesResult> {
+		const raw = getRawConsoleLog(contextKey);
 		return {
 			success: true,
 			messages: raw.map((c) => ({ type: c.type, text: c.text })),
 		};
 	}
 
-	async clearConsole(taskId: string): Promise<void> {
-		clearConsoleLog(taskId);
+	async clearConsole(contextKey: string): Promise<void> {
+		clearConsoleLog(contextKey);
 	}
 
 	async evaluate(
-		taskId: string,
+		contextKey: string,
 		expression: string,
 		_readOnly?: boolean,
 	): Promise<EvaluateResult> {
-		const page = this.requirePage(taskId);
+		const page = this.requirePage(contextKey);
 		if (!page) {
 			return { success: false, error: "No active session" };
 		}
@@ -1144,21 +1200,29 @@ export abstract class PlaywrightPluginBase implements BrowserPlugin {
 	 * Never an RPC, so it cannot disturb a live session or respawn a
 	 * dead one.
 	 */
-	hasLiveContext(taskId: string): boolean {
-		return this._pages.has(taskId);
+	hasLiveContext(contextKey: string): boolean {
+		return this._pages.has(contextKey);
 	}
 
 	// ── Cookies & storage state ───────────────────────────────
 
-	async getCookies(taskId: string, urls?: string[]): Promise<CookieResult> {
-		const entry = this.requireEntry(taskId, "getCookies");
+	async exportStorageState(
+		contextKey: string,
+	): Promise<PluginStorageState | undefined> {
+		const entry = this._pages.get(contextKey);
+		if (!entry) return undefined;
+		return entry.context.storageState();
+	}
+
+	async getCookies(contextKey: string, urls?: string[]): Promise<CookieResult> {
+		const entry = this.requireEntry(contextKey, "getCookies");
 		if (!entry) {
 			return { success: false, cookies: [], error: "No active session" };
 		}
 
 		return this._logOp(
 			"getCookies",
-			{ taskId },
+			{ contextKey },
 			async () => {
 				try {
 					const cookies = await entry.context.cookies(urls);
@@ -1175,13 +1239,13 @@ export abstract class PlaywrightPluginBase implements BrowserPlugin {
 		);
 	}
 
-	async addCookies(taskId: string, cookies: Cookie[]): Promise<ResultBase> {
-		const entry = this.requireEntry(taskId, "addCookies");
+	async addCookies(contextKey: string, cookies: Cookie[]): Promise<ResultBase> {
+		const entry = this.requireEntry(contextKey, "addCookies");
 		if (!entry) {
 			return { success: false, error: "No active session" };
 		}
 
-		return this._logOp("addCookies", { taskId }, async () => {
+		return this._logOp("addCookies", { contextKey }, async () => {
 			try {
 				await entry.context.addCookies(cookies);
 				return { success: true };
@@ -1195,15 +1259,15 @@ export abstract class PlaywrightPluginBase implements BrowserPlugin {
 	}
 
 	async clearCookies(
-		taskId: string,
+		contextKey: string,
 		options?: ClearCookiesOptions,
 	): Promise<ResultBase> {
-		const entry = this.requireEntry(taskId, "clearCookies");
+		const entry = this.requireEntry(contextKey, "clearCookies");
 		if (!entry) {
 			return { success: false, error: "No active session" };
 		}
 
-		return this._logOp("clearCookies", { taskId }, async () => {
+		return this._logOp("clearCookies", { contextKey }, async () => {
 			try {
 				await entry.context.clearCookies({
 					// Exact-match contract: presence, not truthiness — an empty-string
@@ -1222,18 +1286,13 @@ export abstract class PlaywrightPluginBase implements BrowserPlugin {
 		});
 	}
 
-	// ── Per-task cleanup ───────────────────────────────────────
+	// ── Per-context cleanup ────────────────────────────────────
 
-	async cleanup(taskId: string): Promise<void> {
-		const entry = this._pages.get(taskId);
+	async cleanup(contextKey: string): Promise<void> {
+		const entry = this._pages.get(contextKey);
 		if (!entry) return;
 
 		const { context, page } = entry;
-
-		// ── Auto-save storage state for persistent profiles ──────────
-		await this._persistState(taskId, context, entry.profileName).catch(
-			() => {},
-		);
 
 		// ── Tracing: stop before closing (if enabled) ────────────────
 		const traceDir = process.env.BROWSER_TRACE_DIR;
@@ -1241,10 +1300,10 @@ export abstract class PlaywrightPluginBase implements BrowserPlugin {
 			try {
 				mkdirSync(traceDir, { recursive: true });
 				await context.tracing.stop({
-					path: join(traceDir, `trace-${taskId}-${Date.now()}.zip`),
+					path: join(traceDir, `trace-${contextKey}-${Date.now()}.zip`),
 				});
 				this._log("tracing", {
-					taskId,
+					contextKey,
 					action: "stop",
 					dir: traceDir,
 				});
@@ -1264,9 +1323,9 @@ export abstract class PlaywrightPluginBase implements BrowserPlugin {
 		} catch {
 			/* context may already be closed */
 		}
-		this._pages.delete(taskId);
-		this._elementCache.delete(taskId);
-		clearDialogLog(taskId);
-		clearConsoleLog(taskId);
+		this._pages.delete(contextKey);
+		this._elementCache.delete(contextKey);
+		clearDialogLog(contextKey);
+		clearConsoleLog(contextKey);
 	}
 }

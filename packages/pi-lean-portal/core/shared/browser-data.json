@@ -1,5 +1,29 @@
 {
 	"version": 1,
+	"protocol": {
+		"version": 2,
+		"errorCodes": {
+			"parseError": -32700,
+			"invalidRequest": -32600,
+			"methodNotFound": -32601,
+			"invalidParams": -32602,
+			"applicationError": -32000,
+			"timeoutError": -32001,
+			"sessionError": -32002,
+			"cancelledError": -32003,
+			"protocolError": -32004
+		}
+	},
+	"quirks": {
+		"fingerprint_managed_context": false,
+		"eval_prefix": "",
+		"scroll_via_wheel": false,
+		"skip_default_viewport": false,
+		"skip_networkidle": false,
+		"wrap_mw_eval_in_eval": false,
+		"retry_context_destroyed": false,
+		"csp_safe_readonly_via_init_script": false
+	},
 	"botSignals": {
 		"blockSignals": [
 			"please verify you are human",
@@ -26,7 +50,8 @@
 			"turnstile",
 			"g-recaptcha",
 			"data-sitekey"
-		]
+		],
+		"errorKeywords": ["captcha", "cloudflare", "blocked", "challenge"]
 	},
 	"accessibility": {
 		"interactiveRoles": [

@@ -34,30 +34,30 @@ export interface ConsoleEvent {
 	timestamp: number;
 }
 
-/** Dialogs logged per task, for reporting to user */
+/** Dialogs logged per context key, for reporting to user */
 const _dialogLog = new Map<string, DialogLogEntry[]>();
 
-/** Console messages logged per task */
+/** Console messages logged per context key */
 const _consoleLog = new Map<string, ConsoleEvent[]>();
 
-/** Get logged dialogs for a task */
-export function getDialogLog(taskId: string): DialogLogEntry[] {
-	return _dialogLog.get(taskId) ?? [];
+/** Get logged dialogs for a context key */
+export function getDialogLog(contextKey: string): DialogLogEntry[] {
+	return _dialogLog.get(contextKey) ?? [];
 }
 
-/** Get console messages for a task */
-export function getConsoleLog(taskId: string): ConsoleEvent[] {
-	return _consoleLog.get(taskId) ?? [];
+/** Get console messages for a context key */
+export function getConsoleLog(contextKey: string): ConsoleEvent[] {
+	return _consoleLog.get(contextKey) ?? [];
 }
 
-/** Clear dialog log for a task */
-export function clearDialogLog(taskId: string): void {
-	_dialogLog.delete(taskId);
+/** Clear dialog log for a context key */
+export function clearDialogLog(contextKey: string): void {
+	_dialogLog.delete(contextKey);
 }
 
-/** Clear console log for a task */
-export function clearConsoleLog(taskId: string): void {
-	_consoleLog.delete(taskId);
+/** Clear console log for a context key */
+export function clearConsoleLog(contextKey: string): void {
+	_consoleLog.delete(contextKey);
 }
 
 /**
@@ -65,12 +65,12 @@ export function clearConsoleLog(taskId: string): void {
  * Automatically accepts all dialogs (alert, confirm, prompt) and logs them.
  * Captures console messages (log, warn, error, info, debug) for retrieval.
  */
-export function installDialogHandlers(taskId: string, page: Page): void {
+export function installDialogHandlers(contextKey: string, page: Page): void {
 	const dialogLog: DialogLogEntry[] = [];
-	_dialogLog.set(taskId, dialogLog);
+	_dialogLog.set(contextKey, dialogLog);
 
 	const consoleLog: ConsoleEvent[] = [];
-	_consoleLog.set(taskId, consoleLog);
+	_consoleLog.set(contextKey, consoleLog);
 
 	// Auto-accept JavaScript dialogs
 	page.on("dialog", async (dialog) => {

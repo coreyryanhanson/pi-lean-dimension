@@ -1,27 +1,16 @@
 /**
  * Plugin Router — registry-based dispatch for interactive browser operations.
- * Handles snapshot truncation, session lifecycle, and crash recovery.
+ * Navigation lifecycle lives in session-lifecycle; snapshot presentation lives
+ * in snapshot-output; this module owns interaction dispatch, inspect, and the
+ * disconnect sink consumer.
  */
 
 import { writeFileSync } from "node:fs";
-import { BROWSER_TEMP_DIR, ensureBrowserTempDir } from "./shared/paths.js";
-import { cutAtNewline } from "./shared/temp-files.js";
-import { pluginRegistry } from "./plugin-registry.js";
+import { ensureBrowserTempDir, screenshotPath } from "./shared/paths.js";
 import { sessionManager } from "./shared/session-manager.js";
 import type { BrowserSession } from "./shared/session-manager.js";
 import { snapshotFingerprint } from "./shared/accessibility-tree.js";
-import {
-	cacheSnapshot,
-	formatCacheNotice,
-	removeSnapshotFiles,
-	SNAPSHOT_TRUNCATE_THRESHOLD,
-	type CacheResult,
-} from "./shared/snapshot-cache.js";
-import { isSessionProfile, loadStorageState } from "./shared/storage-state.js";
-import {
-	resolveNavigateProfile,
-	type ProfileTiers,
-} from "./profile-resolution.js";
+import { disposeContext } from "./context-disposal.js";
 import {
 	runExtractor,
 	correlateElements,
@@ -31,570 +20,66 @@ import {
 	type ExtractResult,
 	type QueryStatus,
 } from "./shared/dom-extractor.js";
-import type {
-	BrowserPlugin,
-	DialogEvent,
-	NavigateResult,
-	PluginNavigateOptions,
-	SnapshotResult,
-	InteractionResult,
-	ConsoleMessagesResult,
-	EvaluateResult,
+import {
+	registerPluginDisconnectHandler,
+	type BrowserPlugin,
+	type PluginDisconnectReport,
+	type SnapshotResult,
+	type InteractionResult,
+	type ConsoleMessagesResult,
+	type EvaluateResult,
 } from "./plugin-api.js";
+import { presentSnapshot } from "./snapshot-output.js";
+import { errMessage } from "./shared/errors.js";
+import {
+	navigate,
+	resolveActiveSession as resolveSession,
+	type NavigateOptions,
+	type NavResult,
+} from "./session-lifecycle.js";
 
-// ─── Snapshot truncation constants ────────────────────────────────────
-
-/** Target truncation length for compact snapshots (newline-aware). */
-const COMPACT_SNAPSHOT_LIMIT = 2500;
-
-/** Snapshots exceeding this use "very large page" strategy. */
-const COMPACT_SNAPSHOT_VERY_LARGE = 8000;
-
-/** How much of the tree top to preserve for very large pages. */
-const COMPACT_SNAPSHOT_TOP_LIMIT = 2000;
+export { navigate };
+export type { NavigateOptions, NavResult };
 
 // ─── browser-inspect truncation constants ────────────────────────────
 
 /** Default truncation limit for browser-inspect text output when maxChars is not provided. */
 const INSPECT_DEFAULT_LIMIT = 2500;
 
-// ─── Exported types ──────────────────────────────────────────────────
-
-export interface NavigateOptions {
-	strategy?: string;
-	timeout?: number;
-	signal?: AbortSignal;
-	taskId?: string;
-	/** Profile-resolution tier inputs — see `ProfileTiers` and
-	 *  `gatherProfileTiers` in core/profile-resolution.ts. `explicit` carries
-	 *  the tool's profile param (agent-typed names are refused when the dir
-	 *  is missing); the conversation and settings defaults materialize on
-	 *  first use. */
-	tiers?: ProfileTiers;
-}
-
-// ─── Helpers ─────────────────────────────────────────────────────────
-
-/**
- * Format dialog events for appending to snapshot output.
- * Returns an empty string when there are no events.
- */
-function formatDialogEvents(events: DialogEvent[]): string {
-	if (events.length === 0) return "";
-
-	const lines = events.map((d) => {
-		const prefix = { alert: "📢", confirm: "❓", crash: "💥" }[d.type] ?? "💬";
-		const handled = d.handledAs ? ` (auto-${d.handledAs})` : "";
-		return `${prefix} [${d.type}] ${d.message}${handled}`;
-	});
-
-	return "\n\n--- Page events (dialogs, crashes) ---\n" + lines.join("\n");
-}
-
-/**
- * Navigate result as returned to the agent — the base `NavigateResult`
- * plus the backend that served the request (and the bot-warning flag).
- */
-export type NavResult = Omit<NavigateResult, "errorKind"> & {
-	backendUsed: string;
-	/** Router-derived profile metadata — backends never produce these (kept off NavigateResult so the plugin contract stays clean). */
-	profileMode?: "none" | "session" | "named";
-	/** Which profile was resolved for this session (if any) */
-	profileName?: string;
-	botDetectionWarning?: boolean;
-	/** Failure classification: "profile-refusal" is agent-actionable validation,
-	 *  "not-installed" an environment problem fixable via /web install. */
-	errorKind?: "profile-refusal" | "not-installed";
-};
-
-/**
- * Build a failed navigate result with the shared failure shape.
- *
- * Success paths construct their own object (they carry snapshot content,
- * dialog/profile metadata); every failure path funnels through here so the
- * base shape can't drift.
- */
-function navFailure(
-	backendUsed: string,
-	url: string,
-	extra?: {
-		error?: string | undefined;
-		title?: string;
-		botDetectionWarning?: boolean | undefined;
-		errorKind?: "profile-refusal" | "not-installed" | undefined;
-	},
-): NavResult {
-	return {
-		success: false,
-		url,
-		title: extra?.title ?? "",
-		snapshot: "",
-		elementCount: 0,
-		backendUsed,
-		...(extra?.error ? { error: extra.error } : {}),
-		...(extra?.botDetectionWarning ? { botDetectionWarning: true } : {}),
-		...(extra?.errorKind ? { errorKind: extra.errorKind } : {}),
-	};
-}
-
-/**
- * Build plugin navigate options for a resolved profile: load the profile's
- * saved storage state (if any) and pass the profile name so the backend keys
- * its context and saves to it. Shared by the fresh-navigate and auto-recovery
- * paths so the two can't drift on what they hand a backend.
- */
-function navOptionsFor(
-	profileName: string | undefined,
-	extra?: { signal?: AbortSignal | undefined },
-): PluginNavigateOptions {
-	const navOptions: PluginNavigateOptions = {};
-	if (extra?.signal) navOptions.signal = extra.signal;
-	if (profileName) {
-		// null for missing, corrupt, or invalid names — proceed with fresh state.
-		const state = loadStorageState(profileName);
-		if (state) navOptions.storageState = state;
-		navOptions.profile = profileName;
-	}
-	return navOptions;
-}
-
-/**
- * Abandon a task's session after a failed navigation: suppress the auto-save,
- * clean up on the plugin, and drop the session record and snapshot files.
- *
- * Skip auto-save: the nav never produced a validated page, so persisting
- * would write a near-empty state (and materialize the profile dir) for a
- * session the agent never actually used. Saves merge, so nothing already on
- * disk is at risk.
- */
-async function abandon(taskId: string, plugin: BrowserPlugin): Promise<void> {
-	sessionManager.updateSession(taskId, { persistState: false });
-	await plugin.cleanup(taskId).catch(() => {});
-	sessionManager.removeSession(taskId);
-	removeSnapshotFiles(taskId);
-}
-
-/**
- * Get or create an interactive session for the given task.
- *
- * If a session already exists, returns it. If no session exists but
- * a last-navigation URL is available, auto-creates a session and
- * navigates to that URL.
- *
- * When restoring from a lastNav with a profile, the storage state
- * for that profile is loaded and passed to the plugin.
- *
- * Returns null if no session can be established.
- */
-async function requireInteractiveSession(taskId: string): Promise<{
-	session: BrowserSession;
-	pluginName: string;
-	wasAutoCreated: boolean;
-} | null> {
-	const existing = sessionManager.getSession(taskId);
-	if (existing) {
-		return {
-			session: existing,
-			pluginName: existing.pluginName,
-			wasAutoCreated: false,
-		};
-	}
-
-	// No session — try auto-creation via lastNav
-	const lastNav = sessionManager.getLastNav(taskId);
-	if (!lastNav) return null;
-
-	// Use the same plugin that was used for the original navigation
-	const plugin = pluginRegistry.get(lastNav.pluginName);
-	if (!plugin) return null;
-
-	sessionManager.createSession(taskId, lastNav.pluginName);
-	sessionManager.updateSession(taskId, {
-		currentUrl: lastNav.url,
-		currentTitle: lastNav.title,
-	});
-
-	// Restore profile name if the last navigation used a profile
-	if (lastNav.profileName) {
-		sessionManager.updateSession(taskId, {
-			persistState: true,
-			profileName: lastNav.profileName,
-		});
-	}
-
-	// Navigate — plugin loads its own storage state if needed
-	const navResult = await plugin.navigate(
-		lastNav.url,
-		taskId,
-		30_000,
-		navOptionsFor(lastNav.profileName),
-	);
-	if (navResult.success) {
-		sessionManager.updateSession(taskId, {
-			currentUrl: navResult.url,
-			currentTitle: navResult.title,
-		});
-		return {
-			session: sessionManager.getSession(taskId)!,
-			pluginName: lastNav.pluginName,
-			wasAutoCreated: true,
-		};
-	}
-
-	// Failed — clean up (save suppressed: a failed recovery nav never validated)
-	await abandon(taskId, plugin);
-	return null;
-}
-
-interface ResolvedSession {
-	tid: string;
-	session: BrowserSession;
-	plugin: BrowserPlugin;
-	wasAutoCreated: boolean;
-}
-
-/**
- * Resolve a task ID and require an active interactive session + plugin.
- * Returns null if no session exists or the plugin is unavailable.
- */
-async function resolveSession(
-	taskId: string | undefined,
-): Promise<ResolvedSession | null> {
-	const tid = taskId ?? "default";
-	const sr = await requireInteractiveSession(tid);
-	if (!sr) return null;
-	const plugin = pluginRegistry.get(sr.session.pluginName);
-	if (!plugin) return null;
-	return {
-		tid,
-		session: sr.session,
-		plugin,
-		wasAutoCreated: sr.wasAutoCreated,
-	};
-}
-
-/**
- * Compact a snapshot to a manageable size for LLM consumption.
- *
- * - Under ~2800 chars: no truncation
- * - ~2800-8000 chars: cut at a natural breakpoint near 2500 chars
- * - Over ~8000 chars: preserve top ~2000 chars + summary
- */
-export function compactSnapshot(
-	snapshot: string,
-	elementCount: number,
-): string {
-	if (snapshot.length <= SNAPSHOT_TRUNCATE_THRESHOLD) return snapshot;
-
-	const remaining = elementCount > 0 ? elementCount : undefined;
-
-	if (snapshot.length > COMPACT_SNAPSHOT_VERY_LARGE) {
-		const topCut = cutAtNewline(snapshot, COMPACT_SNAPSHOT_TOP_LIMIT);
-
-		const topSection = snapshot.slice(0, topCut);
-		const bottomHint = remaining
-			? `\n… ${snapshot.length - topSection.length} more chars, ${remaining} elements total`
-			: `\n… ${snapshot.length - topSection.length} more chars`;
-		return topSection + bottomHint;
-	}
-
-	const cut = cutAtNewline(snapshot, COMPACT_SNAPSHOT_LIMIT);
-
-	const topSection = snapshot.slice(0, cut);
-	const tail = remaining
-		? `\n… ${snapshot.length - topSection.length} more chars, ${remaining} elements total`
-		: `\n… ${snapshot.length - topSection.length} more chars`;
-
-	return topSection + tail;
-}
-
-/**
- * Compose the compacted snapshot output block shared by all snapshot-bearing
- * results: compacted tree + cache notice + fingerprint + optional dialog events.
- */
-function renderSnapshotBlock(
-	raw: string,
-	elementCount: number,
-	fingerprint: string,
-	cacheResult: CacheResult | null,
-	dialogEvents?: DialogEvent[],
-): string {
-	return (
-		compactSnapshot(raw, elementCount) +
-		formatCacheNotice(cacheResult, raw.length, elementCount) +
-		`\nfingerprint:${fingerprint}` +
-		(dialogEvents ? formatDialogEvents(dialogEvents) : "")
-	);
-}
-
-/**
- * For interaction tools that use @e refs (click, type, press, scroll, goBack):
- * if the session was just auto-created, the old @e refs are stale, so we
- * return a fresh snapshot instead of performing the action.
- */
-async function refBasedInteractionOrSnapshot(
-	taskId: string,
-	wasAutoCreated: boolean,
-	plugin: BrowserPlugin,
-	action: () => Promise<InteractionResult>,
-): Promise<InteractionResult> {
-	if (!wasAutoCreated) {
-		// Mark interaction time for staleness detection
-		const sess = sessionManager.getSession(taskId);
-		if (sess) {
-			sessionManager.updateSession(taskId, {
-				lastInteractionAt: Date.now(),
-			});
-		}
-	}
-
-	if (wasAutoCreated) {
-		const snap = await plugin.snapshot(taskId);
-		if (snap.success) {
-			const session = sessionManager.getSession(taskId);
-
-			// Cache the auto-snapshot before compaction
-			const fingerprint = snapshotFingerprint(snap.snapshot);
-			const cacheResult = cacheSnapshot(taskId, snap.snapshot, fingerprint);
-
-			return {
-				success: true,
-				snapshot:
-					"Page loaded interactively. Previous element references are stale. Use the following accessibility tree to interact:\n\n" +
-					renderSnapshotBlock(
-						snap.snapshot,
-						snap.elementCount,
-						fingerprint,
-						cacheResult,
-					),
-				elementCount: snap.elementCount,
-				...(session?.currentUrl ? { newUrl: session.currentUrl } : {}),
-				...(session?.currentTitle ? { newTitle: session.currentTitle } : {}),
-			};
-		}
-		return { success: false, error: "Could not load page interactively" };
-	}
-	return action();
-}
-
 /** Apply compact truncation to auto-snapshots in interaction results */
 function compactInteractionResult(
-	taskId: string,
+	contextKey: string,
 	result: InteractionResult,
 ): InteractionResult {
+	if (result.success) {
+		const updates: { currentUrl?: string; currentTitle?: string } = {};
+		if (result.newUrl !== undefined) updates.currentUrl = result.newUrl;
+		if (result.newTitle !== undefined) updates.currentTitle = result.newTitle;
+		if (Object.keys(updates).length > 0) {
+			sessionManager.updateSessionByContextKey(contextKey, updates);
+		}
+	}
 	if (result.success && result.snapshot && result.elementCount !== undefined) {
 		const rawSnapshot = result.snapshot;
 		const newFingerprint = snapshotFingerprint(rawSnapshot);
 
-		// Cache (before compacting)
-		const cacheResult = cacheSnapshot(taskId, rawSnapshot, newFingerprint);
-
-		result.snapshot = renderSnapshotBlock(
+		result.snapshot = presentSnapshot({
+			contextKey,
 			rawSnapshot,
-			result.elementCount,
-			newFingerprint,
-			cacheResult,
-			result.dialogEvents,
-		);
+			elementCount: result.elementCount,
+			fingerprint: newFingerprint,
+			dialogEvents: result.dialogEvents,
+		}).snapshot;
 
-		const session = sessionManager.getSession(taskId);
+		const session = sessionManager.getSessionByContextKey(contextKey);
 		if (session) {
-			sessionManager.updateSession(taskId, {
+			sessionManager.updateSessionByContextKey(contextKey, {
 				currentSnapshotFingerprint: newFingerprint,
-				...(cacheResult ? { cachePopulatedAt: Date.now() } : {}),
+				cachePopulatedAt: Date.now(),
 			});
 		}
 	}
 	return result;
-}
-
-// ─── Navigation ───────────────────────────────────────────────────────
-
-export async function navigate(
-	url: string,
-	options: NavigateOptions = {},
-): Promise<NavResult> {
-	const strategy = options.strategy ?? "auto";
-	const timeoutMs = (options.timeout ?? 30) * 1000;
-	const taskId = options.taskId ?? "default";
-
-	// Resolve the plugin from the strategy
-	const resolved = pluginRegistry.resolveStrategy(strategy);
-	if (!resolved.plugin) {
-		return navFailure(strategy, url, { error: resolved.error });
-	}
-	const plugin = resolved.plugin;
-
-	// Normalise URL
-	let normalizedUrl: string;
-	try {
-		normalizedUrl = new URL(url).href;
-	} catch {
-		return navFailure(plugin.name, url, {
-			error: `Invalid URL: ${url}`,
-		});
-	}
-
-	// ── Resolve profile mode ───────────────────────────────────
-	const resolution = resolveNavigateProfile(
-		options.tiers ?? {},
-		// An explicit profile is agent-typed (refused when missing); any default
-		// is materialized on first use.
-		options.tiers?.explicit !== undefined ? "agent" : "conversation",
-	);
-	if (resolution.kind === "refusal") {
-		// The resolver reports the refusal; the router owns the failure taxonomy.
-		return navFailure(plugin.name, normalizedUrl, {
-			error: resolution.error,
-			errorKind: "profile-refusal",
-		});
-	}
-	const resolvedProfileName =
-		resolution.kind === "none" ? undefined : resolution.profileName;
-	// Mode is a pure derivation of the name, computed in one place so the
-	// recorded name and the mode cannot disagree.
-	const profileMode =
-		resolvedProfileName === undefined
-			? "none"
-			: isSessionProfile(resolvedProfileName)
-				? "session"
-				: "named";
-
-	// ── Debug: resolved profile ───────────────────
-	if (process.env.BROWSER_DEBUG) {
-		const parts = [`[browser] profile: task=${taskId}`];
-		if (resolvedProfileName) parts.push(`profile=${resolvedProfileName}`);
-		parts.push(`mode=${profileMode}`);
-		console.error(parts.join(" "));
-	}
-
-	// ── Create session and navigate ───────────────────────────
-	// Retire the old context (if any) before the session record flips, on the
-	// plugin that owns it: cleanup persists the old profile's state to disk
-	// first, so a profile/backend switch never mislabels cookies and the new
-	// profile's storage state loads into a fresh context.
-	const priorSession = sessionManager.getSession(taskId);
-	const priorPlugin = priorSession
-		? pluginRegistry.get(priorSession.pluginName)
-		: undefined;
-	const retireOldContext =
-		priorSession !== undefined &&
-		(priorSession.pluginName !== plugin.name ||
-			priorSession.profileName !== resolvedProfileName);
-	if (retireOldContext) {
-		// Only the prior plugin owns the old context; if it's no longer
-		// registered there is nothing to retire, and cleaning up on the new
-		// plugin would target a task it never saw.
-		if (priorPlugin) await priorPlugin.cleanup(taskId).catch(() => {});
-	}
-	const session = sessionManager.createSession(taskId, plugin.name);
-	sessionManager.updateSession(taskId, {
-		currentUrl: normalizedUrl,
-		persistState: resolvedProfileName !== undefined,
-		profileName: resolvedProfileName ?? null,
-		...(options.tiers?.piSessionId === undefined
-			? {}
-			: { piSessionId: options.tiers.piSessionId }),
-	});
-
-	const result = await plugin.navigate(
-		normalizedUrl,
-		taskId,
-		timeoutMs,
-		navOptionsFor(resolvedProfileName, { signal: options.signal }),
-	);
-
-	if (result.success) {
-		sessionManager.updateSession(taskId, {
-			currentUrl: result.url,
-			currentTitle: result.title,
-			currentSnapshotFingerprint: snapshotFingerprint(result.snapshot),
-		});
-
-		// Store as last-nav for auto-recovery (include profileName)
-		sessionManager.setLastNav(
-			taskId,
-			result.url,
-			result.title,
-			plugin.name,
-			resolvedProfileName,
-		);
-
-		const botWarn = result.botDetected ?? false;
-
-		// If bot detection triggered AND the page has very few elements,
-		// it's likely a challenge/block page. Downgrade to failure so the
-		// agent gets a clear signal rather than a misleading partial page.
-		if (botWarn && result.elementCount < 5) {
-			await abandon(taskId, plugin);
-			return navFailure(plugin.name, result.url, {
-				title: result.title,
-				error:
-					"Page appears to be blocked by anti-automation protection. " +
-					"Retry `browser-navigate` with a stealth backend name from the `strategy` parameter's listed backends, " +
-					"or try `web-fetch` for the raw HTML (it skips JS fingerprinting but loses interactivity).",
-				botDetectionWarning: true,
-			});
-		}
-
-		const fp = session.currentSnapshotFingerprint!;
-
-		// --- Cache the raw snapshot before compaction ---
-		const rawSnapshot = result.snapshot;
-		const cacheResult: CacheResult | null = rawSnapshot
-			? cacheSnapshot(taskId, rawSnapshot, fp)
-			: null;
-		// ---
-
-		const snapshotContent = rawSnapshot
-			? renderSnapshotBlock(
-					rawSnapshot,
-					result.elementCount,
-					fp,
-					cacheResult,
-					result.dialogEvents,
-				)
-			: "";
-
-		// Track cache population time for staleness detection
-		if (cacheResult) {
-			sessionManager.updateSession(taskId, {
-				cachePopulatedAt: Date.now(),
-			});
-		}
-
-		const elementCache = plugin.getElementCache(taskId);
-		const dialogDetected = elementCache
-			? Array.from(elementCache.values()).some(
-					(n) => n.role === "dialog" || n.role === "alertdialog",
-				)
-			: false;
-
-		const successResult: NavResult = {
-			success: true,
-			url: result.url,
-			title: result.title,
-			snapshot: snapshotContent,
-			elementCount: result.elementCount,
-			dialogDetected,
-			backendUsed: plugin.name,
-		};
-		successResult.profileMode = profileMode;
-		if (resolvedProfileName !== undefined)
-			successResult.profileName = resolvedProfileName;
-		if (botWarn) successResult.botDetectionWarning = true;
-		return successResult;
-	}
-
-	// Navigation failed — `session` comes from createSession above, so it
-	// always exists.
-	await abandon(taskId, plugin);
-
-	return navFailure(plugin.name, result.url || normalizedUrl, {
-		error: result.error,
-		...(result.errorKind ? { errorKind: result.errorKind } : {}),
-		botDetectionWarning: result.botDetected,
-	});
 }
 
 // ─── Snapshot (current page) ────────────────────────────────────────
@@ -614,25 +99,34 @@ export async function snapshot(
 	}
 
 	const { tid, plugin } = resolved;
-	const result = await plugin.snapshot(tid);
+	let result: SnapshotResult;
+	try {
+		result = await plugin.snapshot(tid);
+	} catch (err: unknown) {
+		return {
+			success: false,
+			snapshot: "",
+			elementCount: 0,
+			error: errMessage(err),
+		};
+	}
 	if (result.success) {
-		// Update snapshot fingerprint (passive — surfaced in output)
-		const session = sessionManager.getSession(tid);
+		// Update snapshot fingerprint and live page metadata
 		const fp = snapshotFingerprint(result.snapshot);
-		if (session) {
-			sessionManager.updateSession(tid, {
-				currentSnapshotFingerprint: fp,
-			});
-		}
-		if (!full) {
-			result.snapshot = renderSnapshotBlock(
-				result.snapshot,
-				result.elementCount,
-				fp,
-				null,
-			);
-		}
-		result.snapshot += formatDialogEvents(result.dialogEvents ?? []);
+		sessionManager.updateSessionByContextKey(tid, {
+			currentSnapshotFingerprint: fp,
+			...(result.url === undefined ? {} : { currentUrl: result.url }),
+			...(result.title === undefined ? {} : { currentTitle: result.title }),
+			cachePopulatedAt: Date.now(),
+		});
+		result.snapshot = presentSnapshot({
+			contextKey: tid,
+			rawSnapshot: result.snapshot,
+			elementCount: result.elementCount,
+			fingerprint: fp,
+			dialogEvents: result.dialogEvents,
+			compact: !full,
+		}).snapshot;
 	}
 	return result;
 }
@@ -646,16 +140,16 @@ async function wrapInteraction(
 ): Promise<InteractionResult> {
 	const resolved = await resolveSession(taskId);
 	if (!resolved) return noSessionError();
-	return refBasedInteractionOrSnapshot(
-		resolved.tid,
-		resolved.wasAutoCreated,
-		resolved.plugin,
-		async () =>
-			compactInteractionResult(
-				resolved.tid,
-				await run(resolved.plugin, resolved.tid),
-			),
-	);
+	sessionManager.updateSessionByContextKey(resolved.tid, {
+		lastInteractionAt: Date.now(),
+	});
+	let result: InteractionResult;
+	try {
+		result = await run(resolved.plugin, resolved.tid);
+	} catch (err: unknown) {
+		return { success: false, error: errMessage(err) };
+	}
+	return compactInteractionResult(resolved.tid, result);
 }
 
 export async function click(
@@ -718,8 +212,7 @@ export async function screenshotToTemp(
 
 		const buffer = Buffer.from(base64Data, "base64");
 		ensureBrowserTempDir();
-		const filename = `screenshot-${tid}.jpg`;
-		const path = `${BROWSER_TEMP_DIR}/${filename}`;
+		const path = screenshotPath(tid);
 		writeFileSync(path, buffer);
 		return path;
 	} catch {
@@ -752,7 +245,11 @@ export async function getConsoleMessages(
 	if (!resolved) {
 		return { success: false, messages: [], error: noSessionMsg };
 	}
-	return resolved.plugin.getConsoleMessages(resolved.tid);
+	try {
+		return await resolved.plugin.getConsoleMessages(resolved.tid);
+	} catch (err: unknown) {
+		return { success: false, messages: [], error: errMessage(err) };
+	}
 }
 
 export async function evaluate(
@@ -763,7 +260,11 @@ export async function evaluate(
 	if (!resolved) {
 		return { success: false, error: noSessionMsg };
 	}
-	return resolved.plugin.evaluate(resolved.tid, expression);
+	try {
+		return await resolved.plugin.evaluate(resolved.tid, expression);
+	} catch (err: unknown) {
+		return { success: false, error: errMessage(err) };
+	}
 }
 
 export async function clearConsole(
@@ -780,7 +281,7 @@ export async function clearConsole(
 	} catch (err: unknown) {
 		return {
 			success: false,
-			error: `Clear console failed: ${err instanceof Error ? err.message : String(err)}`,
+			error: `Clear console failed: ${errMessage(err)}`,
 		};
 	}
 }
@@ -834,14 +335,23 @@ export async function browserInspect(
 
 	const { tid, plugin, session } = resolved;
 
-	// 2. Get element cache from the plugin
-	const cache = plugin.getElementCache(tid);
+	// Get element cache from the plugin
+	let cache: ReturnType<BrowserPlugin["getElementCache"]>;
+	try {
+		cache = plugin.getElementCache(tid);
+	} catch (err: unknown) {
+		return {
+			success: false,
+			content: "",
+			error: errMessage(err),
+		};
+	}
 	const cacheExists = cache !== null && cache.size > 0;
 
-	// 3. Staleness check
+	// Staleness check
 	const cacheFresh = stalenessCheck(session);
 
-	// 4. Dispatch based on params
+	// Dispatch based on params
 	if (params.text) {
 		// --- Text extraction path ---
 		if (!plugin.capabilities.supportsJavaScriptEvaluate) {
@@ -1033,3 +543,34 @@ const noSessionMsg =
 function noSessionError(): InteractionResult {
 	return { success: false, error: noSessionMsg };
 }
+
+/**
+ * Framework consumer of the plugin disconnect sink.
+ *
+ * Reports are matched against the record's plugin name and live-instance
+ * `origin`; a mismatched/stale report is ignored. The active record keeps the
+ * existing crashed marker (no implicit re-navigation); parked records are
+ * dropped through per-context disposal.
+ */
+export function handlePluginDisconnect(report: PluginDisconnectReport): void {
+	for (const contextKey of report.contextKeys) {
+		const record = sessionManager.getSessionByContextKey(contextKey);
+		if (
+			!record ||
+			record.pluginName !== report.pluginName ||
+			record.origin !== report.origin
+		) {
+			continue;
+		}
+		if (sessionManager.isActiveContextKey(contextKey)) {
+			sessionManager.updateSessionByContextKey(contextKey, { crashed: true });
+			continue;
+		}
+		void disposeContext(contextKey, {
+			skipSave: true,
+			immediate: true,
+		});
+	}
+}
+
+registerPluginDisconnectHandler(handlePluginDisconnect);

@@ -30,33 +30,38 @@ _BODY_ONLY_PATTERNS: tuple[re.Pattern, ...] = tuple(
 #: HTML-level CAPTCHA/widget signals.
 _HTML_SIGNALS: tuple[str, ...] = tuple(BOT_SIGNALS["htmlSignals"])
 
+#: Error-message keywords checked when navigation fails.
+_ERROR_KEYWORDS: tuple[str, ...] = tuple(BOT_SIGNALS["errorKeywords"])
 
-def check_bot_detection(page: Any) -> bool:
+
+async def check_bot_detection(page: Any) -> bool:
     """Check for anti-automation / bot detection signals in the current page.
 
     Mirrors the logic in ``bot-detection.ts`` ``checkPage()``.
 
     Args:
-        page: A Playwright sync Page object (or a mock with ``title()``
-              and ``evaluate()`` methods).
+        page: A Playwright async Page object (or a mock with async
+              ``title()`` and ``evaluate()`` methods).
 
     Returns:
         True if bot detection signals were found.
     """
     try:
-        title: str = page.title().lower()
+        title: str = (await page.title()).lower()
     except Exception:
         title = ""
 
     try:
-        body_text: str = page.evaluate("() => document.body?.innerText || ''") or ""
+        body_text: str = (
+            await page.evaluate("() => document.body?.innerText || ''") or ""
+        )
         body_text = body_text.lower()
     except Exception:
         body_text = ""
 
     try:
         html: str = (
-            page.evaluate("() => document.documentElement?.innerHTML || ''") or ""
+            await page.evaluate("() => document.documentElement?.innerHTML || ''") or ""
         )
         html = html.lower()
     except Exception:
@@ -77,7 +82,7 @@ def check_bot_detection(page: Any) -> bool:
         if pattern.search(body_text):
             return True
 
-    # ── HTML-level signals (Python-only enhancement) ────────────
+    # ── HTML-level CAPTCHA/widget signals ───────────────────────
     for signal in _HTML_SIGNALS:
         if signal in html:
             return True
@@ -85,4 +90,12 @@ def check_bot_detection(page: Any) -> bool:
     return False
 
 
-__all__ = ["check_bot_detection"]
+def check_bot_error_message(message: str) -> bool:
+    """Return True when a navigation error message contains a bot keyword."""
+    if not message:
+        return False
+    lower = message.lower()
+    return any(keyword in lower for keyword in _ERROR_KEYWORDS)
+
+
+__all__ = ["check_bot_detection", "check_bot_error_message"]

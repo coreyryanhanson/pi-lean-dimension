@@ -122,9 +122,8 @@ conversation default are created automatically on first use.
 ## Cookie Management
 
 The `/web cookies` command acts on the **selected profile** — the conversation
-default (set via `/web profile <name>`), else the settings default
-(`browser.defaultProfile`); the running session's own profile never overrides
-it:
+default (set via `/web profile <name>`), else the conversation's active or
+parked session profile, else the settings default (`browser.defaultProfile`):
 
 | Sub-command                      | Effect                                                                                                                                                                                                                                                                         |
 | -------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
@@ -169,9 +168,9 @@ call:
 
 - **Screenshots**: `browser-navigate` and `browser-snapshot` auto-capture a
   viewport-sized (1280×720) JPEG to
-  `/tmp/pi-lean-portal/screenshot-<taskId>.jpg`[^1].
+  `/tmp/pi-lean-portal/screenshot-<contextKey>.jpg`[^1].
 - **Full Snapshots**: Any snapshot compacted for size is cached in full at
-  `/tmp/pi-lean-portal/snapshot-*.txt` (last 2 per task).
+  `/tmp/pi-lean-portal/snapshot-*.txt` (last 2 per context key).
 
 Both file paths are surfaced as hints in the tool output, which the agent can
 follow up with the `read` tool.
@@ -268,16 +267,17 @@ parameter.
 | `firefox-py`      | Firefox  | Python/Playwright   | Opt-in (parity reference)        |
 
 > **Install Firefox:** run `/web install` inside pi to download the Firefox
-> binary for the Node `firefox` backend. For the Python parity backends, install
-> Playwright into the Python interpreter that runs the backend (`python3` by
+> binary for the Node `firefox` backend. For the Python parity backends, use a
+> Python `>=3.12` interpreter with Playwright `>=1.64.1` installed (`python3` by
 > default): `python3 -m playwright install firefox`, or set `pythonPath` on the
 > backend's `browser.plugins[]` entry to a venv interpreter that already has it.
 
 All shipped backends support screenshots (viewport-sized, not full-page),
-console capture, JS evaluation, bot detection, and dialog auto-dismissal. The
-divergences: `AbortSignal` is advertised but silently ignored on the Python
-`-py` backends, and remote-attach backends never override the browser's
-user-agent — the attached browser's honest UA and client hints pass through.
+console capture, JS evaluation, bot detection, dialog auto-dismissal, context
+reuse across same-profile navigations, and cancellation on `browser-navigate`.
+The divergences: Python `-py` backends require Python Playwright `>=1.64.1`, and
+remote-attach backends never override the browser's user-agent — the attached
+browser's honest UA and client hints pass through.
 
 > The `-py` backends are not registered by default — they ship as parity
 > references for the Python bridge contract and as templates for authoring your
@@ -285,8 +285,8 @@ user-agent — the attached browser's honest UA and client hints pass through.
 > select it with `strategy: "chromium-py"` on `browser-navigate`; the worked
 > registration example lives in
 > [`contributed/README.md`](https://github.com/coreyryanhanson/pi-lean-dimension/blob/main/packages/pi-lean-portal/contributed/README.md)
-> ("Shipped `-py` backends"). They need Playwright installed inside the Python
-> interpreter that runs the backend (`python3` by default), and no `pythonPath`.
+> ("Shipped `-py` backends"). They need a Python `>=3.12` interpreter with
+> Playwright installed (`python3` by default), and no `pythonPath`.
 
 The remote-attach backends are configured under
 [Remote-Attach Backends](#remote-attach-backends-chromium-remote--firefox-remote)
@@ -298,11 +298,13 @@ below.
   enabled plugin is the "auto" default (typically Chromium).
 - The **AI agent explicitly selects** which backend to use via the `strategy`
   parameter in `browser-navigate`:
-  - `strategy="auto"` → uses the first enabled plugin (typically Chromium)
+  - `strategy="auto"` → uses the conversation's active backend when enabled,
+    otherwise the first enabled plugin (typically Chromium)
   - `strategy="firefox"` → uses the Firefox Node backend
   - `strategy="chromium-py"` → uses the Python Chromium backend
-- **No automatic fallbacks** and **no mid-session transitions**. If a plugin
-  fails, the agent decides what to do next.
+- Switching backends parks the previous same-profile session instead of closing
+  it; omit the URL to resume it. **No automatic fallbacks** — if a plugin fails,
+  the agent decides what to do next.
 
 ### Stealth & Custom Browser Backends
 
